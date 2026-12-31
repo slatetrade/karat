@@ -15443,588 +15443,6 @@ macro_rules! limb_layer {
       (top, overflow)
     }
 
-    /// `is_multiple_of` placing working space according to `place`.
-    pub(crate) fn is_multiple_of_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      place: Work,
-    ) -> bool {
-      if is_zero(rhs) {
-        is_zero(lhs)
-      } else {
-        is_zero(&div_rem_at(lhs, rhs, place).1)
-      }
-    }
-
-    /// `lhs / rhs` if `rhs` divides `lhs`, or `None` if `rhs` is zero or the division leaves a
-    /// remainder.
-    pub(crate) const fn checked_div_exact_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> Option<[Limb; N]> {
-      match div_rem_bits(lhs, rhs, bits) {
-        Some((quotient, remainder, false)) if is_zero(&remainder) => Some(quotient),
-        _ => None,
-      }
-    }
-
-    /// `checked_div_exact_bits` placing working space according to `place`.
-    pub(crate) fn checked_div_exact_bits_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-    ) -> Option<[Limb; N]> {
-      match div_rem_bits_at(lhs, rhs, bits, place) {
-        Some((quotient, remainder, false)) if is_zero(&remainder) => Some(quotient),
-        _ => None,
-      }
-    }
-
-    /// The inverse of the odd limb `d` modulo `2^B`: the limb `x` with `d * x = 1` modulo `2^B`.
-    const fn inverse_of_odd_limb(d: Limb) -> Limb {
-      // `3d xor 2` is the inverse modulo `2^5` of every odd `d`, and each step of Newton's
-      // iteration doubles the number of low bits that are right.
-      let mut inverse = d.wrapping_mul(3) ^ 2;
-      let mut right = 5;
-      while right < Limb::BITS {
-        inverse = inverse.wrapping_mul(Limb::wrapping_sub(2, d.wrapping_mul(inverse)));
-        right *= 2;
-      }
-      inverse
-    }
-
-    /// Writes the `out.len()` limbs of `value` from limb `at` on, shifted right by `shift` bits,
-    /// to `out`: the low bits of each limb above come down into the one below, and beyond `value`
-    /// there are none. Requires `shift < B` and `at + out.len() <= value.len()`.
-    const fn shift_right_into(out: &mut [Limb], value: &[Limb], at: usize, shift: u32) {
-      let mut i = 0;
-      while i < out.len() {
-        out[i] = value[at + i] >> shift;
-        // A shift of zero takes no bits from the limb above, and the shift by `B` bits would
-        // overflow.
-        if shift > 0 && at + i + 1 < value.len() {
-          out[i] |= value[at + i + 1] << (Limb::BITS - shift);
-        }
-        i += 1;
-      }
-    }
-
-    /// The significant limbs of `value >> shift`, computed without the shift, and without `B * N`,
-    /// which a 16-bit `usize` does not hold at the widest storages.
-    const fn shifted_limbs<const N: usize>(value: &[Limb; N], shift: u32) -> usize {
-      let len = significant_limbs(value);
-      let (at, bits) = ((shift / Limb::BITS) as usize, shift % Limb::BITS);
-      if len <= at {
-        0
-      } else if value[len - 1] >> bits != 0 {
-        len - at
-      } else {
-        len - at - 1
-      }
-    }
-
-    /// Divides `np` by `dp` modulo `2^(B * np.len())` in place, leaving the quotient in `np`: each
-    /// step finds the limb that clears the lowest limb of what remains, from `dp[0]` odd and its
-    /// inverse modulo `2^B`. Requires `1 <= dp.len() <= np.len()`.
-    const fn exact_divide_schoolbook(np: &mut [Limb], dp: &[Limb], inverse: Limb) {
-      let (n, m) = (np.len(), dp.len());
-      debug_assert!(
-        m >= 1 && m <= n && dp[0] & 1 == 1 && dp[0].wrapping_mul(inverse) == 1,
-        "invalid exact schoolbook arguments"
-      );
-      let mut i = 0;
-      while i < n {
-        let q = np[i].wrapping_mul(inverse);
-        // The limbs from `n` up take no part in the quotient, and the last step writes straight to
-        // `np[n - 1]`.
-        if i + 1 < n {
-          let len = smaller(m, n - i);
-          let mut carry = submul_limb(np, i, dp, len, q);
-          let mut k = i + len;
-          while k < n && carry != 0 {
-            let (difference, borrow) = np[k].overflowing_sub(carry);
-            np[k] = difference;
-            carry = borrow as Limb;
-            k += 1;
-          }
-          debug_assert!(np[i] == 0, "Hensel step did not clear the limb");
-        }
-        np[i] = q;
-        i += 1;
-      }
-    }
-
-    /// Divides the `2 * n` limbs of `np` by the `n` limbs of `dp` from the low end, in place: the
-    /// quotient modulo `2^(B * n)` takes `np[..n]`, and `np[n..]` becomes the limbs of
-    /// `(np - quotient * dp) / 2^(B * n)`, whose borrow out of the top limb is returned (GMP's
-    /// `mpn_sbpi1_bdiv_qr`). `dp[0]` is odd, with `inverse` its inverse modulo `2^B`.
-    const fn exact_divide_qr_schoolbook(np: &mut [Limb], dp: &[Limb], inverse: Limb) -> Limb {
-      let n = dp.len();
-      debug_assert!(
-        n >= 1 && np.len() == 2 * n && dp[0].wrapping_mul(inverse) == 1,
-        "invalid exact schoolbook arguments"
-      );
-      let mut owed: Limb = 0;
-      let mut i = 0;
-      while i < n {
-        let q = np[i].wrapping_mul(inverse);
-        let high = submul_limb(np, i, dp, n, q);
-        debug_assert!(np[i] == 0, "Hensel step did not clear the limb");
-        // The step's high limb and the borrow of the step before come off the limb above the
-        // window, and at most one of the two subtractions borrows.
-        let (difference, first) = np[i + n].overflowing_sub(high);
-        let (difference, second) = difference.overflowing_sub(owed);
-        np[i + n] = difference;
-        owed = (first || second) as Limb;
-        np[i] = q;
-        i += 1;
-      }
-      owed
-    }
-
-    /// `exact_divide_qr_schoolbook` by halves from `t.division_halves` limbs (GMP's
-    /// `mpn_dcpi1_bdiv_qr_n`): the quotient's low half from the low limbs, its product by the
-    /// divisor's other limbs taken off the rest, and the same for the high half. Returns the borrow
-    /// out of the top limb, the sum of its four subtractions' borrows, and requires `scratch` to
-    /// hold at least `exact_divide_qr_need(dp.len(), t)` limbs.
-    const fn exact_divide_qr(
-      np: &mut [Limb],
-      dp: &[Limb],
-      inverse: Limb,
-      scratch: &mut [Limb],
-      t: Thresholds,
-    ) -> Limb {
-      let n = dp.len();
-      debug_assert!(n >= 1 && np.len() == 2 * n, "invalid Hensel halves lengths");
-      if n < t.division_halves || n < 2 {
-        return exact_divide_qr_schoolbook(np, dp, inverse);
-      }
-      let lo = n / 2;
-      let hi = n - lo;
-      let owed = exact_divide_qr(
-        np.split_at_mut(2 * lo).0,
-        dp.split_at(lo).0,
-        inverse,
-        scratch,
-        t,
-      );
-      let mut out;
-      {
-        let (tp, rest) = scratch.split_at_mut(n);
-        let (quotient, above) = np.split_at_mut(lo);
-        multiply(tp, quotient, dp.split_at(lo).1, rest, t);
-        out = sub_assign(above, tp) as Limb;
-        out += sub_assign(above.split_at_mut(lo).1, &[owed]) as Limb;
-      }
-      let owed = exact_divide_qr(
-        part_mut(np, lo, 2 * hi),
-        dp.split_at(hi).0,
-        inverse,
-        scratch,
-        t,
-      );
-      {
-        let (tp, rest) = scratch.split_at_mut(n);
-        let (low, above) = np.split_at_mut(n);
-        multiply(tp, low.split_at(lo).1, dp.split_at(hi).1, rest, t);
-        out += sub_assign(above, tp) as Limb;
-        out += sub_assign(above.split_at_mut(hi).1, &[owed]) as Limb;
-      }
-      out
-    }
-
-    /// At least the scratch limbs that `exact_divide_qr` touches for a divisor of `n` limbs.
-    const fn exact_divide_qr_need(n: usize, t: Thresholds) -> usize {
-      if n < t.division_halves || n < 2 {
-        0
-      } else {
-        let lo = n / 2;
-        let hi = n - lo;
-        larger(
-          larger(exact_divide_qr_need(lo, t), exact_divide_qr_need(hi, t)),
-          n.saturating_add(multiply_need(hi, lo, t)),
-        )
-      }
-    }
-
-    /// Divides `np` by `dp` modulo `2^(B * np.len())` in place, leaving the quotient in `np`, where
-    /// `dp[0]` is odd with `inverse` its inverse modulo `2^B`. From a quotient and a divisor of
-    /// `t.hensel_halves` limbs each it divides by halves (GMP's `mpn_dcpi1_bdiv_q`): blocks of the
-    /// divisor's length, each leaving the remainder that the next one divides, a shorter block of
-    /// the limbs that remain below the last `dp.len()`, and the last block's quotient alone.
-    /// Requires `1 <= dp.len() <= np.len()` and `scratch` to hold at least
-    /// `exact_divide_need(np.len(), dp.len(), t)` limbs.
-    const fn exact_divide_halves(
-      np: &mut [Limb],
-      dp: &[Limb],
-      inverse: Limb,
-      scratch: &mut [Limb],
-      t: Thresholds,
-    ) {
-      let (n, m) = (np.len(), dp.len());
-      debug_assert!(m >= 1 && m <= n, "invalid Hensel halves lengths");
-      if n < t.hensel_halves || m < t.hensel_halves || m <= 1 {
-        exact_divide_schoolbook(np, dp, inverse);
-        return;
-      }
-      let mut off = 0;
-      while n - off >= 2 * m {
-        let owed = exact_divide_qr(part_mut(np, off, 2 * m), dp, inverse, scratch, t);
-        // The borrow out of `np` is dropped: the division works modulo `2^(B * n)`.
-        if off + 2 * m < n {
-          sub_assign(part_mut(np, off + 2 * m, n - off - 2 * m), &[owed]);
-        }
-        off += m;
-      }
-      // Here `m <= n - off < 2 * m`: the limbs below the last `m` are a shorter block.
-      let rest = n - off;
-      if rest > m {
-        let k = rest - m;
-        let owed = exact_divide_qr(
-          part_mut(np, off, 2 * k),
-          dp.split_at(k).0,
-          inverse,
-          scratch,
-          t,
-        );
-        let (tp, spare) = scratch.split_at_mut(m);
-        let (quotient, above) = part_mut(np, off, rest).split_at_mut(k);
-        multiply(tp, quotient, dp.split_at(k).1, spare, t);
-        sub_assign(above, tp);
-        sub_assign(above.split_at_mut(k).1, &[owed]);
-        off += k;
-      }
-      // The last `m` limbs need the quotient alone (GMP's `mpn_dcpi1_bdiv_q_n`): the low half with
-      // its remainder, and of its product by the divisor's other limbs only the limbs below the
-      // top.
-      let mut len = m;
-      while len >= t.hensel_halves && len >= 2 {
-        let lo = len / 2;
-        let hi = len - lo;
-        let owed = exact_divide_qr(
-          part_mut(np, off, 2 * lo),
-          dp.split_at(lo).0,
-          inverse,
-          scratch,
-          t,
-        );
-        let (tp, spare) = scratch.split_at_mut(lo);
-        let (quotient, above) = part_mut(np, off, len).split_at_mut(lo);
-        low_product(tp, quotient, part(dp, hi, lo), spare, t);
-        sub_assign(above.split_at_mut(hi - lo).1, tp);
-        if lo < hi {
-          mul_limb_sub(above, quotient, dp[lo]);
-          sub_assign(above.split_at_mut(lo).1, &[owed]);
-        }
-        off += lo;
-        len = hi;
-      }
-      exact_divide_schoolbook(part_mut(np, off, len), dp.split_at(len).0, inverse);
-    }
-
-    /// At least the scratch limbs that `exact_divide_halves` touches for a quotient of `n` limbs
-    /// and a divisor of `m` limbs.
-    const fn exact_divide_need(n: usize, m: usize, t: Thresholds) -> usize {
-      if n < t.hensel_halves || m < t.hensel_halves || m <= 1 {
-        return 0;
-      }
-      let mut need = 0;
-      let rest = if n >= m.saturating_mul(2) {
-        need = exact_divide_qr_need(m, t);
-        m + n % m
-      } else {
-        n
-      };
-      if rest > m {
-        let k = rest - m;
-        need = larger(
-          need,
-          larger(
-            exact_divide_qr_need(k, t),
-            m.saturating_add(multiply_need(k, m - k, t)),
-          ),
-        );
-      }
-      let mut len = m;
-      while len >= t.hensel_halves && len >= 2 {
-        let lo = len / 2;
-        need = larger(
-          need,
-          larger(
-            exact_divide_qr_need(lo, t),
-            lo.saturating_add(low_product_need(lo, t)),
-          ),
-        );
-        len -= lo;
-      }
-      need
-    }
-
-    /// The limbs of working space that `exact_quotient_in` uses for a quotient of `qn` limbs by a
-    /// divisor whose `dl` low limbs count, shifted by a count of bits that is not a multiple of
-    /// `B` where `bit_shift`: the shifted divisor, where it has two limbs or more and a bit shift,
-    /// and the scratch of the division by halves.
-    const fn exact_quotient_need(qn: usize, dl: usize, bit_shift: bool, t: Thresholds) -> usize {
-      let divisor = if bit_shift && dl >= 2 { dl } else { 0 };
-      divisor.saturating_add(exact_divide_need(qn, dl, t))
-    }
-
-    /// At least the limbs that `exact_quotient_in` uses for any two values of a storage of `n`
-    /// limbs: the shifted divisor, at most half the storage, below the threshold of the division
-    /// by halves, and twice the storage from it. A closed form; it saturates.
-    #[cfg(any(test, not(target_pointer_width = "16")))]
-    const fn exact_quotient_bound(n: usize, t: Thresholds) -> usize {
-      if n < t.hensel_halves {
-        n.div_ceil(2)
-      } else {
-        n.saturating_mul(2)
-      }
-    }
-
-    /// The arrays of the storage that `exact_quotient` declares: one, and two from the threshold of
-    /// the division by halves, which hold `exact_quotient_bound`.
-    #[cfg(any(test, not(target_pointer_width = "16")))]
-    const fn exact_quotient_arrays(n: usize) -> usize {
-      if n < THRESHOLDS.hensel_halves { 1 } else { 2 }
-    }
-
-    /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, by Hensel's division in the array
-    /// that it returns, which holds the low `qn` limbs of `lhs` shifted right by `shift`, the
-    /// trailing zeros of `rhs`, and becomes the quotient limb by limb. `dl` is the count of the
-    /// shifted divisor's limbs that the division reads, and `work` holds at least
-    /// `exact_quotient_need` limbs.
-    const fn exact_quotient_in<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
-      work: &mut [Limb],
-      t: Thresholds,
-    ) -> [Limb; N] {
-      let (at, bits) = ((shift / Limb::BITS) as usize, shift % Limb::BITS);
-      debug_assert!(
-        work.len() >= exact_quotient_need(qn, dl, bits != 0, t),
-        "the working space is short"
-      );
-      let mut quotient = [0; N];
-      shift_right_into(quotient.split_at_mut(qn).0, lhs, at, bits);
-      if dl == 1 {
-        // A divisor of one limb is a scalar, which takes no scratch and divides in place.
-        let mut divisor: [Limb; 1] = [0];
-        shift_right_into(&mut divisor, rhs, at, bits);
-        if divisor[0] != 1 {
-          let inverse = inverse_of_odd_limb(divisor[0]);
-          exact_divide_schoolbook(quotient.split_at_mut(qn).0, &divisor, inverse);
-        }
-      } else if bits == 0 {
-        // A shift of whole limbs needs no copy: the divisor's limbs are read where they are.
-        let divisor = part(rhs, at, dl);
-        let inverse = inverse_of_odd_limb(divisor[0]);
-        exact_divide_halves(quotient.split_at_mut(qn).0, divisor, inverse, work, t);
-      } else {
-        let (divisor, scratch) = work.split_at_mut(dl);
-        shift_right_into(divisor, rhs, at, bits);
-        let inverse = inverse_of_odd_limb(divisor[0]);
-        exact_divide_halves(quotient.split_at_mut(qn).0, divisor, inverse, scratch, t);
-      }
-      quotient
-    }
-
-    /// `exact_quotient_in` with the local buffer alone, kept in its own frame so short quotients
-    /// do not reserve full-width scratch.
-    #[inline(never)]
-    const fn exact_quotient_local<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
-      need: usize,
-      t: Thresholds,
-    ) -> [Limb; N] {
-      let mut local: [Limb; LOCAL_LIMBS] = [0; LOCAL_LIMBS];
-      let (work, _) = local.split_at_mut(need);
-      exact_quotient_in(lhs, rhs, shift, qn, dl, work, t)
-    }
-
-    /// `exact_quotient_in` with one storage array for a bit-shifted divisor under `PLAIN`
-    /// thresholds, kept in its own frame so zero-scratch and local-buffer callers never reserve
-    /// `[Limb; N]`.
-    #[inline(never)]
-    const fn exact_quotient_plain_array<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
-    ) -> [Limb; N] {
-      let mut work: [Limb; N] = [0; N];
-      exact_quotient_in(lhs, rhs, shift, qn, dl, &mut work, PLAIN)
-    }
-
-    /// `exact_quotient_in` with `K` arrays of the storage as its working space, kept in its own
-    /// frame so short quotients taking the local buffer never allocate `[[Limb; N]; K]`.
-    #[cfg(not(target_pointer_width = "16"))]
-    #[inline(never)]
-    const fn exact_quotient_on_arrays<const N: usize, const K: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
-      t: Thresholds,
-    ) -> [Limb; N] {
-      let mut work: [[Limb; N]; K] = [[0; N]; K];
-      exact_quotient_in(lhs, rhs, shift, qn, dl, work.as_flattened_mut(), t)
-    }
-
-    /// `exact_quotient_in` with `K` arrays of the storage as its working space, or, in a storage
-    /// whose arrays hold more than the local buffer, with that buffer when `need` fits.
-    /// `exact_quotient` checks that `K` arrays hold every need of the width.
-    #[cfg(not(target_pointer_width = "16"))]
-    const fn exact_quotient_on<const N: usize, const K: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
-      need: usize,
-    ) -> [Limb; N] {
-      if const { K.saturating_mul(N) > LOCAL_LIMBS } && need <= LOCAL_LIMBS {
-        return exact_quotient_local(lhs, rhs, shift, qn, dl, need, THRESHOLDS);
-      }
-      exact_quotient_on_arrays::<N, K>(lhs, rhs, shift, qn, dl, THRESHOLDS)
-    }
-
-    /// `exact_quotient` for a quotient whose `need` at `THRESHOLDS` is above zero, where no arrays
-    /// of the storage are declared: in the local buffer where it holds that need; otherwise at
-    /// `PLAIN`, with no working space for a divisor read where it is, and for a shifted one with
-    /// its copy alone, in the local buffer where it holds it and in one array otherwise.
-    const fn exact_quotient_bounded<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      shift: u32,
-      qn: usize,
-      dl: usize,
-      need: usize,
-    ) -> [Limb; N] {
-      if need <= LOCAL_LIMBS {
-        return exact_quotient_local(lhs, rhs, shift, qn, dl, need, THRESHOLDS);
-      }
-      let bit_shift = shift % Limb::BITS != 0;
-      if !bit_shift || dl == 1 {
-        let mut none: [Limb; 0] = [];
-        return exact_quotient_in(lhs, rhs, shift, qn, dl, &mut none, PLAIN);
-      }
-      if dl <= LOCAL_LIMBS {
-        return exact_quotient_local(lhs, rhs, shift, qn, dl, dl, PLAIN);
-      }
-      exact_quotient_plain_array(lhs, rhs, shift, qn, dl)
-    }
-
-    /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, by Hensel's division: from the lowest
-    /// limb up, each quotient limb is the one that clears the lowest limb of what remains, so
-    /// nothing is estimated, normalized or corrected, and no remainder is computed. At one limb it
-    /// is the limb's own division. For a pair that `rhs` does not divide, some value of `N` limbs;
-    /// for a zero `rhs`, zero. The quotient is computed in place in the array that it returns, and
-    /// by halves from a quotient and a divisor of 180 limbs each (90 for limbs of 128 bits).
-    pub(crate) const fn exact_quotient<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-    ) -> [Limb; N] {
-      // Both operands lose the divisor's trailing zeros, which leaves an exact quotient as it is
-      // and makes the divisor odd, so that its lowest limb has an inverse modulo `2^B`.
-      let shift = match lowest_one(rhs) {
-        Some(shift) => shift,
-        None => return [0; N],
-      };
-      // One limb takes the limb's own division, which costs less than the chain of dependent
-      // products of the divisor's inverse. The divisor is not zero here, and for a pair that it
-      // does not divide the division gives the truncated quotient.
-      if N == 1 {
-        let mut quotient = [0; N];
-        quotient[0] = lhs[0] / rhs[0];
-        return quotient;
-      }
-      let (nn, dn) = (shifted_limbs(lhs, shift), shifted_limbs(rhs, shift));
-      // The divisor keeps its lowest one, so it has at least one significant limb. A dividend with
-      // fewer of them is below the divisor: it is zero when the division is exact, as the quotient
-      // is.
-      if nn < dn {
-        return [0; N];
-      }
-      // Quotient limb `i` depends on the limbs up to `i` of the dividend and of the divisor alone.
-      let qn = nn - dn + 1;
-      let dl = smaller(dn, qn);
-      let bit_shift = shift % Limb::BITS != 0;
-      let need = exact_quotient_need(qn, dl, bit_shift, THRESHOLDS);
-      // A quotient below the threshold of the division by halves takes no working space when its
-      // divisor is read where it is: shifted by whole limbs, or of one limb.
-      if need == 0 {
-        let mut none: [Limb; 0] = [];
-        return exact_quotient_in(lhs, rhs, shift, qn, dl, &mut none, THRESHOLDS);
-      }
-      #[cfg(target_pointer_width = "16")]
-      {
-        exact_quotient_bounded(lhs, rhs, shift, qn, dl, need)
-      }
-      #[cfg(not(target_pointer_width = "16"))]
-      {
-        // The one check of the working space, as in `div_rem_on_stack`. The `2` and the `1` of the
-        // calls are `exact_quotient_arrays(N)`.
-        const {
-          assert!(exact_quotient_bound(N, THRESHOLDS) <= exact_quotient_arrays(N).saturating_mul(N))
-        };
-        if const { !arrays_fit_object(exact_quotient_arrays(N), N) } {
-          return exact_quotient_bounded(lhs, rhs, shift, qn, dl, need);
-        }
-        if const { exact_quotient_arrays(N) == 2 } {
-          exact_quotient_on::<N, 2>(lhs, rhs, shift, qn, dl, need)
-        } else {
-          exact_quotient_on::<N, 1>(lhs, rhs, shift, qn, dl, need)
-        }
-      }
-    }
-
-    /// The quotient of `lhs / rhs` when `rhs` divides `lhs`, as [`exact_quotient`] gives it,
-    /// wrapped to `bits` bits: for any other pair, a value of `bits` bits. Requires `bits <= B * N`
-    /// and both values below `2^bits`.
-    #[inline]
-    pub(crate) const fn exact_quotient_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> [Limb; N] {
-      // An exact quotient is at most `lhs`, which is below `2^bits`, so the mask changes only the
-      // value of a pair that `rhs` does not divide.
-      zero_extend(&exact_quotient(lhs, rhs), bits)
-    }
-
-    /// Copies the limbs of `product` below `N`, up to its top nonzero one, into `value`, and
-    /// returns how many it copied and whether a limb of `product` from `N` up is nonzero. Requires
-    /// `value` to hold the copied limbs.
-    const fn keep_low<const N: usize>(product: &[Limb], value: &mut [Limb]) -> (usize, bool) {
-      let mut overflow = false;
-      let mut i = N;
-      while i < product.len() {
-        overflow |= product[i] != 0;
-        i += 1;
-      }
-      let mut top = smaller(product.len(), N);
-      while top > 0 && product[top - 1] == 0 {
-        top -= 1;
-      }
-      i = 0;
-      while i < top {
-        value[i] = product[i];
-        i += 1;
-      }
-      (top, overflow)
-    }
-
     /// The significant bit length of `value` with `length` significant limbs.
     const fn significant_bits<const N: usize>(value: &[Limb; N], length: usize) -> u64 {
       if length == 0 {
@@ -16109,7 +15527,6 @@ macro_rules! limb_layer {
     /// At least the limbs that `overflowing_pow_in` uses for any base and exponent in a storage of
     /// `n` limbs: the power, a product of two arrays, and from the threshold of the products'
     /// scratch three arrays more.
-    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn overflowing_pow_bound(n: usize, t: Thresholds) -> usize {
       n.saturating_mul(3).saturating_add(product_bound(n, t))
     }
@@ -16117,7 +15534,6 @@ macro_rules! limb_layer {
     /// The arrays of the storage that `overflowing_pow`'s fast form uses as its working space for a
     /// storage of `n` limbs: the power and a product of two arrays, and from the threshold of the
     /// products' scratch three more.
-    #[cfg(any(test, feature = "std", feature = "alloc", not(target_pointer_width = "16")))]
     const fn overflowing_pow_fast_arrays(n: usize) -> usize {
       if n < smaller(THRESHOLDS.karatsuba, THRESHOLDS.square_karatsuba) {
         3
@@ -16164,16 +15580,42 @@ macro_rules! limb_layer {
       work: &mut [Limb],
       t: Thresholds,
     ) -> ([Limb; N], bool) {
-      let bits = significant_bits(base, length);
+      let mut result = [0; N];
+      let overflow = overflowing_pow_in_into(&mut result, base.split_at(length).0, exp, work, t);
+      (result, overflow)
+    }
+
+    /// The caller zeroes the result. Early wrap to zero needs no write,
+    /// and a short last product only overwrites the low prefix.
+    /// Requires `exp >= 2` and `bp` to be the trimmed significant limbs of a magnitude above one.
+    #[inline]
+    const fn overflowing_pow_in_into<const N: usize>(
+      result: &mut [Limb; N], bp: &[Limb], exp: u32, work: &mut [Limb], t: Thresholds,
+    ) -> bool {
+      let length = bp.len();
+      debug_assert!(
+        exp >= 2 && (length > 1 || (length == 1 && bp[0] > 1)),
+        "overflowing_pow_in_into requires exp >= 2 and magnitude > 1"
+      );
+      let bits = (length as u64) * Limb::BITS as u64 - bp[length - 1].leading_zeros() as u64;
       debug_assert!(
         work.len() >= overflowing_pow_need(bits, exp, N, t),
         "the working space is short"
       );
+      // A full-length base is at least radix^(N-1). For N >= 2 its cube
+      // overflows N limbs, so the high product and the running copy of
+      // the square are unnecessary. The square fits the product region.
+      if const { N >= 2 && N <= (1024 / Limb::BITS) as usize && N < THRESHOLDS.karatsuba }
+        && exp == 3 && length == N
+      {
+        let square = work.split_at_mut(2 * N).0;
+        square_basecase(square, bp);
+        low_product_basecase(result, square.split_at(N).0, bp);
+        return true;
+      }
       let (power_len, prod_len, _) = pow_layout(bits, exp, N, t);
       let (power, rest) = work.split_at_mut(power_len);
       let (product, scratch) = rest.split_at_mut(prod_len);
-      let bp = base.split_at(length).0;
-      let mut result = [0; N];
       let mut overflow = false;
       // The power so far has `lp` limbs: the base, until the first square is kept in `power`.
       let mut lp = length;
@@ -16211,7 +15653,7 @@ macro_rules! limb_layer {
               j += 1;
             }
           }
-          return (result, overflow);
+          return overflow;
         }
         let (low, carried) = keep_low::<N>(product.split_at(2 * lp).0, power);
         lp = low;
@@ -16221,7 +15663,7 @@ macro_rules! limb_layer {
         // there. Nothing was written into the result.
         if lp == 0 {
           debug_assert!(overflow, "the power wrapped to zero");
-          return (result, true);
+          return true;
         }
         if multiplies {
           debug_assert!(
@@ -16236,7 +15678,7 @@ macro_rules! limb_layer {
               scratch,
               t,
             );
-            return (result, overflow);
+            return overflow;
           }
           multiply(
             product.split_at_mut(lp + length).0,
@@ -16255,19 +15697,713 @@ macro_rules! limb_layer {
               overflow |= product[j] != 0;
               j += 1;
             }
-            return (result, overflow);
+            return overflow;
           }
           let (low, carried) = keep_low::<N>(product.split_at(lp + length).0, power);
           lp = low;
           overflow |= carried;
           if lp == 0 {
             debug_assert!(overflow, "the power wrapped to zero");
-            return (result, true);
+            return true;
           }
         }
       }
       // `exp >= 2`, so the loop returns at the exponent's lowest bit.
-      (result, overflow)
+      overflow
+    }
+
+    /// A power uses the existing running value, product and scratch regions.
+    /// Only a negative base needs a separate contiguous magnitude, at most N limbs.
+    const fn direct_pow_bound(n: usize, signed: bool, t: Thresholds) -> usize {
+      overflowing_pow_bound(n, t).saturating_add(if signed { n } else { 0 })
+    }
+
+    const fn direct_pow_arrays(n: usize, signed: bool) -> usize {
+      overflowing_pow_fast_arrays(n) + signed as usize
+    }
+
+    const fn direct_pow_fits(n: usize, signed: bool) -> bool {
+      direct_pow_bound(n, signed, THRESHOLDS).saturating_mul(LIMB_BYTES) <= $crate::TABLE_BUDGET
+    }
+
+    const fn direct_pow_need(a: MagSlice<'_, true>, exp: u32, n: usize, t: Thresholds) -> usize {
+      let need = overflowing_pow_need(a.bit_length() as u64, exp, n, t);
+      if !a.neg || (exp == 2 && a.len() <= n / 2) {
+        need
+      } else {
+        need.saturating_add(a.len())
+      }
+    }
+
+    /// Computes `a^exp` into `out` using `work`. Requires `exp >= 2` and a magnitude above one.
+    #[inline]
+    const fn direct_pow_in<const N: usize>(
+      out: &mut [Limb; N], a: MagSlice<'_, true>, exp: u32, work: &mut [Limb], t: Thresholds,
+    ) -> bool {
+      debug_assert!(
+        exp >= 2 && !a.is_zero() && !a.is_one(),
+        "direct_pow_in requires exp >= 2 and magnitude > 1"
+      );
+      debug_assert!(work.len() >= direct_pow_need(a, exp, N, t));
+      if a.neg && exp == 2 && a.len() <= N / 2 {
+        // With R = radix^len the borrowed words are x = R - |base|.
+        // (R - x)^2 = x^2 - 2Rx modulo R^2. Correct the high half
+        // in place so a final square needs neither a copy nor a general product.
+        let (product, padding) = out.split_at_mut(2 * a.len());
+        square(product, a.limbs, work, t);
+        let high = product.split_at_mut(a.len()).1;
+        sub_assign(high, a.limbs);
+        sub_assign(high, a.limbs);
+        clear(padding);
+        return false;
+      }
+      let (copy, rest) = work.split_at_mut(if a.neg { a.len() } else { 0 });
+      let base = product_operand(a.limbs, a, copy);
+      clear(out);
+      overflowing_pow_in_into(out, base, exp, rest, t)
+    }
+
+    /// The current power lives in the destination. One disjoint array holds
+    /// its square, including on targets too small for a multi-array object.
+    #[inline(never)]
+    const fn direct_pow_rows<const N: usize>(
+      out: &mut [Limb; N], a: MagSlice<'_, true>, exp: u32,
+    ) -> bool {
+      a.write_into(out);
+      let mut lp = a.len();
+      let mut overflow = false;
+      let mut i = exp.ilog2();
+      let mut temp = [0; N];
+      while i > 0 {
+        i -= 1;
+        clear(&mut temp);
+        overflow |= overflowing_mul_rows_into(&mut temp, out, out, lp, lp);
+        if exp >> i & 1 != 0 {
+          clear(out);
+          overflow |= magnitude_rows(out, None, a, MagSlice::plain(trim(&temp)));
+        } else {
+          copy_limbs(out, &temp);
+        }
+        lp = significant_limbs(out);
+        if lp == 0 {
+          return true;
+        }
+      }
+      overflow
+    }
+
+    #[inline]
+    fn direct_pow_long<const N: usize, const SIGNED: bool>(
+      out: &mut [Limb; N], a: MagSlice<'_, true>, exp: u32, place: Work,
+    ) -> bool {
+      const {
+        let capacity = direct_pow_arrays(N, SIGNED).saturating_mul(N);
+        assert!(direct_pow_bound(N, SIGNED, THRESHOLDS) <= capacity);
+      }
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(direct_pow_arrays(N, SIGNED), N) } {
+        let need = direct_pow_need(a, exp, N, THRESHOLDS);
+        if fits_allocation(need, isize::MAX as usize) {
+          return with_work(need, |work| direct_pow_in(out, a, exp, work, THRESHOLDS));
+        }
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      power_on_stack::<N, SIGNED>(out, a, exp)
+    }
+
+    /// The caller returns the original representation for exponent one.
+    #[inline]
+    const fn power_short<const N: usize>(
+      out: &mut [Limb; N], a: MagSlice<'_, true>, exp: u32,
+    ) -> Option<bool> {
+      debug_assert!(exp != 1);
+      let overflow = if exp == 0 {
+        clear(out);
+        if N == 0 {
+          return Some(true);
+        }
+        out[0] = 1;
+        false
+      } else if a.is_zero() || a.is_one() {
+        a.write_into(out);
+        false
+      } else if N == 1 {
+        let (word, flag) = a.limb(0).overflowing_pow(exp);
+        out[0] = word;
+        flag
+      } else if a.len() == 1 && a.limb(0).is_power_of_two() {
+        clear(out);
+        let bit = a.limb(0).trailing_zeros() as u64 * exp as u64;
+        let index = bit / Limb::BITS as u64;
+        if index < N as u64 {
+          out[index as usize] = 1 << (bit % Limb::BITS as u64);
+          false
+        } else {
+          true
+        }
+      } else {
+        return None;
+      };
+      Some(overflow)
+    }
+
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    const fn power_arrays<const N: usize, const K: usize>(
+      out: &mut [Limb; N], a: MagSlice<'_, true>, exp: u32,
+    ) -> bool {
+      let mut buf = [[0; N]; K];
+      let t = if K <= 4 { PLAIN } else { THRESHOLDS };
+      direct_pow_in(out, a, exp, buf.as_flattened_mut(), t)
+    }
+
+    #[inline(never)]
+    const fn power_local_into<const N: usize, const FAST: bool>(
+      out: &mut [Limb; N], a: MagSlice<'_, true>, exp: u32, need: usize,
+    ) -> bool {
+      let mut buf = [0; LOCAL_LIMBS];
+      let t = if FAST { THRESHOLDS } else { PLAIN };
+      direct_pow_in(out, a, exp, buf.split_at_mut(need).0, t)
+    }
+
+    /// At small widths the fixed arrays already fit every exponent. Size
+    /// the work at run time only when a smaller local frame can win.
+    #[inline]
+    const fn power_on_stack<const N: usize, const SIGNED: bool>(
+      out: &mut [Limb; N], a: MagSlice<'_, true>, exp: u32,
+    ) -> bool {
+      if const { cfg!(target_pointer_width = "16")
+        || direct_pow_arrays(N, SIGNED).saturating_mul(N) > LOCAL_LIMBS }
+      {
+        let need = direct_pow_need(a, exp, N, THRESHOLDS);
+        if need == 0 {
+          return direct_pow_in(out, a, exp, &mut [], THRESHOLDS);
+        }
+        if need <= LOCAL_LIMBS {
+          return power_local_into::<N, true>(out, a, exp, need);
+        }
+        if const { cfg!(target_pointer_width = "16") || !direct_pow_fits(N, SIGNED) }
+        {
+          let plain = direct_pow_need(a, exp, N, PLAIN);
+          if plain <= LOCAL_LIMBS {
+            return power_local_into::<N, false>(out, a, exp, plain);
+          }
+        }
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      {
+        if const { overflowing_pow_fast_arrays(N) == 6
+          && arrays_fit_object(direct_pow_arrays(N, SIGNED), N)
+          && direct_pow_fits(N, SIGNED) }
+        {
+          if SIGNED {
+            return power_arrays::<N, 7>(out, a, exp);
+          }
+          return power_arrays::<N, 6>(out, a, exp);
+        }
+        if const { SIGNED && arrays_fit_object(4, N) } {
+          return power_arrays::<N, 4>(out, a, exp);
+        }
+        if const { !SIGNED && arrays_fit_object(3, N) } {
+          return power_arrays::<N, 3>(out, a, exp);
+        }
+      }
+      direct_pow_rows(out, a, exp)
+    }
+
+    pub(crate) const fn signed_power<const N: usize>(
+      base: &[Limb; N], exp: u32, bits: u32,
+    ) -> ([Limb; N], bool) {
+      if exp == 1 {
+        return (*base, false);
+      }
+      let mut out = [0; N];
+      let a = operand_view(base, true);
+      let carried = match power_short(&mut out, a, exp) {
+        Some(flag) => flag,
+        None => power_on_stack::<N, true>(&mut out, a, exp),
+      };
+      let negative = a.neg && exp & 1 != 0;
+      let flag = finish_product::<N, true>(&mut out, carried, negative, bits, false);
+      (out, flag)
+    }
+
+    #[inline]
+    pub(crate) fn power_into_at<const N: usize, const SIGNED: bool>(
+      out: &mut [Limb; N], base: &[Limb; N], exp: u32, bits: u32, saturate: bool, place: Work,
+    ) -> bool {
+      if exp == 1 {
+        copy_limbs(out, base);
+        return false;
+      }
+      let a = operand_view(base, SIGNED);
+      let negative = a.neg && exp & 1 != 0;
+      if saturate && N >= LENGTHS_FROM && bits != 0
+        && a.bit_length().saturating_sub(1) as u64 * exp as u64 >= bits as u64
+      {
+        bound_into(out, bits, SIGNED, !negative);
+        return true;
+      }
+      let overflow = match power_short(out, a, exp) {
+        Some(flag) => flag,
+        None => direct_pow_long::<N, SIGNED>(out, a, exp, place),
+      };
+      finish_product::<N, SIGNED>(out, overflow, negative, bits, saturate)
+    }
+
+    /// Decides a checked or forwarded power before any result allocation.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) const fn decide_power<const N: usize, const SIGNED: bool>(
+      base: &[Limb; N],
+      exp: u32,
+      bits: u32,
+    ) -> $crate::int::PowerDecision {
+      use $crate::int::PowerDecision;
+      if exp == 0 {
+        return if (!SIGNED && bits >= 1) || (SIGNED && bits >= 2) {
+          PowerDecision::One
+        } else {
+          PowerDecision::Overflows
+        };
+      }
+      if exp == 1 {
+        return PowerDecision::CopyBase;
+      }
+      let a = operand_view(base, SIGNED);
+      if a.is_zero() {
+        return PowerDecision::Zero;
+      }
+      let negative = a.neg && (exp & 1 != 0);
+      if a.is_one() {
+        return if negative {
+          PowerDecision::CopyBase
+        } else if (!SIGNED && bits >= 1) || (SIGNED && bits >= 2) {
+          PowerDecision::One
+        } else {
+          PowerDecision::Overflows
+        };
+      }
+      if let Some(k) = a.exponent_of_two() {
+        let bit = (k as u64).saturating_mul(exp as u64);
+        return if !SIGNED {
+          if bit < bits as u64 {
+            PowerDecision::PowerOfTwo(bit as u32)
+          } else {
+            PowerDecision::Overflows
+          }
+        } else if bit < (bits as u64).saturating_sub(1) {
+          if negative {
+            PowerDecision::NegPowerOfTwo(bit as u32)
+          } else {
+            PowerDecision::PowerOfTwo(bit as u32)
+          }
+        } else if negative && bits > 0 && bit == (bits - 1) as u64 {
+          PowerDecision::Min
+        } else {
+          PowerDecision::Overflows
+        };
+      }
+      let a_bits = a.bit_length() as u64;
+      let upper = a_bits.saturating_mul(exp as u64);
+      if (!SIGNED && upper <= bits as u64) || (SIGNED && upper < bits as u64) {
+        return PowerDecision::Fits;
+      }
+      if N >= LENGTHS_FROM
+        && bits > 0
+        && a_bits.saturating_sub(1).saturating_mul(exp as u64)
+          >= (bits as u64).saturating_sub(SIGNED as u64)
+      {
+        return PowerDecision::Overflows;
+      }
+      PowerDecision::Open
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_pow_bound(n: usize, signed: bool, t: Thresholds) -> usize {
+      n.saturating_add(direct_pow_bound(n, signed, t))
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_pow_arrays(n: usize, signed: bool) -> usize {
+      1 + direct_pow_arrays(n, signed)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn open_pow_need(a: MagSlice<'_, true>, exp: u32, n: usize, t: Thresholds) -> usize {
+      n.saturating_add(direct_pow_need(a, exp, n, t))
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[track_caller]
+    fn open_pow_in<const N: usize, const SIGNED: bool, R>(
+      a: MagSlice<'_, true>,
+      exp: u32,
+      bits: u32,
+      checked: bool,
+      work: &mut [Limb],
+      t: Thresholds,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<R> {
+      let (out_slice, rest) = work.split_at_mut(N);
+      let Some(out_arr) = out_slice.first_chunk_mut::<N>() else {
+        unreachable!();
+      };
+      let carried = direct_pow_in(out_arr, a, exp, rest, t);
+      let negative = a.neg && (exp & 1 != 0);
+      let overflow = finish_product::<N, SIGNED>(out_arr, carried, negative, bits, false);
+      if overflow {
+        if checked {
+          return None;
+        }
+        $crate::integer::arithmetic::overflow::forward_pow();
+      }
+      Some(publish(out_arr))
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct OpenPowRegion<const SIGNED: bool>;
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize, const SIGNED: bool> Region<N> for OpenPowRegion<SIGNED> {
+      const ARRAYS: usize = open_pow_arrays(N, SIGNED);
+      const BOUND: usize = open_pow_bound(N, SIGNED, THRESHOLDS);
+      const FAST_ARRAYS: usize = if overflowing_pow_fast_arrays(N) == 6 {
+        <Self as Region<N>>::ARRAYS
+      } else {
+        0
+      };
+      const PLAIN_ARRAYS: usize = if SIGNED { 5 } else { 4 };
+      const BUDGETED: bool = true;
+      const HAS_PLAIN: bool = true;
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    #[track_caller]
+    fn open_pow_single<const N: usize, const SIGNED: bool, R>(
+      a: MagSlice<'_, true>,
+      exp: u32,
+      bits: u32,
+      checked: bool,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<R> {
+      let mut out = [0; N];
+      let carried = direct_pow_rows(&mut out, a, exp);
+      let negative = a.neg && (exp & 1 != 0);
+      let overflow = finish_product::<N, SIGNED>(&mut out, carried, negative, bits, false);
+      if overflow {
+        if checked {
+          return None;
+        }
+        $crate::integer::arithmetic::overflow::forward_pow();
+      }
+      Some(publish(&out))
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct OpenPowBody<'a, const N: usize, const SIGNED: bool> {
+      a: MagSlice<'a, true>,
+      exp: u32,
+      bits: u32,
+      checked: bool,
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize, const SIGNED: bool, R, P: FnOnce(&[Limb]) -> R> RegionBody<P, Option<R>>
+      for OpenPowBody<'_, N, SIGNED>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(self, work: &mut [Limb], t: Thresholds, _: usize, publish: P) -> Option<R> {
+        open_pow_in::<N, SIGNED, R>(self.a, self.exp, self.bits, self.checked, work, t, publish)
+      }
+    }
+
+    /// Computes an open power (where bit lengths did not decide overflow) inside working space,
+    /// lending the finalized limbs to `publish` only when accepted or after overflow forwarding.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    #[track_caller]
+    pub(crate) fn open_power_at_with<const N: usize, const SIGNED: bool, R>(
+      base: &[Limb; N],
+      exp: u32,
+      bits: u32,
+      checked: bool,
+      place: Work,
+      publish: impl FnOnce(&[Limb]) -> R,
+    ) -> Option<R> {
+      let a = operand_view(base, SIGNED);
+      match with_region::<N, OpenPowRegion<SIGNED>, _, _, _>(
+        place,
+        publish,
+        |t, _| open_pow_need(a, exp, N, t),
+        OpenPowBody::<N, SIGNED> {
+          a,
+          exp,
+          bits,
+          checked,
+        },
+      ) {
+        Ok(out) => out,
+        Err(publish) => open_pow_single::<N, SIGNED, R>(a, exp, bits, checked, publish),
+      }
+    }
+
+    #[cfg(all(feature = "num-traits", any(feature = "std", feature = "alloc")))]
+    #[track_caller]
+    fn pow_assign_in_work<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      exp: u32,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (overflow, negative) = {
+        let a = operand_view(&*acc, SIGNED);
+        let negative = a.neg && (exp & 1 != 0);
+        let (out_slice, rest) = work.split_at_mut(N);
+        let Some(out_arr) = out_slice.first_chunk_mut::<N>() else {
+          unreachable!();
+        };
+        let carried = direct_pow_in(out_arr, a, exp, rest, t);
+        let overflow = finish_product::<N, SIGNED>(out_arr, carried, negative, bits, false);
+        (overflow, negative)
+      };
+      if overflow {
+        match mode {
+          $crate::int::AssignMode::Forward => {
+            $crate::integer::arithmetic::overflow::forward_pow();
+          }
+          $crate::int::AssignMode::Saturating => {
+            bound_into(acc, bits, SIGNED, !negative);
+            return;
+          }
+          $crate::int::AssignMode::Wrapping => {}
+        }
+      }
+      copy_limbs(acc, work.split_at(N).0);
+    }
+
+    #[cfg(all(feature = "num-traits", any(feature = "std", feature = "alloc")))]
+    #[inline(never)]
+    #[track_caller]
+    fn pow_assign_single<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      exp: u32,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    ) {
+      let mut out = [0; N];
+      let overflow = {
+        let a = operand_view(&*acc, SIGNED);
+        let carried = direct_pow_rows(&mut out, a, exp);
+        let negative = a.neg && (exp & 1 != 0);
+        finish_product::<N, SIGNED>(
+          &mut out,
+          carried,
+          negative,
+          bits,
+          matches!(mode, $crate::int::AssignMode::Saturating),
+        )
+      };
+      if overflow && matches!(mode, $crate::int::AssignMode::Forward) {
+        $crate::integer::arithmetic::overflow::forward_pow();
+      }
+      *acc = out;
+    }
+
+    #[cfg(all(feature = "num-traits", any(feature = "std", feature = "alloc")))]
+    struct PowAssignBody<const N: usize, const SIGNED: bool> {
+      exp: u32,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+    }
+
+    #[cfg(all(feature = "num-traits", any(feature = "std", feature = "alloc")))]
+    impl<const N: usize, const SIGNED: bool> RegionBody<&mut [Limb; N], ()>
+      for PowAssignBody<N, SIGNED>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(self, work: &mut [Limb], t: Thresholds, _: usize, acc: &mut [Limb; N]) {
+        pow_assign_in_work::<N, SIGNED>(acc, self.exp, self.bits, self.mode, work, t);
+      }
+    }
+
+    /// Raises `acc` to `exp` in place under `mode`, computing in working space for wide heap
+    /// operands so a panicking overflow leaves `acc` unchanged and no width array is placed on the
+    /// stack.
+    #[cfg(feature = "num-traits")]
+    #[inline]
+    #[track_caller]
+    pub(crate) fn pow_assign_at<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      exp: u32,
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      place: Work,
+    ) {
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { N.saturating_mul(LIMB_BYTES) > BOX_INLINE_BYTES } {
+        use $crate::int::{AssignMode, PowerDecision};
+        match decide_power::<N, SIGNED>(acc, exp, bits) {
+          PowerDecision::CopyBase => return,
+          PowerDecision::Zero => {
+            clear(acc);
+            return;
+          }
+          PowerDecision::One => {
+            clear(acc);
+            if N > 0 {
+              acc[0] = 1;
+            }
+            return;
+          }
+          PowerDecision::Min => {
+            bound_into(acc, bits, SIGNED, false);
+            return;
+          }
+          PowerDecision::PowerOfTwo(k) => {
+            clear(acc);
+            set_bit_assign(acc, k, true, bits, SIGNED);
+            return;
+          }
+          PowerDecision::NegPowerOfTwo(k) => {
+            clear(acc);
+            set_bit_assign(acc, k, true, bits, SIGNED);
+            negate_in_place(acc);
+            return;
+          }
+          PowerDecision::Overflows => {
+            match mode {
+              AssignMode::Forward => $crate::integer::arithmetic::overflow::forward_pow(),
+              AssignMode::Saturating => {
+                let negative = SIGNED && limbs_fill(acc, true) != 0 && (exp & 1 != 0);
+                bound_into(acc, bits, SIGNED, !negative);
+                return;
+              }
+              AssignMode::Wrapping => {}
+            }
+            if exp == 0 {
+              clear(acc);
+              if N > 0 {
+                acc[0] = 1;
+              }
+              extend_assign(acc, bits, SIGNED);
+              return;
+            }
+            let (a_is_one, a_neg, a_pow2) = {
+              let a = operand_view(&*acc, SIGNED);
+              (a.is_one(), a.neg, a.exponent_of_two())
+            };
+            if a_is_one {
+              clear(acc);
+              if N > 0 {
+                acc[0] = 1;
+              }
+              if a_neg && (exp & 1 != 0) {
+                negate_in_place(acc);
+              }
+              extend_assign(acc, bits, SIGNED);
+              return;
+            }
+            if let Some(k) = a_pow2 {
+              let bit = (k as u64).saturating_mul(exp as u64);
+              let negative = a_neg && (exp & 1 != 0);
+              clear(acc);
+              if bit < bits as u64 {
+                set_bit_assign(acc, bit as u32, true, bits, SIGNED);
+                if negative {
+                  negate_in_place(acc);
+                }
+                extend_assign(acc, bits, SIGNED);
+              }
+              return;
+            }
+          }
+          PowerDecision::Fits | PowerDecision::Open => {}
+        }
+        let (a_bits, a_len, a_neg) = {
+          let a = operand_view(&*acc, SIGNED);
+          (a.bit_length() as u64, a.len(), a.neg)
+        };
+        if let Err(acc) = with_region::<N, OpenPowRegion<SIGNED>, _, _, _>(
+          place,
+          acc,
+          |t, _| {
+            let base = overflowing_pow_need(a_bits, exp, N, t);
+            N.saturating_add(if !a_neg || (exp == 2 && a_len <= N / 2) {
+              base
+            } else {
+              base.saturating_add(a_len)
+            })
+          },
+          PowAssignBody::<N, SIGNED> { exp, bits, mode },
+        ) {
+          pow_assign_single::<N, SIGNED>(acc, exp, bits, mode);
+        }
+        return;
+      }
+      let mut out = [0; N];
+      let overflow = power_into_at::<N, SIGNED>(
+        &mut out,
+        acc,
+        exp,
+        bits,
+        matches!(mode, $crate::int::AssignMode::Saturating),
+        place,
+      );
+      if overflow && matches!(mode, $crate::int::AssignMode::Forward) {
+        $crate::integer::arithmetic::overflow::forward_pow();
+      }
+      *acc = out;
     }
 
     /// `base^exp` modulo `2^(B * N)`, and whether it is `2^(B * N)` or more, using only single
@@ -16747,10 +16883,14 @@ macro_rules! limb_layer {
       // Pad odd counts at the high end before rounding the normalizing shift down
       // to an even number. The shift can include a whole limb.
       let shift = (value[n - 1].leading_zeros() + (n % 2) as u32 * Limb::BITS) & !1;
-      let whole = (shift / Limb::BITS) as usize;
-      input[0] = 0;
-      let carry = shift_left_into(input.split_at_mut(whole).1, value, n, shift % Limb::BITS);
-      debug_assert!(whole + n == input.len() && carry == 0);
+      if shift == 0 {
+        copy_limbs(input, value);
+      } else {
+        let whole = (shift / Limb::BITS) as usize;
+        input[0] = 0;
+        let carry = shift_left_into(input.split_at_mut(whole).1, value, n, shift % Limb::BITS);
+        debug_assert!(whole + n == input.len() && carry == 0);
+      }
       let (root, rest) = out.split_at_mut(h);
       sqrtrem(input, root, scratch, t);
       // floor(floor(sqrt(v * 4^c)) / 2^c) = floor(sqrt(v)).
@@ -17220,11 +17360,20 @@ macro_rules! limb_layer {
     }
 
     /// Cases that need no working space after the single-limb and identity cases.
-    const fn root_short(out: &mut [Limb], value: MagSlice<'_, true>, degree: u32) -> bool {
+    #[inline]
+    const fn root_short<const SQRT: bool>(
+      out: &mut [Limb], value: MagSlice<'_, true>, degree: u32,
+    ) -> bool {
       debug_assert!(value.len() >= 2 && degree >= 2);
+      debug_assert!(!SQRT || (degree == 2 && !value.is_negative()));
       if value.fits_u128() {
         write_scalar_root(out, scalar_root(value.to_u128(), degree));
         return true;
+      }
+      // Above 128 bits a square root has only two shortcuts left, a
+      // power of four and its predecessor. Their low words are 0 and MAX.
+      if SQRT && value.limbs[0] != 0 && value.limbs[0] != Limb::MAX {
+        return false;
       }
       let m = value.bit_length();
       if degree >= m {
@@ -17373,10 +17522,10 @@ macro_rules! limb_layer {
       value: MagSlice<'_, true>,
       degree: u32,
     ) {
-      if !root_short(out, value, degree) && const { N > (128 / Limb::BITS) as usize } {
+      if !root_short::<SQRT>(out, value, degree) && const { N > (128 / Limb::BITS) as usize } {
         root_on_stack::<N, SQRT>(out, value, degree);
       }
-      if value.is_negative() {
+      if !SQRT && value.is_negative() {
         negate_in_place(out);
       }
     }
@@ -17391,7 +17540,7 @@ macro_rules! limb_layer {
       let heap = place.is_heap();
       #[cfg(any(feature = "std", feature = "alloc"))]
       if heap && const { N > (128 / Limb::BITS) as usize && spills(root_arrays::<SQRT>(N), N) } {
-        if !root_short(out, value, degree) {
+        if !root_short::<SQRT>(out, value, degree) {
           let need = root_need::<SQRT>(value.len(), THRESHOLDS);
           if fits_allocation(need, isize::MAX as usize) {
             with_work(need, |work| root_in::<SQRT>(out, value, degree, work, THRESHOLDS));
@@ -17399,7 +17548,7 @@ macro_rules! limb_layer {
             root_on_stack::<N, SQRT>(out, value, degree);
           }
         }
-        if value.is_negative() {
+        if !SQRT && value.is_negative() {
           negate_in_place(out);
         }
         return;
@@ -17510,6 +17659,213 @@ macro_rules! limb_layer {
       })
     }
 
+    /// Default widening results above 128 bits are u64 arrays. The readers
+    /// zero- or sign-extend the operands independently of their physical widths.
+    /// A virtual magnitude avoids extending a short negative to the result width.
+    #[inline]
+    fn wide_operand(
+      word: impl Fn(usize) -> u64, bits: u32, signed: bool,
+    ) -> (usize, bool, impl Fn(usize) -> Limb) {
+      let mut n = bits.div_ceil(64) as usize;
+      let neg = signed && n != 0 && word(n - 1) >> 63 != 0;
+      let mut first = 0;
+      if neg {
+        while first < n && word(first) == 0 {
+          first += 1;
+        }
+      }
+      let read = move |i| {
+        let x = word(i);
+        if !neg || i < first {
+          x as Limb
+        } else if i == first {
+          x.wrapping_neg() as Limb
+        } else {
+          (!x) as Limb
+        }
+      };
+      while n != 0 && read(n - 1) == 0 {
+        n -= 1;
+      }
+      (n, neg, read)
+    }
+
+    /// Both operands must reach k words before we need scratch. At most
+    /// N+1 words are live in the operands and again in the temporary product.
+    /// For N >= 2k-1, 2(N+1) plus the kernel's 3N is at most 6N.
+    const fn wide_words_arrays(n: usize) -> usize {
+      if n.saturating_add(1) < 2 * THRESHOLDS.karatsuba { 0 } else { 6 }
+    }
+
+    const fn wide_words_bound(n: usize) -> usize {
+      if wide_words_arrays(n) == 0 {
+        0
+      } else {
+        n.saturating_add(1).saturating_mul(2).saturating_add(product_bound(n, THRESHOLDS))
+      }
+    }
+
+    #[inline(never)]
+    fn wide_words_local(need: usize, f: impl FnOnce(&mut [Limb])) {
+      let mut buf = [0; PRODUCT_LIMBS];
+      f(&mut buf[..need]);
+    }
+
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    fn wide_words_fixed<const N: usize>(need: usize, f: impl FnOnce(&mut [Limb])) {
+      let mut buf: [[Limb; N]; 6] = [[0; N]; 6];
+      f(&mut buf.as_flattened_mut()[..need]);
+    }
+
+    /// Empty scratch selects rows, including when the arrays would exceed
+    /// the stack budget or the target's maximum object size.
+    #[inline]
+    fn wide_words_work<const N: usize>(need: usize, place: Work, f: impl FnOnce(&mut [Limb])) {
+      const { assert!(wide_words_bound(N) <= wide_words_arrays(N).saturating_mul(N)) };
+      debug_assert!(need <= wide_words_bound(N));
+      if need == 0 {
+        return f(&mut []);
+      }
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(wide_words_arrays(N), N) }
+        && fits_allocation(need, isize::MAX as usize)
+      {
+        return with_work(need, f);
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      if need <= PRODUCT_LIMBS && const {
+        cfg!(target_pointer_width = "16") || N.saturating_mul(6) > PRODUCT_LIMBS
+      } {
+        return wide_words_local(need, f);
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      if const { arrays_fit_object(6, N)
+        && N.saturating_mul(6 * LIMB_BYTES) <= $crate::TABLE_BUDGET }
+      {
+        return wide_words_fixed::<N>(need, f);
+      }
+      f(&mut []);
+    }
+
+    /// The two inputs have at most N+1 words together. Only at N+1 can
+    /// the full product need an extra word. Its top word must be zero.
+    const fn wide_words_need(la: usize, lb: usize, n: usize) -> usize {
+      if smaller(la, lb) < THRESHOLDS.karatsuba {
+        return 0;
+      }
+      let sum = la.saturating_add(lb);
+      let space = if sum <= n { sum } else { sum.saturating_mul(2) };
+      space.saturating_add(multiply_need(la, lb, THRESHOLDS))
+    }
+
+    #[inline]
+    pub(crate) fn wide_words_at<const N: usize>(
+      lhs: impl Fn(usize) -> u64, rhs: impl Fn(usize) -> u64,
+      widths: (u32, u32), signed: bool, place: Work,
+    ) -> [Limb; N] {
+      const { assert!(Limb::BITS == 64) };
+      debug_assert!(widths.0 as u64 + widths.1 as u64 <= 65536);
+      let (la, na, a) = wide_operand(lhs, widths.0, signed);
+      let (lb, nb, b) = wide_operand(rhs, widths.1, signed);
+      let mut out = [0; N];
+      if la == 0 || lb == 0 {
+        return out;
+      }
+      let sum = la + lb;
+      let need = if const { wide_words_arrays(N) == 0 } {
+        0
+      } else {
+        wide_words_need(la, lb, N)
+      };
+      let compute = |work: &mut [Limb]| {
+        if work.is_empty() {
+          let mut i = 0;
+          while i < la {
+            let x = a(i);
+            let mut carry = 0;
+            let mut j = 0;
+            while j < lb {
+              (out[i + j], carry) = $carrying_mul_add(x, b(j), carry, out[i + j]);
+              j += 1;
+            }
+            if i + lb < N {
+              out[i + lb] = carry;
+            } else {
+              debug_assert!(carry == 0);
+            }
+            i += 1;
+          }
+        } else {
+          debug_assert!(work.len() == need);
+          let (ap, rest) = work.split_at_mut(la);
+          let (bp, rest) = rest.split_at_mut(lb);
+          for (i, x) in ap.iter_mut().enumerate() {
+            *x = a(i);
+          }
+          for (i, x) in bp.iter_mut().enumerate() {
+            *x = b(i);
+          }
+          if sum <= N {
+            multiply(&mut out[..sum], ap, bp, rest, THRESHOLDS);
+          } else {
+            let (prod, scratch) = rest.split_at_mut(sum);
+            multiply(prod, ap, bp, scratch, THRESHOLDS);
+            debug_assert!(prod[N] == 0);
+            out.copy_from_slice(&prod[..N]);
+          }
+        }
+      };
+      wide_words_work::<N>(need, place, compute);
+      if na != nb {
+        negate_in_place(&mut out);
+      }
+      out
+    }
+
+    /// The overflow of the next power is known before taking result storage.
+    pub(crate) const fn next_exponent<const N: usize>(value: &[Limb; N]) -> u32 {
+      match checked_ilog2(value) {
+        Some(log) if matches!(lowest_one(value), Some(i) if i == log) => log,
+        Some(log) => log + 1,
+        None => 0,
+      }
+    }
+
+    /// The caller rejects degree zero and a negative operand with even degree.
+    #[inline]
+    #[cfg(any(
+      feature = "std", feature = "alloc", all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    pub(crate) fn root_result_at<const N: usize, const SIGNED: bool>(
+      out: &mut [Limb; N], value: &[Limb; N], degree: u32, place: Work,
+    ) {
+      debug_assert!(degree > 0 && (degree & 1 != 0 || limbs_fill(value, SIGNED) == 0));
+      if degree == 1 {
+        copy_limbs(out, value);
+        return;
+      }
+      let a = operand_view(value, SIGNED);
+      if a.is_zero() {
+        clear(out);
+      } else if a.len() == 1 {
+        let word = if degree == 2 {
+          a.limb(0).isqrt()
+        } else {
+          $crate::int::$limb::nth_root(a.limb(0), degree)
+        };
+        write_scalar_root(out, word as u128);
+        if a.neg {
+          negate_in_place(out);
+        }
+      } else if degree == 2 {
+        root_into_at::<N, true>(out, a, 2, place);
+      } else {
+        root_into_at::<N, false>(out, a, degree, place);
+      }
+    }
+
     /// The smallest power of two at least `value`, wrapped to `bits` bits, and whether it is
     /// `2^bits` or more, as it is at zero bits, where the power of two of zero is one. Requires
     /// `bits <= B * N` and `value < 2^bits`.
@@ -17517,12 +17873,7 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let exp = match checked_ilog2(value) {
-        // `2^log2 <= value < 2^(log2 + 1)`.
-        Some(log2) if eq(value, &pow2(log2)) => log2,
-        Some(log2) => log2 + 1,
-        None => 0,
-      };
+      let exp = next_exponent(value);
       // `2^exp` wraps to zero at `bits <= exp`.
       if exp < bits {
         (pow2(exp), false)
@@ -17580,6 +17931,8 @@ macro_rules! limb_layer {
     /// and `rhs` holds `ceil(bits / B)` limbs and is below `2^bits`. Requires `inv` to be
     /// `-modulus^-1` modulo `2^B`, and `bits >= 1`. The result is below `modulus` when `lhs` is,
     /// and below `lhs` otherwise.
+    // The caller can supply constant slice lengths and a constant number of whole steps.
+    #[inline(always)]
     const fn montgomery_cios(
       out: &mut [Limb],
       lhs: &[Limb],
