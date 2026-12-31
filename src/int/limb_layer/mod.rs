@@ -7272,10 +7272,185 @@ macro_rules! limb_layer {
         if shift > 0 && i + 1 < len {
           value[i] |= limbs[i + 1] << (Limb::BITS - shift);
         }
-        let mut j = bn;
-        while j < cur_n {
-          bp[j] = 0;
-          j += 1;
+        i += 1;
+      }
+      value
+    }
+
+    /// `value >> shift`. Requires `shift < B`.
+    #[cfg(any(feature = "maths", test))]
+    pub(crate) const fn shr<const N: usize>(value: &[Limb; N], shift: u32) -> [Limb; N] {
+      // The bits taken from the next limb below would be shifted by `B` bits, which overflows.
+      if shift == 0 {
+        return *value;
+      }
+      let mut shifted = [0; N];
+      let mut i = 0;
+      while i < N {
+        shifted[i] = value[i] >> shift;
+        if i + 1 < N {
+          shifted[i] |= value[i + 1] << (Limb::BITS - shift);
+        }
+        i += 1;
+      }
+      shifted
+    }
+
+    /// The limbs of the local buffer of the stack-only shells beside the products, a kibibyte at
+    /// every `WORK_STACK`, since they cannot take the heap. `div_rem`, `exact_quotient`,
+    /// `overflowing_pow`, `gcd`, `checked_lcm_bits`, `extended_gcd` and the operations whose shells
+    /// `work_shells!` writes compute in it short operands of a storage whose arrays hold more: a
+    /// short operation in a wide storage then clears the buffer, and neither clears nor allocates
+    /// arrays. Where a shell declares no arrays, its fallbacks take the buffer first.
+    pub(crate) const LOCAL_LIMBS: usize = 1024 / LIMB_BYTES;
+
+    /// The limbs of the local buffer of the stack-only products, `overflowing_mul` and
+    /// `widening_mul`: a kibibyte, or `TABLE_BUDGET` where that is less. It takes their short
+    /// operands of a wide storage, and where their arrays pass the budget, the operands whose need
+    /// it holds, while rows, which take no working space, compute the others. Below `LOCAL_LIMBS`,
+    /// it also tells `overflowing_pow_bounded` and `buffer_passes_budget` that the budget is below
+    /// a kibibyte.
+    const PRODUCT_LIMBS: usize = smaller($crate::TABLE_BUDGET, 1024) / LIMB_BYTES;
+
+    /// Returns `true` if a shell that `TABLE_BUDGET` limits declares fewer arrays than the `arrays`
+    /// of `limbs` limbs of its fast form: they pass the budget, and its plain form declares `plain`
+    /// of them.
+    #[cfg(any(test, not(target_pointer_width = "16")))]
+    const fn over_budget(arrays: usize, plain: usize, limbs: usize) -> bool {
+      arrays > plain
+        && arrays.saturating_mul(limbs).saturating_mul(LIMB_BYTES) > $crate::TABLE_BUDGET
+    }
+
+    /// Returns `true` if the local buffer passes `TABLE_BUDGET` and is no smaller than the `plain`
+    /// arrays of `limbs` limbs that the shell's plain form declares, which then takes its place.
+    const fn buffer_passes_budget(plain: usize, limbs: usize) -> bool {
+      PRODUCT_LIMBS < LOCAL_LIMBS && plain.saturating_mul(limbs) <= LOCAL_LIMBS
+    }
+
+    /// The limbs of the local buffer of a call that can take the heap, at most a kibibyte and
+    /// capped at `WORK_STACK`: `with_work` computes in it before it allocates, and a fold of
+    /// products takes its block only for a step that needs more.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    const SPILL_LIMBS: usize = $crate::LOCAL_WORK / LIMB_BYTES;
+
+    /// Returns `true` when `arrays` arrays of `limbs` limbs exceed `WORK_STACK` bytes, saturating
+    /// so wide sizes never wrap.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    pub(crate) const fn spills(arrays: usize, limbs: usize) -> bool {
+      arrays.saturating_mul(limbs).saturating_mul(LIMB_BYTES) > $crate::WORK_STACK
+    }
+
+    /// Returns `true` if `need` limbs take at most `largest` bytes. A heap arm passes the largest
+    /// allocation of the target, `isize::MAX` bytes, beyond which a block's layout is invalid and
+    /// `vec!` panics before it allocates: a need past it computes as the const shell does.
+    #[cfg(any(test, feature = "std", feature = "alloc"))]
+    pub(crate) const fn fits_allocation(need: usize, largest: usize) -> bool {
+      need <= largest / LIMB_BYTES
+    }
+
+    /// Calls `body` with `need` zeroed limbs of working space: from a local buffer of `SPILL_LIMBS`
+    /// when it holds them, and otherwise from one zeroed heap allocation freed before this call
+    /// returns, which the `zeroize` feature zeroes first. Requires `need` limbs to fit an
+    /// allocation, as `fits_allocation` checks.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    pub(crate) fn with_work<T>(need: usize, body: impl FnOnce(&mut [Limb]) -> T) -> T {
+      if need <= SPILL_LIMBS {
+        let mut local: [Limb; SPILL_LIMBS] = [0; SPILL_LIMBS];
+        body(local.split_at_mut(need).0)
+      } else {
+        let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; need]);
+        body(&mut work)
+      }
+    }
+
+    /// Compile-time shape of a working-space region for a non-`const` kernel family.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    pub(crate) trait Region<const N: usize> {
+      /// Number of storage arrays for the primary stack frame and spill check.
+      const ARRAYS: usize;
+      /// Closed-form limb bound checked against `ARRAYS * N`.
+      const BOUND: usize;
+      /// Primary stack-array count (zero when the fast form is skipped in favor of `PLAIN_ARRAYS`).
+      const FAST_ARRAYS: usize = Self::ARRAYS;
+      /// Optional stack-array count for a `PLAIN` fallback when the primary frame is not taken.
+      const PLAIN_ARRAYS: usize = 0;
+      /// Whether the primary stack-array frame is gated by `TABLE_BUDGET`.
+      const BUDGETED: bool = false;
+      /// Limb count compared against `TABLE_BUDGET` when `BUDGETED` holds.
+      const BUDGET_LIMBS: usize = Self::BOUND;
+      /// Whether the family can fall back to `PLAIN` thresholds in `LOCAL_LIMBS`.
+      const HAS_PLAIN: bool = false;
+      /// Whether the family scales a sliding-window table capacity (`pow_mod_neg_at_with`).
+      const TABLE: bool = false;
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct SingleArrayRegion;
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize> Region<N> for SingleArrayRegion {
+      const ARRAYS: usize = 1;
+      const BOUND: usize = N;
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    pub(crate) trait RegionBody<S, Out> {
+      #[track_caller]
+      fn run(self, work: &mut [Limb], t: Thresholds, cap: usize, state: S) -> Out;
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    pub(crate) struct PlainBody<F>(pub(crate) F);
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<S, Out, F: FnOnce(&mut [Limb], Thresholds, usize, S) -> Out> RegionBody<S, Out>
+      for PlainBody<F>
+    {
+      #[inline]
+      #[track_caller]
+      fn run(self, work: &mut [Limb], t: Thresholds, cap: usize, state: S) -> Out {
+        (self.0)(work, t, cap, state)
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    #[track_caller]
+    fn region_spill_local<S, Out, B: RegionBody<S, Out>>(
+      need: usize,
+      t: Thresholds,
+      cap: usize,
+      state: S,
+      body: B,
+    ) -> Out {
+      let mut local = [0; SPILL_LIMBS];
+      body.run(local.split_at_mut(need).0, t, cap, state)
+    }
+
     #[cfg(any(feature = "std", feature = "alloc"))]
     #[inline(never)]
     #[track_caller]
@@ -7567,6 +7742,793 @@ macro_rules! limb_layer {
     /// from there.
     const fn div_rem_arrays(n: usize) -> usize {
       if n < 2 * THRESHOLDS.division_halves { 3 } else { 4 }
+    }
+
+    /// With a quotient destination the numerator and divisor need at most
+    /// 2n+1 limbs. From twice the halves threshold, 4n also covers the recursive
+    /// scratch. A missing quotient is charged separately in `division_bound`.
+    const fn div_rem_bound(n: usize, t: Thresholds) -> usize {
+      if n < 2 {
+        0
+      } else if n < t.division_halves.saturating_mul(2) {
+        n.saturating_mul(2).saturating_add(1)
+      } else {
+        n.saturating_mul(4)
+      }
+    }
+
+    /// The `B` bits of `high * 2^B + low` that start `shift` bits below the top of `high`. Requires
+    /// `shift < B`.
+    const fn top_bits(high: Limb, low: Limb, shift: u32) -> Limb {
+      // A shift of zero takes no bits from the limb below, and the shift by `B` bits would
+      // overflow.
+      if shift == 0 {
+        high
+      } else {
+        high << shift | low >> (Limb::BITS - shift)
+      }
+    }
+
+    // Lengths, signs and the end of each complement carry chain survive
+    // allocation without either a second scan or a storage-sized copy.
+    #[inline]
+    const fn div_operand<const SIGNED: bool>(a: MagSlice<'_, SIGNED>) -> DivOperand {
+      DivOperand {
+        len: a.len(),
+        first: if SIGNED { a.first_nz } else { 0 },
+        negative: a.is_negative(),
+      }
+    }
+
+    #[inline]
+    const fn div_view<const SIGNED: bool>(raw: &[Limb], span: DivOperand) -> MagSlice<'_, SIGNED> {
+      MagSlice {
+        limbs: raw.split_at(span.len).0,
+        first_nz: if SIGNED { span.first } else { 0 },
+        neg: SIGNED && span.negative,
+      }
+    }
+
+    /// All comparisons here are on magnitudes. Among negative operands only
+    /// the logical minimum has a magnitude of exactly `bits` bits.
+    #[inline(always)]
+    pub(crate) const fn division_plan<const N: usize, const SIGNED: bool>(
+      lhs: &[Limb; N], rhs: &[Limb; N], bits: u32,
+    ) -> Result<DivPlan, DivError> {
+      let b = mag_view::<N, SIGNED>(rhs);
+      if b.is_zero() {
+        return Err(DivError::Zero);
+      }
+      let a = mag_view::<N, SIGNED>(lhs);
+      let kind = if b.is_one() {
+        if a.is_negative() && b.is_negative() && a.bit_length() == bits {
+          return Err(DivError::Overflow);
+        }
+        DivKind::Unit
+      } else if b.len() == 1 && a.len() > 1 {
+        DivKind::Word
+      } else {
+        match cmp_mag(a, b) {
+          Ordering::Less => DivKind::Below,
+          Ordering::Equal => DivKind::Equal,
+          Ordering::Greater if b.len() == 1 => DivKind::Word,
+          Ordering::Greater if a.len() == b.len() &&
+            b.limb(b.len() - 1).leading_zeros()
+              < a.limb(a.len() - 1).leading_zeros() + Limb::BITS / 2 => DivKind::Estimate,
+          Ordering::Greater => DivKind::Long,
+        }
+      };
+      Ok(DivPlan { lhs: div_operand(a), rhs: div_operand(b), kind })
+    }
+
+    struct Division<'a, 'o, const N: usize, const SIGNED: bool, const ZEROED: bool> {
+      a: MagSlice<'a, SIGNED>,
+      b: MagSlice<'a, SIGNED>,
+      q: Option<&'o mut [Limb; N]>,
+      r: Option<&'o mut [Limb; N]>,
+      mode: DivMode,
+    }
+
+    #[inline]
+    const fn needs_half(mode: DivMode) -> bool {
+      matches!(mode, DivMode::Round(
+        RoundingMode::HalfEven | RoundingMode::HalfUp | RoundingMode::HalfDown
+      ))
+    }
+
+    // Compare 2r to d from the bottom. Each higher differing limb
+    // supersedes the previous comparison. No doubled array is needed.
+    #[inline]
+    const fn compare_double(
+      r: Limb, d: Limb, carry: Limb, lower: Ordering,
+    ) -> (Limb, Ordering) {
+      let twice = (r << 1) | carry;
+      let order = if twice < d {
+        Ordering::Less
+      } else if twice > d {
+        Ordering::Greater
+      } else {
+        lower
+      };
+      (r >> (Limb::BITS - 1), order)
+    }
+
+    const fn compare_half<const RS: bool, const DS: bool>(
+      r: MagSlice<'_, RS>, d: MagSlice<'_, DS>,
+    ) -> Ordering {
+      let mut carry = 0;
+      let mut order = Ordering::Equal;
+      let mut i = 0;
+      while i < d.len() {
+        let word = if i < r.len() { r.limb(i) } else { 0 };
+        (carry, order) = compare_double(word, d.limb(i), carry, order);
+        i += 1;
+      }
+      if carry != 0 { Ordering::Greater } else { order }
+    }
+
+    #[inline]
+    const fn round_increment(
+      q: &[Limb], negative: bool, mode: RoundingMode, half: Ordering,
+    ) -> bool {
+      rounding::increments(
+        mode, negative, false, half, q[0] & 1 != 0,
+        matches!(mode, RoundingMode::Up05)
+          && remainder_by_limb(MagSlice::<false>::plain(q), 5) == 0,
+      )
+    }
+
+    /// Writes `|a| - |b|` into `out` and zeroes the spare limbs above `b.len()`
+    /// unless `ZEROED` holds. Requires `a.len() == b.len()` and `|a| >= |b|`.
+    #[inline]
+    const fn sub_mag_into<const N: usize, const SIGNED: bool, const ZEROED: bool>(
+      out: &mut [Limb; N], a: MagSlice<'_, SIGNED>, b: MagSlice<'_, SIGNED>,
+    ) {
+      let n = b.len();
+      let (low, high) = out.split_at_mut(n);
+      if !a.is_negative() && !b.is_negative() {
+        let a_lo = a.limbs.split_at(n).0;
+        let b_lo = b.limbs.split_at(n).0;
+        let mut borrow = false;
+        let mut i = 0;
+        if const { usize::BITS == 64 && Limb::BITS == 64 && N >= 16 } {
+          while i + 1 < n {
+            let x = a_lo[i] as u128 | ((a_lo[i + 1] as u128) << 64);
+            let y = b_lo[i] as u128 | ((b_lo[i + 1] as u128) << 64);
+            let (pair, first) = x.overflowing_sub(y);
+            let (pair, second) = pair.overflowing_sub(borrow as u128);
+            low[i] = pair as Limb;
+            low[i + 1] = (pair >> 64) as Limb;
+            borrow = first | second;
+            i += 2;
+          }
+        }
+        while i < n {
+          (low[i], borrow) = add_sub_word::<true>(a_lo[i], b_lo[i], borrow);
+          i += 1;
+        }
+        debug_assert!(!borrow);
+      } else {
+        a.copy_into(low);
+        let borrow = sub_mag_assign(low, b);
+        debug_assert!(!borrow);
+      }
+      if !ZEROED {
+        clear(high);
+      }
+    }
+
+    /// Writes `|a| - q * |b|` into `out` in one pass for non-negative inputs,
+    /// returning the borrow limb and whether the result is zero.
+    #[inline]
+    const fn submul_mag_into<const N: usize, const SIGNED: bool, const ZEROED: bool>(
+      out: &mut [Limb; N], a: MagSlice<'_, SIGNED>, b: MagSlice<'_, SIGNED>, q: Limb,
+    ) -> (Limb, bool) {
+      let n = b.len();
+      let (low, high) = out.split_at_mut(n);
+      let (borrow, exact) = if !a.is_negative() && !b.is_negative() {
+        let a_lo = a.limbs.split_at(n).0;
+        let b_lo = b.limbs.split_at(n).0;
+        let mut carry: Limb = 0;
+        let mut any: Limb = 0;
+        let mut i = 0;
+        while i < n {
+          let (prod_lo, prod_hi) = $carrying_mul_add(q, b_lo[i], carry, 0);
+          let (diff, under) = a_lo[i].overflowing_sub(prod_lo);
+          low[i] = diff;
+          any |= diff;
+          carry = prod_hi + under as Limb;
+          i += 1;
+        }
+        (carry, any == 0)
+      } else {
+        a.copy_into(low);
+        let borrow = submul_mag_limb(low, b, q);
+        (borrow, zero_limbs(low) == n)
+      };
+      if !ZEROED {
+        clear(high);
+      }
+      (borrow, exact)
+    }
+
+    impl<const N: usize, const SIGNED: bool, const ZEROED: bool>
+      Division<'_, '_, N, SIGNED, ZEROED>
+    {
+      /// A nonzero remainder implies |divisor| >= 2, so a unit increase
+      /// in quotient magnitude fits. Euclidean division increases it for
+      /// a negative dividend even when the truncating quotient is zero.
+      #[inline]
+      const fn finish(self, exact: bool, half: Ordering, last: Limb) -> DivFlags {
+        let euclid = matches!(self.mode, DivMode::Euclid) && self.a.is_negative() && !exact;
+        let negative = self.a.is_negative() != self.b.is_negative();
+        let mut away = euclid;
+        if let (false, DivMode::Round(mode)) = (exact, self.mode) {
+          away = match &self.q {
+            Some(q) => round_increment(q.as_slice(), negative, mode, half),
+            None => rounding::increments(mode, negative, false, half, last & 1 != 0, last % 5 == 0),
+          };
+        }
+        if let Some(q) = self.q {
+          if away {
+            let carry = increment(q, 1);
+            debug_assert!(!carry);
+          }
+          if negative {
+            negate_in_place(q);
+          }
+        }
+        if let Some(r) = self.r {
+          if euclid {
+            rsub_mag_assign(r.split_at_mut(self.b.len()).0, self.b);
+          } else if !exact && self.a.is_negative() && !matches!(self.mode, DivMode::Multiple) {
+            negate_in_place(r);
+          }
+        }
+        DivFlags { exact, away }
+      }
+
+      /// Only the halves kernel needs separate quotient limbs. The returned
+      /// top digit is a scalar. A normalization carry adds one low digit.
+      const fn need(&self, t: Thresholds) -> usize {
+        let (ln, dn) = (self.a.len(), self.b.len());
+        let carry = self.a.limb(ln - 1).leading_zeros() < self.b.limb(dn - 1).leading_zeros();
+        division_need(ln, dn, carry, self.q.is_none(), t)
+      }
+
+      /// A single pass subtracts the estimated product, keeping just the
+      /// borrow and rounding facts when no remainder was requested.
+      const fn subtract_digit(&self, digit: Limb) -> (Limb, bool, Ordering) {
+        let (mut borrow, mut any, mut carry) = (0, 0, 0);
+        let mut half = Ordering::Equal;
+        let mut i = 0;
+        while i < self.b.len() {
+          let word = self.b.limb(i);
+          let (low, high) = $carrying_mul_add(digit, word, borrow, 0);
+          let (diff, under) = self.a.limb(i).overflowing_sub(low);
+          borrow = high + under as Limb;
+          any |= diff;
+          if needs_half(self.mode) {
+            (carry, half) = compare_double(diff, word, carry, half);
+          }
+          i += 1;
+        }
+        (borrow, any == 0, if carry != 0 { Ordering::Greater } else { half })
+      }
+
+      /// With equal leading bit positions the quotient is one. Otherwise
+      /// the divisor's retained prefix has more than half a limb of bits.
+      /// The estimate exceeds the true quotient by at most one, since the
+      /// neglected fraction changes their ratio by less than one.
+      #[inline]
+      const fn estimate(mut self) -> DivFlags {
+        let n = self.a.len();
+        let top = self.a.limb(n - 1);
+        let shift = top.leading_zeros();
+        let other = self.b.limb(n - 1);
+        let mut digit = if shift == other.leading_zeros() {
+          1
+        } else {
+          top_bits(top, self.a.limb(n - 2), shift)
+            / top_bits(other, self.b.limb(n - 2), shift)
+        };
+        let (exact, half) = if let Some(ref mut r) = self.r {
+          if digit == 1 {
+            // Preflight excluded equality, so the remainder cannot be zero.
+            sub_mag_into::<N, SIGNED, ZEROED>(*r, self.a, self.b);
+            let half = if needs_half(self.mode) {
+              compare_half::<false, SIGNED>(MagSlice::plain(r.split_at(n).0), self.b)
+            } else {
+              Ordering::Less
+            };
+            (false, half)
+          } else {
+            let (borrow, mut exact) =
+              submul_mag_into::<N, SIGNED, ZEROED>(*r, self.a, self.b, digit);
+            if borrow != 0 {
+              digit -= 1;
+              let carry = add_mag_n(r.split_at_mut(n).0, self.b);
+              debug_assert!(carry, "the add-back cancels the borrow");
+              exact = zero_limbs(r.split_at(n).0) == n;
+            }
+            let half = if !exact && needs_half(self.mode) {
+              compare_half::<false, SIGNED>(MagSlice::plain(r.split_at(n).0), self.b)
+            } else {
+              Ordering::Less
+            };
+            (exact, half)
+          }
+        } else if digit == 1 && !needs_half(self.mode) {
+          (false, Ordering::Less)
+        } else {
+          let (borrow, exact, half) = self.subtract_digit(digit);
+          if borrow == 0 {
+            (exact, half)
+          } else {
+            digit -= 1;
+            let (borrow, exact, half) = self.subtract_digit(digit);
+            debug_assert!(borrow == 0);
+            (exact, half)
+          }
+        };
+        if let Some(ref mut q) = self.q {
+          q[0] = digit;
+          if !ZEROED {
+            clear(q.split_at_mut(1).1);
+          }
+        }
+        self.finish(exact, half, digit)
+      }
+
+      #[inline(always)]
+      const fn dispatch(mut self, kind: DivKind) -> DivFlags {
+        let mut half = Ordering::Less;
+        let mut last = 0;
+        let exact = match kind {
+          DivKind::Unit => {
+            if let Some(ref mut q) = self.q {
+              if ZEROED {
+                self.a.copy_into(q.split_at_mut(self.a.len()).0);
+              } else {
+                self.a.write_into(*q);
+              }
+            }
+            if !ZEROED && let Some(ref mut r) = self.r {
+              clear(*r);
+            }
+            true
+          }
+          DivKind::Below => {
+            if !ZEROED && let Some(ref mut q) = self.q {
+              clear(*q);
+            }
+            if let Some(ref mut r) = self.r {
+              if ZEROED {
+                self.a.copy_into(r.split_at_mut(self.a.len()).0);
+              } else {
+                self.a.write_into(*r);
+              }
+            }
+            if needs_half(self.mode) {
+              half = compare_half::<SIGNED, SIGNED>(self.a, self.b);
+            }
+            self.a.is_zero()
+          }
+          DivKind::Equal => {
+            if let Some(ref mut q) = self.q {
+              q[0] = 1;
+              if !ZEROED {
+                clear(q.split_at_mut(1).1);
+              }
+            }
+            if !ZEROED && let Some(ref mut r) = self.r {
+              clear(*r);
+            }
+            true
+          }
+          DivKind::Word => {
+            let d = self.b.limb(0);
+            let rem = if let Some(ref mut q) = self.q {
+              divide_word::<SIGNED, true, false, ZEROED>(*q, self.a, d).0
+            } else if matches!(self.mode, DivMode::Round(
+              RoundingMode::HalfEven | RoundingMode::Up05
+            )) {
+              let (rem, digit) = divide_word::<SIGNED, false, true, false>(&mut [], self.a, d);
+              last = digit;
+              rem
+            } else {
+              remainder_by_limb::<SIGNED>(self.a, d)
+            };
+            if let Some(ref mut r) = self.r {
+              r[0] = rem;
+              if !ZEROED {
+                clear(r.split_at_mut(1).1);
+              }
+            }
+            if needs_half(self.mode) {
+              half = if rem < d - rem { Ordering::Less }
+                else if rem > d - rem { Ordering::Greater } else { Ordering::Equal };
+            }
+            rem == 0
+          }
+          DivKind::Estimate => return self.estimate(),
+          DivKind::Long => return self.on_stack(),
+        };
+        self.finish(exact, half, last)
+      }
+    }
+
+    // The limb radix is 6 modulo 10. A missing quotient needs only the
+    // low decimal digit for HalfEven or Up05. The other modes ignore it.
+    #[inline]
+    const fn push_quotient_digit(last: Limb, word: Limb) -> Limb {
+      (6 * last + word % 10) % 10
+    }
+
+    #[inline]
+    const fn quotient_digit(low: &[Limb], high: Limb, mode: DivMode) -> Limb {
+      if matches!(mode, DivMode::Round(RoundingMode::HalfEven)) {
+        return if low.is_empty() { high } else { low[0] };
+      }
+      if !matches!(mode, DivMode::Round(RoundingMode::Up05)) {
+        return 0;
+      }
+      let mut last = high % 10;
+      let mut i = low.len();
+      while i != 0 {
+        i -= 1;
+        last = push_quotient_digit(last, low[i]);
+      }
+      last
+    }
+
+    /// STORE, DIGIT and ZEROED are compile-time choices. No destination test,
+    /// decimal reduction or sign conversion survives inside an unsigned
+    /// quotient loop. `value` can have leading zero limbs.
+    #[inline]
+    const fn divide_word<
+      const SIGNED: bool,
+      const STORE: bool,
+      const DIGIT: bool,
+      const ZEROED: bool,
+    >(
+      out: &mut [Limb], value: MagSlice<'_, SIGNED>, divisor: Limb,
+    ) -> (Limb, Limb) {
+      let len = value.len();
+      let q = if STORE {
+        let (q, padding) = out.split_at_mut(len);
+        if !ZEROED {
+          clear(padding);
+        }
+        q
+      } else {
+        out
+      };
+      let mut last = 0;
+      if len < RECIPROCAL_LIMBS {
+        let mut rem = 0;
+        let mut i = len;
+        if i != 0 {
+          i -= 1;
+          let top = value.limb(i);
+          if STORE { q[i] = top / divisor; }
+          if DIGIT { last = (top / divisor) % 10; }
+          rem = top % divisor;
+        }
+        while i != 0 {
+          i -= 1;
+          let (digit, next) = $div_rem_wide(rem, value.limb(i), divisor);
+          if STORE { q[i] = digit; }
+          if DIGIT { last = push_quotient_digit(last, digit); }
+          rem = next;
+        }
+        return (rem, last);
+      }
+      let shift = divisor.leading_zeros();
+      let d = divisor << shift;
+      let v = $reciprocal(d);
+      if shift == 0 {
+        let mut rem = 0;
+        let mut i = len;
+        while i != 0 {
+          i -= 1;
+          let limb = value.limb(i);
+          let (digit, next) = if rem == 0 {
+            ((limb >= d) as Limb, if limb >= d { limb - d } else { limb })
+          } else {
+            div_2by1(rem, limb, d, v)
+          };
+          if STORE {
+            q[i] = digit;
+          }
+          if DIGIT {
+            last = push_quotient_digit(last, digit);
+          }
+          rem = next;
+        }
+        return (rem, last);
+      }
+      let right = Limb::BITS - shift;
+      let mut prev = value.limb(len - 1);
+      let mut rem = prev >> right;
+      let mut i = len - 1;
+      while i != 0 {
+        let next_word = value.limb(i - 1);
+        let limb = (prev << shift) | (next_word >> right);
+        let (digit, next) = div_2by1(rem, limb, d, v);
+        if STORE {
+          q[i] = digit;
+        }
+        if DIGIT {
+          last = push_quotient_digit(last, digit);
+        }
+        rem = next;
+        prev = next_word;
+        i -= 1;
+      }
+      let (digit, next) = div_2by1(rem, prev << shift, d, v);
+      if STORE {
+        q[0] = digit;
+      }
+      if DIGIT {
+        last = push_quotient_digit(last, digit);
+      }
+      (next >> shift, last)
+    }
+
+    const fn halves_for(ln: usize, dn: usize, t: Thresholds) -> bool {
+      dn >= t.division_halves && ln >= dn.saturating_add(t.division_halves)
+    }
+
+    const fn division_need(
+      ln: usize, dn: usize, carry: bool, omit: bool, t: Thresholds,
+    ) -> usize {
+      let pair = div_rem_need(ln, dn, carry, t);
+      if omit && halves_for(ln, dn, t) {
+        pair.saturating_add(ln - dn + carry as usize)
+      } else {
+        pair
+      }
+    }
+
+    // The extra quotient region, when live, holds nn-dn <= N-1 limbs.
+    const fn division_bound(n: usize, omit: bool, t: Thresholds) -> usize {
+      let pair = div_rem_bound(n, t);
+      if omit && n >= t.division_halves.saturating_mul(2) {
+        pair.saturating_add(n)
+      } else {
+        pair
+      }
+    }
+
+    const fn division_arrays(n: usize, omit: bool) -> usize {
+      let pair = div_rem_arrays(n);
+      if omit && pair == 4 { 5 } else { pair }
+    }
+
+    impl<const N: usize, const SIGNED: bool, const ZEROED: bool>
+      Division<'_, '_, N, SIGNED, ZEROED>
+    {
+      /// The shift preserves exactness and the comparison with half the
+      /// divisor. Only a requested remainder is shifted back.
+      #[inline]
+      const fn normalized(
+        &mut self, rem: &[Limb], dp: &[Limb], shift: u32, last: Limb,
+      ) -> (bool, Ordering, Limb) {
+        let exact = zero_limbs(rem) == rem.len();
+        let half = if !exact && needs_half(self.mode) {
+          compare_half::<false, false>(MagSlice::plain(rem), MagSlice::plain(dp))
+        } else {
+          Ordering::Less
+        };
+        if let Some(ref mut r) = self.r {
+          let (low, padding) = r.split_at_mut(rem.len());
+          right_shift_run(low, rem, 0, shift);
+          if !ZEROED {
+            clear(padding);
+          }
+        }
+        (exact, half, last)
+      }
+
+      /// Schoolbook leaves the low quotient digits in the high part
+      /// of np. The halves kernel needs a distinct output even when
+      /// the caller will discard those digits.
+      const fn long_in_raw(&mut self, work: &mut [Limb], t: &Thresholds) -> (bool, Ordering, Limb) {
+        let (ln, dn) = (self.a.len(), self.b.len());
+        debug_assert!(ln >= dn && dn >= 2 && work.len() >= self.need(*t));
+        let (np, rest) = work.split_at_mut(ln + 1);
+        let (dp, scratch) = rest.split_at_mut(dn);
+        let shift = self.b.limb(dn - 1).leading_zeros();
+        let lost = self.b.shift_left_into(dp, shift);
+        debug_assert!(lost == 0);
+        let top = self.a.shift_left_into(np.split_at_mut(ln).0, shift);
+        np[ln] = top;
+        let nn = ln + (top != 0) as usize;
+        let (np, _) = np.split_at_mut(nn);
+        let qn = nn - dn;
+        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+        let halves = if const { N < 2 * THRESHOLDS.division_halves }
+          && t.division_halves >= THRESHOLDS.division_halves
+        {
+          false
+        } else {
+          halves_for(ln, dn, *t)
+        };
+        let high = if halves {
+          if let Some(ref mut q) = self.q {
+            divide_by_halves(q.split_at_mut(qn).0, np, dp, v, scratch, *t)
+          } else {
+            let (digits, rest) = scratch.split_at_mut(qn);
+            divide_by_halves(digits, np, dp, v, rest, *t)
+          }
+        } else {
+          divide_schoolbook(np, dp, v)
+        };
+        if let Some(ref mut q) = self.q {
+          if !halves {
+            copy_limbs(q.split_at_mut(qn).0, np.split_at(dn).1);
+          }
+          q[qn] = high;
+          if !ZEROED {
+            clear(q.split_at_mut(qn + 1).1);
+          }
+        }
+        let last = if self.q.is_none() {
+          let low = if halves { scratch.split_at(qn).0 } else { np.split_at(dn).1 };
+          quotient_digit(low, high, self.mode)
+        } else {
+          0
+        };
+        self.normalized(np.split_at(dn).0, dp, shift, last)
+      }
+
+      #[cfg(test)]
+      const fn long_in(mut self, work: &mut [Limb], t: Thresholds) -> DivFlags {
+        let (exact, half, last) = self.long_in_raw(work, &t);
+        self.finish(exact, half, last)
+      }
+
+      /// Each array fits separately. Keep the normalization carry in a
+      /// scalar and consume that window first, even for a full dividend.
+      #[inline(never)]
+      const fn single_raw(&mut self) -> (bool, Ordering, Limb) {
+        let (ln, dn) = (self.a.len(), self.b.len());
+        let mut numerator = [0; N];
+        let mut divisor = [0; N];
+        let np = numerator.split_at_mut(ln).0;
+        let dp = divisor.split_at_mut(dn).0;
+        let shift = self.b.limb(dn - 1).leading_zeros();
+        let lost = self.b.shift_left_into(dp, shift);
+        debug_assert!(lost == 0);
+        let top = self.a.shift_left_into(np, shift);
+        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+        let high = if top != 0 {
+          let digit = divide_top_window(np, top, dp, v);
+          let carry = divide_schoolbook(np, dp, v);
+          debug_assert!(carry == 0);
+          digit
+        } else {
+          divide_schoolbook(np, dp, v)
+        };
+        if let Some(ref mut q) = self.q {
+          let qn = ln - dn;
+          copy_limbs(q.split_at_mut(qn).0, np.split_at(dn).1);
+          q[qn] = high;
+          if !ZEROED {
+            clear(q.split_at_mut(qn + 1).1);
+          }
+        }
+        let last = if self.q.is_none() {
+          quotient_digit(np.split_at(dn).1, high, self.mode)
+        } else {
+          0
+        };
+        self.normalized(np.split_at(dn).0, dp, shift, last)
+      }
+
+      #[cfg(test)]
+      const fn single(mut self) -> DivFlags {
+        let (exact, half, last) = self.single_raw();
+        self.finish(exact, half, last)
+      }
+
+      #[inline(never)]
+      const fn local_fast(&mut self, need: usize) -> (bool, Ordering, Limb) {
+        let mut buf = [0; LOCAL_LIMBS];
+        self.long_in_raw(buf.split_at_mut(need).0, &THRESHOLDS)
+      }
+
+      #[inline(never)]
+      const fn local_plain(&mut self, need: usize) -> (bool, Ordering, Limb) {
+        let mut buf = [0; LOCAL_LIMBS];
+        self.long_in_raw(buf.split_at_mut(need).0, &PLAIN)
+      }
+
+      #[cfg(test)]
+      #[inline(never)]
+      const fn local(mut self, need: usize, t: Thresholds) -> DivFlags {
+        let mut buf = [0; LOCAL_LIMBS];
+        let (exact, half, last) = self.long_in_raw(buf.split_at_mut(need).0, &t);
+        self.finish(exact, half, last)
+      }
+
+      #[cfg(not(target_pointer_width = "16"))]
+      #[inline(never)]
+      const fn arrays<const K: usize>(&mut self) -> (bool, Ordering, Limb) {
+        let mut buf = [[0; N]; K];
+        self.long_in_raw(buf.as_flattened_mut(), &THRESHOLDS)
+      }
+
+      #[inline]
+      const fn on_stack(mut self) -> DivFlags {
+        const {
+          let pair = division_arrays(N, false).saturating_mul(N);
+          let omitted = division_arrays(N, true).saturating_mul(N);
+          assert!(division_bound(N, false, THRESHOLDS) <= pair);
+          assert!(division_bound(N, true, THRESHOLDS) <= omitted);
+        }
+        let count = division_arrays(N, self.q.is_none());
+        let (exact, half, last) = if const {
+          cfg!(target_pointer_width = "16")
+            || division_arrays(N, false).saturating_mul(N) > LOCAL_LIMBS
+        } || (self.q.is_none() && const { division_arrays(N, true).saturating_mul(N) > LOCAL_LIMBS })
+        {
+          let need = self.need(THRESHOLDS);
+          if need <= LOCAL_LIMBS {
+            let res = self.local_fast(need);
+            return self.finish(res.0, res.1, res.2);
+          }
+          self.on_stack_wide(count)
+        } else {
+          self.on_stack_wide(count)
+        };
+        self.finish(exact, half, last)
+      }
+
+      #[inline]
+      const fn on_stack_wide(&mut self, count: usize) -> (bool, Ordering, Limb) {
+        #[cfg(not(target_pointer_width = "16"))]
+        {
+          if const { div_rem_arrays(N) == 3 && arrays_fit_object(3, N) } {
+            return self.arrays::<3>();
+          }
+          if const { div_rem_arrays(N) == 4 && arrays_fit_object(4, N) } && count == 4 {
+            return self.arrays::<4>();
+          }
+          if const { div_rem_arrays(N) == 4 && arrays_fit_object(5, N) } {
+            return self.arrays::<5>();
+          }
+        }
+        #[cfg(target_pointer_width = "16")]
+        let _ = count;
+        let plain = self.need(PLAIN);
+        if plain <= LOCAL_LIMBS {
+          return self.local_plain(plain);
+        }
+        self.single_raw()
+      }
+    }
+
+    #[inline]
+    const fn division_request<'a, 'o, const N: usize, const SIGNED: bool, const ZEROED: bool>(
+      q: Option<&'o mut [Limb; N]>, r: Option<&'o mut [Limb; N]>,
+      lhs: &'a [Limb; N], rhs: &'a [Limb; N], plan: DivPlan, mode: DivMode,
+    ) -> Division<'a, 'o, N, SIGNED, ZEROED> {
+      Division { a: div_view::<SIGNED>(lhs, plan.lhs), b: div_view::<SIGNED>(rhs, plan.rhs), q, r, mode }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn division_into<
+      const N: usize,
+      const SIGNED: bool,
+      const ZEROED: bool,
+    >(
+      q: Option<&mut [Limb; N]>, r: Option<&mut [Limb; N]>,
+      lhs: &[Limb; N], rhs: &[Limb; N], plan: DivPlan, mode: DivMode,
+    ) -> DivFlags {
+      let request = division_request::<N, SIGNED, ZEROED>(q, r, lhs, rhs, plan, mode);
+      request.dispatch(plan.kind)
     }
 
         }
