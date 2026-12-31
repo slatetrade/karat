@@ -24,6 +24,8 @@
 
 mod conversion;
 pub(crate) use conversion::{chunk_tree, output_rows};
+mod monty;
+pub(crate) use monty::monty_rows;
 mod readers;
 #[cfg(any(
   test,
@@ -33,6 +35,35 @@ mod readers;
 ))]
 pub(crate) use readers::input_tree;
 pub(crate) use readers::{input_rows, stream_rows};
+
+/// Stack-array counts handled by `try_region_arrays` and asserted by `with_region`.
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+pub(crate) const REGION_ARRAY_COUNTS: [usize; 15] =
+  [1, 3, 4, 5, 6, 7, 8, 11, 12, 13, 15, 19, 27, 43, 75];
+
+/// Returns whether `count` is zero or one of [`REGION_ARRAY_COUNTS`].
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+pub(crate) const fn is_region_array_count(count: usize) -> bool {
+  if count == 0 {
+    return true;
+  }
+  let mut i = 0;
+  while i < REGION_ARRAY_COUNTS.len() {
+    if REGION_ARRAY_COUNTS[i] == count {
+      return true;
+    }
+    i += 1;
+  }
+  false
+}
 
 /// Writes the shells of one operation of a layer that takes working space, in the module that
 /// invokes it, so that every such operation has the same guards:
@@ -77,6 +108,7 @@ macro_rules! work_shells {
     $(#[$at_meta:meta])*
     fn $at:ident;
 
+    $(place: $place:ident,)?
     entry<const $n:ident: usize>($($param:ident: $param_ty:ty),* $(,)?) { $($entry:tt)* }
     body($($arg:ident: $arg_ty:ty),* $(,)?) -> $ret:ty {
       |$work:ident, $body_t:ident| $body:expr
@@ -91,12 +123,14 @@ macro_rules! work_shells {
   ) => {
     $(#[$shell_meta])*
     pub(crate) const fn $shell<const $n: usize>($($param: $param_ty),*) -> Option<$ret> {
+      $(let $place = Work::Stack;)?
       $($entry)*
       Some($shell::on_stack::<$n>(($($arg,)*)))
     }
 
     $(#[$at_meta])*
     pub(crate) fn $at<const $n: usize>($($param: $param_ty,)* place: Work) -> Option<$ret> {
+      $(let $place = place;)?
       $($entry)*
       let heap = place.is_heap();
       #[cfg(any(feature = "std", feature = "alloc"))]
@@ -240,6 +274,418 @@ macro_rules! work_shells {
       }
     }
   };
+  (
+    in $layer:tt;
+
+    $(#[$shell_meta:meta])*
+    const fn $shell:ident;
+
+    $(#[$at_meta:meta])*
+    fn $at:ident;
+
+    $(#[$into_meta:meta])*
+    fn $into:ident;
+
+    $(place: $place:ident,)?
+    entry<const $n:ident: usize>($($param:ident: $param_ty:ty),* $(,)?) { $($entry:tt)* }
+    write($($arg:ident: $arg_ty:ty),* $(,)?) {
+      |$out:ident, $work:ident, $body_t:ident| $body:expr
+    }
+    need: |$need_t:ident| $need:expr,
+    bound: $bound:path,
+    arrays: $arrays:path => $least:tt $(, $more:tt)*;
+    single: $single:expr,
+    $(budget: $plain:tt,)?
+    $(table: $table:ident,)?
+    $(heap: { $($on_heap:tt)* },)?
+  ) => {
+    $(#[$shell_meta])*
+    pub(crate) const fn $shell<const $n: usize>($($param: $param_ty),*) -> Option<[Limb; $n]> {
+      $(let $place = Work::Stack;)?
+      $($entry)*
+      Some($shell::on_stack::<$n>(($($arg,)*)))
+    }
+
+    $(#[$at_meta])*
+    pub(crate) fn $at<const $n: usize>($($param: $param_ty,)* place: Work) -> Option<[Limb; $n]> {
+      $(let $place = place;)?
+      $($entry)*
+      Some($shell::from_into::<$n>(($($arg,)*), place))
+    }
+
+    $crate::int::limb_layer::work_shells! {
+      in $layer;
+
+      mod $shell;
+
+      $(#[$into_meta])*
+      fn $into;
+
+      helpers: $into;
+
+      write<const $n: usize>($($arg: $arg_ty),*) {
+        |$out, $work, $body_t| $body
+      }
+      need: |$need_t| $need,
+      bound: $bound,
+      arrays: $arrays => $least $(, $more)*;
+      single: $single,
+      $(budget: $plain,)?
+      $(table: $table,)?
+      $(heap: { $($on_heap)* },)?
+    }
+  };
+  (
+    in $layer:tt;
+
+    $(#[$mod_meta:meta])*
+    mod $mod_name:ident;
+
+    $(#[$into_meta:meta])*
+    fn $into:ident;
+
+    $(helpers: $helper_into:ident;)?
+
+    write<const $n:ident: usize>($($arg:ident: $arg_ty:ty),* $(,)?) {
+      |$out:ident, $work:ident, $body_t:ident| $body:expr
+    }
+    need: |$need_t:ident| $need:expr,
+    bound: $bound:path,
+    arrays: $arrays:path => $least:tt $(, $more:tt)*;
+    single: $single:expr,
+    $(budget: $plain:tt,)?
+    $(table: $table:ident,)?
+    $(heap: { $($on_heap:tt)* },)?
+  ) => {
+    $(#[$mod_meta])*
+    $(#[$into_meta])*
+    pub(crate) fn $into<const $n: usize>(
+      $out: &mut [Limb; $n],
+      ($($arg,)*): ($($arg_ty,)*),
+      place: Work,
+    ) {
+      let heap = place.is_heap();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if heap && const { $layer::spills($arrays($n), $n) } {
+        const {
+          assert!($bound($n, $layer::THRESHOLDS) <= $arrays($n).saturating_mul($n))
+        };
+        $($($on_heap)*)?
+        let $need_t = $layer::THRESHOLDS;
+        let need = $need;
+        if $layer::fits_allocation(need, isize::MAX as usize) {
+          $layer::with_work(need, |$work| {
+            let $body_t = $layer::THRESHOLDS;
+            $body
+          });
+          return;
+        }
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = heap;
+      $mod_name::on_stack_into::<$n>($out, ($($arg,)*));
+    }
+
+    /// The forms of the working space on the stack, which take the variables of the shells' body as
+    /// one tuple and write into the caller's zeroed array.
+    $(#[$mod_meta])*
+    mod $mod_name {
+      use super::*;
+
+      /// The body in the local buffer alone, kept in its own frame so that short operands do not
+      /// reserve full-width scratch.
+      #[inline(never)]
+      const fn local_into<const $n: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+        need: usize,
+        $body_t: $layer::Thresholds,
+      ) {
+        let mut buffer: [Limb; $layer::LOCAL_LIMBS] = [0; $layer::LOCAL_LIMBS];
+        let ($work, _) = buffer.split_at_mut(need);
+        $body
+      }
+
+      /// The body in `K` arrays of the storage, kept in its own frame so that short operands that
+      /// take the local buffer never allocate `[[Limb; N]; K]`.
+      #[cfg(not(target_pointer_width = "16"))]
+      #[inline(never)]
+      const fn on_arrays_into<const $n: usize, const K: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+        $body_t: $layer::Thresholds,
+      ) {
+        let mut arrays: [[Limb; $n]; K] = [[0; $n]; K];
+        let $work = arrays.as_flattened_mut();
+        $body
+      }
+
+      /// The body in `K` arrays of the storage, or, in a storage whose arrays hold more than the
+      /// local buffer, in that buffer for operands whose need it holds. `on_stack_into` checks that
+      /// `K` arrays hold every need of the width.
+      #[cfg(not(target_pointer_width = "16"))]
+      pub(super) const fn on_into<const $n: usize, const K: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+      ) {
+        if const { K.saturating_mul($n) > $layer::LOCAL_LIMBS } {
+          let $need_t = $layer::THRESHOLDS;
+          let need = $need;
+          if need <= $layer::LOCAL_LIMBS {
+            local_into::<$n>($out, ($($arg,)*), need, $layer::THRESHOLDS);
+            return;
+          }
+        }
+        on_arrays_into::<$n, K>($out, ($($arg,)*), $layer::THRESHOLDS);
+      }
+
+      /// The body where no `K` arrays of the storage are declared: in the local buffer at
+      /// `THRESHOLDS` where it holds the need, then at `PLAIN`, each with the largest table of
+      /// powers that fits beside the rest, and otherwise in single arrays of the storage, or in
+      /// none.
+      pub(super) const fn bounded_into<const $n: usize>(
+        $out: &mut [Limb; $n],
+        ($($arg,)*): ($($arg_ty,)*),
+      ) {
+        $(
+          if const { $layer::buffer_passes_budget($plain, $n) } {
+            *$out = $single;
+            return;
+          }
+        )?
+        $(let _ = $table;)?
+        let mut plain = false;
+        loop {
+          let $need_t = if plain { $layer::PLAIN } else { $layer::THRESHOLDS };
+          $(
+            let $table = {
+              let mut $table = 0;
+              if $need <= $layer::LOCAL_LIMBS {
+                $table = $layer::LOCAL_LIMBS;
+                while $need > $layer::LOCAL_LIMBS {
+                  $table /= 2;
+                }
+              }
+              $table
+            };
+          )?
+          let need = $need;
+          if need <= $layer::LOCAL_LIMBS {
+            local_into::<$n>($out, ($($arg,)*), need, $need_t);
+            return;
+          }
+          if plain {
+            *$out = $single;
+            return;
+          }
+          plain = true;
+        }
+      }
+
+      /// The body on the stack, writing into the caller's zeroed array.
+      pub(super) const fn on_stack_into<const $n: usize>(
+        $out: &mut [Limb; $n],
+        args: ($($arg_ty,)*),
+      ) {
+        #[cfg(target_pointer_width = "16")]
+        {
+          bounded_into::<$n>($out, args);
+        }
+        #[cfg(not(target_pointer_width = "16"))]
+        {
+          const {
+            assert!($bound($n, $layer::THRESHOLDS) <= $arrays($n).saturating_mul($n))
+          };
+          if const { !$layer::arrays_fit_object($arrays($n), $n) } {
+            bounded_into::<$n>($out, args);
+            return;
+          }
+          $(
+            if const { $layer::over_budget($arrays($n), $plain, $n) } {
+              bounded_into::<$n>($out, args);
+              return;
+            }
+          )?
+          $(
+            if const { $arrays($n) == $more } {
+              on_into::<$n, $more>($out, args);
+              return;
+            }
+          )*
+          on_into::<$n, $least>($out, args);
+        }
+      }
+
+      $crate::int::limb_layer::work_shells!(@helpers [$($helper_into)?] $n ($($arg_ty,)*));
+    }
+  };
+  (@helpers [] $n:ident ($($arg_ty:ty,)*)) => {};
+  (@helpers [$helper_into:ident] $n:ident ($($arg_ty:ty,)*)) => {
+    /// The body on the stack, returning a fresh array.
+    pub(super) const fn on_stack<const $n: usize>(args: ($($arg_ty,)*)) -> [Limb; $n] {
+      let mut out = [0; $n];
+      on_stack_into::<$n>(&mut out, args);
+      out
+    }
+
+    /// The body with working space placed according to `place`, returning a fresh array.
+    #[inline(never)]
+    pub(super) fn from_into<const $n: usize>(
+      args: ($($arg_ty,)*),
+      place: Work,
+    ) -> [Limb; $n] {
+      let mut out = [0; $n];
+      $helper_into::<$n>(&mut out, args, place);
+      out
+    }
+
+    #[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
+    pub(super) const fn bounded<const $n: usize>(args: ($($arg_ty,)*)) -> [Limb; $n] {
+      let mut out = [0; $n];
+      bounded_into::<$n>(&mut out, args);
+      out
+    }
+  };
+}
+
+/// The two signs share the destination kernels. Keep const callers and
+/// the storage trait on the same preflight, including the logical minimum.
+macro_rules! division_rows {
+  ($u:ident, $signed:literal) => {
+    #[inline]
+    pub(crate) const fn quotient_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: DivMode,
+    ) -> Result<[Limb; N], DivError> {
+      match $u::division_part::<N, $signed, false>(lhs, rhs, bits, mode) {
+        Ok((q, _)) => Ok(q),
+        Err(e) => Err(e),
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn remainder_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: DivMode,
+    ) -> Result<[Limb; N], DivError> {
+      match $u::division_part::<N, $signed, true>(lhs, rhs, bits, mode) {
+        Ok((r, _)) => Ok(r),
+        Err(e) => Err(e),
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn exact_division_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Result<Option<[Limb; N]>, DivError> {
+      match $u::division_part::<N, $signed, false>(lhs, rhs, bits, DivMode::Truncate) {
+        Ok((q, flags)) => Ok(if flags.exact { Some(q) } else { None }),
+        Err(e) => Err(e),
+      }
+    }
+
+    pub(crate) const fn next_multiple_of_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<([Limb; N], bool)> {
+      $u::next_multiple_of_bits_for::<N, $signed>(lhs, rhs, bits)
+    }
+
+    #[inline]
+    #[track_caller]
+    pub(crate) const fn multiple_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      checked: bool,
+    ) -> Option<[Limb; N]> {
+      $crate::int::accept_multiple(next_multiple_of_bits(lhs, rhs, bits), checked)
+    }
+
+    // The layer oracles compare the two results and native overflow flags
+    // together, including the defined wrapped quotient for MIN / -1.
+    #[cfg(test)]
+    const fn test_division_pair<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: DivMode,
+    ) -> Option<([Limb; N], [Limb; N], bool)> {
+      match $u::division_pair::<N, $signed>(lhs, rhs, bits, mode) {
+        Ok((q, r, _)) => Some((q, r, false)),
+        Err(DivError::Zero) => None,
+        Err(DivError::Overflow) => Some((*lhs, [0; N], true)),
+      }
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn div_rem_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<([Limb; N], [Limb; N], bool)> {
+      test_division_pair(lhs, rhs, bits, DivMode::Truncate)
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn div_rem_euclid_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<([Limb; N], [Limb; N], bool)> {
+      test_division_pair(lhs, rhs, bits, DivMode::Euclid)
+    }
+
+    #[cfg(test)]
+    const fn test_rounded_quotient<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+      mode: RoundingMode,
+    ) -> Option<([Limb; N], bool)> {
+      match quotient_bits(lhs, rhs, bits, DivMode::Round(mode)) {
+        Ok(q) => Some((q, false)),
+        Err(DivError::Zero) => None,
+        Err(DivError::Overflow) => Some((*lhs, true)),
+      }
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn div_floor_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<([Limb; N], bool)> {
+      test_rounded_quotient(lhs, rhs, bits, RoundingMode::Floor)
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn div_ceil_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<([Limb; N], bool)> {
+      test_rounded_quotient(lhs, rhs, bits, RoundingMode::Ceiling)
+    }
+
+    pub(crate) const fn checked_div_exact_bits<const N: usize>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      bits: u32,
+    ) -> Option<[Limb; N]> {
+      match exact_division_bits(lhs, rhs, bits) {
+        Ok(q) => q,
+        Err(_) => None,
+      }
+    }
+  };
 }
 
 /// Generates the lower layer (`unsigned`) or the upper layer (`signed`) for arrays of one limb
@@ -256,6 +702,7 @@ macro_rules! limb_layer {
     use $crate::{
       FromFloatError,
       int::{
+        DivError, DivFlags, DivKind, DivMode, DivOperand, DivPlan,
         float::{self, FloatFormat, Leading, Rounded},
         order, parse_errors, slice,
       },
@@ -268,6 +715,7 @@ macro_rules! limb_layer {
 
     $crate::int::limb_layer::output_rows!();
     $crate::int::limb_layer::input_rows!();
+    $crate::int::limb_layer::monty_rows!();
 
     /// The exponent of `TEN_POW`: one limb operation scales by at most this many decimal digits.
     const MAX_STEP: u32 = Limb::MAX.ilog10();
@@ -445,7 +893,39 @@ macro_rules! limb_layer {
 
     #[inline]
     pub(crate) const fn is_zero<const N: usize>(value: &[Limb; N]) -> bool {
-      eq(value, &[0; N])
+      let limbs: &[Limb] = value;
+      let len = limbs.len();
+      if len == 0 {
+        return true;
+      }
+      if limbs[0] != 0 {
+        return false;
+      }
+      let mut i = 0;
+      if const { N >= 16 } {
+        while i + 8 <= len {
+          if (limbs[i]
+            | limbs[i + 1]
+            | limbs[i + 2]
+            | limbs[i + 3]
+            | limbs[i + 4]
+            | limbs[i + 5]
+            | limbs[i + 6]
+            | limbs[i + 7])
+            != 0
+          {
+            return false;
+          }
+          i += 8;
+        }
+      }
+      while i < len {
+        if limbs[i] != 0 {
+          return false;
+        }
+        i += 1;
+      }
+      true
     }
 
     #[inline]
@@ -456,8 +936,7 @@ macro_rules! limb_layer {
     /// Returns `true` if `value` is one, which no limbs hold.
     #[inline]
     pub(crate) const fn is_one<const N: usize>(value: &[Limb; N]) -> bool {
-      // `one` needs a limb to set.
-      N > 0 && eq(value, &one())
+      N > 0 && value[0] == 1 && slice_significant(value) == 1
     }
 
     /// Compares the unsigned integers formed by the limbs below index `top`. Requires `top <= N`.
@@ -491,311 +970,162 @@ macro_rules! limb_layer {
       !matches!(cmp(lhs, rhs), Ordering::Greater)
     }
 
-    /// `lhs + rhs` modulo `2^(B * N)`, and whether the sum carried out of the top limb.
-    pub(crate) const fn overflowing_add<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-    ) -> ([Limb; N], bool) {
-      let mut sum = [0; N];
-      let mut carry = false;
-      let mut i = 0;
-      while i < N {
-        let (partial, first) = lhs[i].overflowing_add(rhs[i]);
-        let (limb, second) = partial.overflowing_add(carry as Limb);
-        sum[i] = limb;
-        carry = first || second;
-        i += 1;
-      }
-      (sum, carry)
-    }
-
-    /// `lhs + rhs`, or `None` if the sum carries out of the top limb.
+    /// The bits above the width are copies of the sign bit or zero. The width can be zero
+    /// even in a nonempty storage.
     #[inline]
-    pub(crate) const fn checked_add<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-    ) -> Option<[Limb; N]> {
-      match overflowing_add(lhs, rhs) {
-        (sum, false) => Some(sum),
-        (_, true) => None,
-      }
-    }
-
-    /// `lhs - rhs` modulo `2^(B * N)`, and whether the difference borrowed past the top limb.
-    pub(crate) const fn overflowing_sub<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-    ) -> ([Limb; N], bool) {
-      let mut difference = [0; N];
-      let mut borrow = false;
-      let mut i = 0;
-      while i < N {
-        let (partial, first) = lhs[i].overflowing_sub(rhs[i]);
-        let (limb, second) = partial.overflowing_sub(borrow as Limb);
-        difference[i] = limb;
-        borrow = first || second;
-        i += 1;
-      }
-      (difference, borrow)
-    }
-
-    /// `lhs - rhs`, or `None` if `rhs > lhs`.
-    #[inline]
-    pub(crate) const fn checked_sub<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-    ) -> Option<[Limb; N]> {
-      match overflowing_sub(lhs, rhs) {
-        (difference, false) => Some(difference),
-        (_, true) => None,
-      }
-    }
-
-    /// `value * factor + addend` modulo `2^(B * N)`, and the limb that carried out of the top limb.
-    const fn mul_add_limb<const N: usize>(
-      value: &[Limb; N],
-      factor: Limb,
-      addend: Limb,
-    ) -> ([Limb; N], Limb) {
-      let mut product = [0; N];
-      let mut carry = addend;
-      let mut i = 0;
-      while i < N {
-        (product[i], carry) = $carrying_mul_add(value[i], factor, carry, 0);
-        i += 1;
-      }
-      (product, carry)
-    }
-
-    /// The index of the most significant nonzero limb, or `None` for zero.
-    const fn top_limb<const N: usize>(value: &[Limb; N]) -> Option<usize> {
-      let mut i = N;
-      while i > 0 {
-        i -= 1;
-        if value[i] != 0 {
-          return Some(i);
+    pub(crate) const fn extend_assign<const N: usize>(
+      out: &mut [Limb; N], bits: u32, signed: bool,
+    ) {
+      let mut i = (bits / Limb::BITS) as usize;
+      if i < N {
+        let fill = if signed && bit(out, bits.wrapping_sub(1), bits) { Limb::MAX } else { 0 };
+        if !bits.is_multiple_of(Limb::BITS) {
+          let mask: Limb = (1 << (bits % Limb::BITS)) - 1;
+          out[i] = (out[i] & mask) | (fill & !mask);
+          i += 1;
+        }
+        while i < N {
+          out[i] = fill;
+          i += 1;
         }
       }
-      None
     }
 
-    /// The number of limbs up to the most significant nonzero one, which is 0 for zero.
-    pub(crate) const fn significant_limbs<const N: usize>(value: &[Limb; N]) -> usize {
-      match top_limb(value) {
-        Some(i) => i + 1,
-        None => 0,
+    /// The bound of `bits` bits, starting from the repeated fill word and adjusting only the
+    /// partial or sign limb and any spare limbs.
+    #[inline]
+    pub(crate) const fn bound_of_bits<const N: usize>(
+      bits: u32,
+      signed: bool,
+      max: bool,
+    ) -> [Limb; N] {
+      let low = if signed { bits.saturating_sub(1) } else { bits };
+      let mut out = [if max && low != 0 { Limb::MAX } else { 0 }; N];
+      if max && low != 0 {
+        extend_assign(&mut out, low, false);
+      } else if !max && signed && bits != 0 {
+        set_bit_assign(&mut out, bits - 1, true, bits, true);
       }
+      out
     }
 
-    /// The limbs of `value` up to the most significant nonzero one, which are none for zero.
-    pub(crate) const fn trim<const N: usize>(value: &[Limb; N]) -> &[Limb] {
-      value.split_at(significant_limbs(value)).0
-    }
-
-    /// The larger of `a` and `b`: `Ord::max` is not `const`.
-    pub(crate) const fn larger(a: usize, b: usize) -> usize {
-      if a > b { a } else { b }
-    }
-
-    /// The smaller of `a` and `b`: `Ord::min` is not `const`.
-    const fn smaller(a: usize, b: usize) -> usize {
-      if a < b { a } else { b }
-    }
-
-    /// The `len` limbs of `slice` from index `at`.
-    const fn part(slice: &[Limb], at: usize, len: usize) -> &[Limb] {
-      slice.split_at(at).1.split_at(len).0
-    }
-
-    /// The `len` limbs of `slice` from index `at`, to write.
-    const fn part_mut(slice: &mut [Limb], at: usize, len: usize) -> &mut [Limb] {
-      slice.split_at_mut(at).1.split_at_mut(len).0
-    }
-
-    /// `acc += x` over their common length, equal; the carry out.
-    const fn add_n(acc: &mut [Limb], x: &[Limb]) -> bool {
-      debug_assert!(acc.len() == x.len(), "operands differ in length");
-      let mut carry = false;
+    /// The maximum has ones below the sign bit (or below the width). The signed minimum
+    /// has exactly the complementary bits, except at width zero.
+    #[inline]
+    pub(crate) const fn bound_into<const N: usize>(
+      out: &mut [Limb; N], bits: u32, signed: bool, max: bool,
+    ) {
+      let low = if signed { bits.saturating_sub(1) } else { bits };
+      let pivot = (low / Limb::BITS) as usize;
+      let fill = if max { Limb::MAX } else { 0 };
+      let high = if signed && !max && bits != 0 { Limb::MAX } else { 0 };
       let mut i = 0;
-      while i < x.len() {
-        let (partial, first) = acc[i].overflowing_add(x[i]);
-        let (limb, second) = partial.overflowing_add(carry as Limb);
-        acc[i] = limb;
-        carry = first || second;
+      while i < pivot {
+        out[i] = fill;
         i += 1;
       }
-      carry
-    }
-
-    /// `r = a + b`, `a` as long as `r` and `b` no longer; the carry out.
-    const fn add_sum(r: &mut [Limb], a: &[Limb], b: &[Limb]) -> bool {
-      debug_assert!(
-        a.len() == r.len() && b.len() <= a.len(),
-        "invalid slice lengths"
-      );
-      let mut carry = false;
-      let mut i = 0;
-      while i < b.len() {
-        let (partial, first) = a[i].overflowing_add(b[i]);
-        let (limb, second) = partial.overflowing_add(carry as Limb);
-        r[i] = limb;
-        carry = first || second;
+      if i < N {
+        let mask: Limb = (1 << (low % Limb::BITS)) - 1;
+        out[i] = (fill & mask) | (high & !mask);
         i += 1;
-      }
-      while i < r.len() {
-        let (limb, next) = a[i].overflowing_add(carry as Limb);
-        r[i] = limb;
-        carry = next;
-        i += 1;
-      }
-      carry
-    }
-
-    /// `acc += x`, the carry through the rest of `acc`; the carry out of `acc`.
-    const fn add_assign(acc: &mut [Limb], x: &[Limb]) -> bool {
-      debug_assert!(x.len() <= acc.len(), "addend longer than accumulator");
-      let mut carry = false;
-      let mut i = 0;
-      while i < x.len() {
-        let (partial, first) = acc[i].overflowing_add(x[i]);
-        let (limb, second) = partial.overflowing_add(carry as Limb);
-        acc[i] = limb;
-        carry = first || second;
-        i += 1;
-      }
-      while i < acc.len() && carry {
-        let (limb, next) = acc[i].overflowing_add(1);
-        acc[i] = limb;
-        carry = next;
-        i += 1;
-      }
-      carry
-    }
-
-    /// `acc -= x`, the borrow through the rest of `acc`; the borrow out of `acc`.
-    const fn sub_assign(acc: &mut [Limb], x: &[Limb]) -> bool {
-      debug_assert!(x.len() <= acc.len(), "subtrahend longer than accumulator");
-      let mut borrow = false;
-      let mut i = 0;
-      while i < x.len() {
-        let (partial, first) = acc[i].overflowing_sub(x[i]);
-        let (limb, second) = partial.overflowing_sub(borrow as Limb);
-        acc[i] = limb;
-        borrow = first || second;
-        i += 1;
-      }
-      while i < acc.len() && borrow {
-        let (limb, next) = acc[i].overflowing_sub(1);
-        acc[i] = limb;
-        borrow = next;
-        i += 1;
-      }
-      borrow
-    }
-
-    /// `r = |a - b|`, `a` as long as `r` and `b` no longer; whether `a < b`.
-    const fn diff_abs(r: &mut [Limb], a: &[Limb], b: &[Limb]) -> bool {
-      debug_assert!(
-        a.len() == r.len() && b.len() <= a.len(),
-        "invalid slice lengths"
-      );
-      let mut less = false;
-      let mut i = a.len();
-      while i > 0 {
-        i -= 1;
-        let y = if i < b.len() { b[i] } else { 0 };
-        if a[i] != y {
-          less = a[i] < y;
-          break;
+        while i < N {
+          out[i] = high;
+          i += 1;
         }
       }
-      let mut borrow = false;
-      i = 0;
-      while i < r.len() {
-        let y = if i < b.len() { b[i] } else { 0 };
-        let (left, right) = if less { (y, a[i]) } else { (a[i], y) };
-        let (partial, first) = left.overflowing_sub(right);
-        let (limb, second) = partial.overflowing_sub(borrow as Limb);
-        r[i] = limb;
-        borrow = first || second;
-        i += 1;
-      }
-      debug_assert!(!borrow, "the difference borrowed past the top");
-      less
     }
 
-    /// `r = x * m` over their common length, equal; the carry limb.
-    const fn mul_limb(r: &mut [Limb], x: &[Limb], m: Limb) -> Limb {
-      debug_assert!(r.len() == x.len(), "operands differ in length");
-      let mut carry: Limb = 0;
-      let mut i = 0;
-      while i < x.len() {
-        (r[i], carry) = $carrying_mul_add(x[i], m, carry, 0);
-        i += 1;
-      }
-      carry
-    }
-
-    /// `acc += x * m` over their common length, equal; the carry limb.
-    const fn mul_limb_add(acc: &mut [Limb], x: &[Limb], m: Limb) -> Limb {
-      debug_assert!(acc.len() == x.len(), "operands differ in length");
-      let mut carry: Limb = 0;
-      let mut i = 0;
-      while i < x.len() {
-        (acc[i], carry) = $carrying_mul_add(x[i], m, carry, acc[i]);
-        i += 1;
-      }
-      carry
-    }
-
-    /// `acc = acc * m + c`; the carry limb.
-    #[cfg(any(
-      test,
-      feature = "diesel-mariadb",
-      feature = "diesel-mysql",
-      feature = "diesel-postgres",
-      feature = "diesel-sqlite",
-      feature = "postgres-types",
-      feature = "sqlx-any",
-      feature = "sqlx-mysql",
-      feature = "sqlx-postgres",
-      feature = "sqlx-sqlite"
-    ))]
-    pub(crate) const fn mul_limb_in_place(acc: &mut [Limb], m: Limb, c: Limb) -> Limb {
-      let mut carry = c;
-      let mut i = 0;
-      while i < acc.len() {
-        (acc[i], carry) = $carrying_mul_add(acc[i], m, carry, 0);
-        i += 1;
-      }
-      carry
-    }
-
-    /// `acc += c`, the carry through `acc`; the carry out.
-    const fn increment(acc: &mut [Limb], c: Limb) -> bool {
-      if c == 0 {
-        false
+    #[inline]
+    const fn add_sub_word<const SUB: bool>(a: Limb, b: Limb, carry: bool) -> (Limb, bool) {
+      let (part, first) = if SUB { a.overflowing_sub(b) } else { a.overflowing_add(b) };
+      let (word, second) = if SUB {
+        part.overflowing_sub(carry as Limb)
       } else {
-        add_assign(acc, &[c])
-      }
+        part.overflowing_add(carry as Limb)
+      };
+      (word, first || second)
     }
 
-    /// `rp = ap * bp` by schoolbook rows over slices, writing every limb of `rp`. Requires
-    /// `ap.len() >= bp.len() >= 1` and `rp.len() == ap.len() + bp.len()`.
-    pub(crate) const fn multiply_basecase(rp: &mut [Limb], ap: &[Limb], bp: &[Limb]) {
-      let (an, bn) = (ap.len(), bp.len());
-      debug_assert!(
-        an >= bn && bn >= 1 && rp.len() == an + bn,
-        "invalid basecase lengths"
-      );
-      let carry = mul_limb(rp.split_at_mut(an).0, ap, bp[0]);
-      rp[an] = carry;
-      let mut j = 1;
-      while j < bn {
-        let carry = mul_limb_add(part_mut(rp, j, an), ap, bp[j]);
-        rp[an + j] = carry;
-        j += 1;
+    /// Write the low `len` words and return their carry or borrow. On long u64 arrays
+    /// each u128 step passes one flag to the next pair. Keep the short fixed loops
+    /// and targets without a native 64-bit word on single limbs.
+    #[inline]
+    const fn add_sub_low<const N: usize, const SUB: bool>(
+      out: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N], len: usize, mut carry: bool,
+    ) -> bool {
+      debug_assert!(len <= N);
+      let mut i = 0;
+      if const { usize::BITS == 64 && Limb::BITS == 64 && N >= 16 } {
+        while i + 1 < len {
+          let a = lhs[i] as u128 | ((lhs[i + 1] as u128) << 64);
+          let b = rhs[i] as u128 | ((rhs[i + 1] as u128) << 64);
+          let (pair, first) = if SUB { a.overflowing_sub(b) } else { a.overflowing_add(b) };
+          let (pair, second) = if SUB {
+            pair.overflowing_sub(carry as u128)
+          } else {
+            pair.overflowing_add(carry as u128)
+          };
+          out[i] = pair as Limb;
+          out[i + 1] = (pair >> 64) as Limb;
+          carry = first | second;
+          i += 2;
+        }
       }
+      while i < len {
+        (out[i], carry) = add_sub_word::<SUB>(lhs[i], rhs[i], carry);
+        i += 1;
+      }
+      carry
+    }
+
+    /// For a range check the high end usually decides the carry without a low-to-high
+    /// pass. Subtraction borrows iff `a < b`. Addition carries iff `a > !b` over the same
+    /// number of limbs. Equality at every position passes neither flag.
+    #[inline]
+    const fn carry_into<const N: usize, const SUB: bool>(
+      lhs: &[Limb; N], rhs: &[Limb; N], mut top: usize,
+    ) -> bool {
+      while top > 0 {
+        top -= 1;
+        let a = lhs[top];
+        let b = if SUB { rhs[top] } else { !rhs[top] };
+        if a != b {
+          return if SUB { a < b } else { a > b };
+        }
+      }
+      false
+    }
+
+    /// The borrow out of `0 - value` is set exactly when `!value + 1` has no carry out.
+    /// A short fixed chain avoids a search. On longer arrays the first nonzero limb
+    /// settles the borrow and the remaining limbs can be complemented independently.
+    #[inline]
+    const fn negate_into<const N: usize>(
+      out: &mut [Limb; N], value: &[Limb; N],
+    ) -> bool {
+      let mut i = 0;
+      if const { N <= (1024 / Limb::BITS) as usize } {
+        let mut carry = true;
+        while i < N {
+          (out[i], carry) = (!value[i]).overflowing_add(carry as Limb);
+          i += 1;
+        }
+        return !carry;
+      }
+      while i < N && value[i] == 0 {
+        out[i] = 0;
+        i += 1;
+      }
+      if i == N {
+        return false;
+      }
+      out[i] = value[i].wrapping_neg();
+      i += 1;
+      while i < N {
+        out[i] = !value[i];
+        i += 1;
+      }
+      true
     }
 
     /// Interpolates a Karatsuba product in place in `rp[..2 * n + st]`, which holds `v0` in
@@ -6174,6 +6504,299 @@ macro_rules! limb_layer {
         while j < cur_n {
           bp[j] = 0;
           j += 1;
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    #[track_caller]
+    fn region_heap<S, Out, B: RegionBody<S, Out>>(
+      need: usize,
+      t: Thresholds,
+      cap: usize,
+      state: S,
+      body: B,
+    ) -> Out {
+      let mut work = $crate::int::work::WorkBuf::new($crate::std::vec![0; need]);
+      body.run(&mut work, t, cap, state)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    #[track_caller]
+    fn region_local<S, Out, B: RegionBody<S, Out>>(
+      need: usize,
+      t: Thresholds,
+      cap: usize,
+      state: S,
+      body: B,
+    ) -> Out {
+      let mut local = [0; LOCAL_LIMBS];
+      body.run(local.split_at_mut(need).0, t, cap, state)
+    }
+
+    #[cfg(all(
+      not(target_pointer_width = "16"),
+      any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      )
+    ))]
+    #[inline(never)]
+    #[track_caller]
+    fn region_arrays<const N: usize, const K: usize, S, Out, B: RegionBody<S, Out>>(
+      t: Thresholds,
+      cap: usize,
+      state: S,
+      body: B,
+    ) -> Out {
+      let mut buf = [[0; N]; K];
+      body.run(buf.as_flattened_mut(), t, cap, state)
+    }
+
+    #[cfg(all(
+      not(target_pointer_width = "16"),
+      any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      )
+    ))]
+    #[inline]
+    #[track_caller]
+    fn try_region_arrays<const N: usize, F: Region<N>, const PLAIN_FALLBACK: bool, S, Out, B>(
+      state: S,
+      t: Thresholds,
+      cap: usize,
+      body: B,
+    ) -> Result<Out, (S, B)>
+    where
+      B: RegionBody<S, Out>,
+    {
+      const COUNTS: [usize; 15] = $crate::int::limb_layer::REGION_ARRAY_COUNTS;
+      if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[0]
+          && arrays_fit_object(COUNTS[0], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[0] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[1]
+          && arrays_fit_object(COUNTS[1], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[1] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[2]
+          && arrays_fit_object(COUNTS[2], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[2] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[3]
+          && arrays_fit_object(COUNTS[3], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[3] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[4]
+          && arrays_fit_object(COUNTS[4], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[4] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[5]
+          && arrays_fit_object(COUNTS[5], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[5] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[6]
+          && arrays_fit_object(COUNTS[6], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[6] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[7]
+          && arrays_fit_object(COUNTS[7], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[7] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[8]
+          && arrays_fit_object(COUNTS[8], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[8] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[9]
+          && arrays_fit_object(COUNTS[9], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[9] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[10]
+          && arrays_fit_object(COUNTS[10], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[10] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[11]
+          && arrays_fit_object(COUNTS[11], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[11] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[12]
+          && arrays_fit_object(COUNTS[12], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[12] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[13]
+          && arrays_fit_object(COUNTS[13], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[13] }, _, _, _>(t, cap, state, body))
+      } else if const {
+        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[14]
+          && arrays_fit_object(COUNTS[14], N)
+      } {
+        Ok(region_arrays::<N, { COUNTS[14] }, _, _, _>(t, cap, state, body))
+      } else {
+        Err((state, body))
+      }
+    }
+
+    /// Lends a zeroed working-space region for family `F` from `SPILL_LIMBS`, `WorkBuf`,
+    /// `LOCAL_LIMBS`, or `K` arrays in separate `#[inline(never)]` frames, or returns `Err(state)`
+    /// when no region can be taken so the caller runs its single-array fallback.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    #[track_caller]
+    pub(crate) fn with_region<const N: usize, F: Region<N>, S, Out, B>(
+      place: Work,
+      state: S,
+      need: impl Fn(Thresholds, usize) -> usize,
+      body: B,
+    ) -> Result<Out, S>
+    where
+      B: RegionBody<S, Out>,
+    {
+      const {
+        assert!(F::BOUND <= F::ARRAYS.saturating_mul(N));
+        assert!(F::FAST_ARRAYS <= F::ARRAYS);
+        assert!($crate::int::limb_layer::is_region_array_count(F::FAST_ARRAYS));
+        assert!($crate::int::limb_layer::is_region_array_count(F::PLAIN_ARRAYS));
+      }
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap() && const { spills(F::ARRAYS, N) } {
+        let cap = if const { F::TABLE } {
+          const { heap_table_limbs($crate::TABLE_BUDGET) }
+        } else {
+          0
+        };
+        let n = need(THRESHOLDS, cap);
+        if fits_allocation(n, isize::MAX as usize) {
+          if n <= SPILL_LIMBS {
+            return Ok(region_spill_local(n, THRESHOLDS, cap, state, body));
+          }
+          return Ok(region_heap(n, THRESHOLDS, cap, state, body));
+        }
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      if const { F::TABLE } {
+        #[cfg(not(target_pointer_width = "16"))]
+        let (state, body) = if const { arrays_fit_object(F::ARRAYS, N) } {
+          let stack_cap = const { table_arrays(N).saturating_mul(N) };
+          if const { F::ARRAYS.saturating_mul(N) > LOCAL_LIMBS } {
+            let n = need(THRESHOLDS, stack_cap);
+            if n <= LOCAL_LIMBS {
+              return Ok(region_local(n, THRESHOLDS, stack_cap, state, body));
+            }
+          }
+          match try_region_arrays::<N, F, false, _, _, _>(state, THRESHOLDS, stack_cap, body) {
+            Ok(out) => return Ok(out),
+            Err(back) => back,
+          }
+        } else {
+          (state, body)
+        };
+        let mut plain = false;
+        loop {
+          let t = if plain { PLAIN } else { THRESHOLDS };
+          let mut cap = 0;
+          if need(t, 0) <= LOCAL_LIMBS {
+            cap = LOCAL_LIMBS;
+            while need(t, cap) > LOCAL_LIMBS {
+              cap /= 2;
+            }
+          }
+          let n = need(t, cap);
+          if n <= LOCAL_LIMBS {
+            return Ok(region_local(n, t, cap, state, body));
+          }
+          if plain {
+            return Err(state);
+          }
+          plain = true;
+        }
+      }
+      if const { cfg!(target_pointer_width = "16") || F::ARRAYS.saturating_mul(N) > LOCAL_LIMBS } {
+        let n = need(THRESHOLDS, 0);
+        if n <= LOCAL_LIMBS {
+          return Ok(region_local(n, THRESHOLDS, 0, state, body));
+        }
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      let (state, body) = if const {
+        !F::BUDGETED || F::BUDGET_LIMBS.saturating_mul(LIMB_BYTES) <= $crate::TABLE_BUDGET
+      } {
+        match try_region_arrays::<N, F, false, _, _, _>(state, THRESHOLDS, 0, body) {
+          Ok(out) => return Ok(out),
+          Err(back) => back,
+        }
+      } else {
+        (state, body)
+      };
+      if const {
+        F::HAS_PLAIN
+          && (F::PLAIN_ARRAYS == 0
+            || cfg!(target_pointer_width = "16")
+            || (F::ARRAYS.saturating_mul(N) > LOCAL_LIMBS
+              && (!F::BUDGETED
+                || F::BUDGET_LIMBS.saturating_mul(LIMB_BYTES) > $crate::TABLE_BUDGET)))
+      } {
+        let plain = need(PLAIN, 0);
+        if plain <= LOCAL_LIMBS {
+          return Ok(region_local(plain, PLAIN, 0, state, body));
+        }
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      if const { F::PLAIN_ARRAYS > 0 } {
+        match try_region_arrays::<N, F, true, _, _, _>(state, PLAIN, 0, body) {
+          Ok(out) => return Ok(out),
+          Err((s, _)) => return Err(s),
+        }
+      }
+      Err(state)
+    }
+
+    /// A dividend of ln limbs and one spare limb, the divisor and any recursive
+    /// scratch. A normalization carry includes the spare limb in the division.
+    const fn div_rem_need(ln: usize, dn: usize, carry: bool, t: Thresholds) -> usize {
+      let halves = if halves_for(ln, dn, t) {
+        let nn = if carry { ln + 1 } else { ln };
+        divide_by_halves_need(nn, dn, t)
+      } else {
+        0
+      };
+      ln.saturating_add(1)
+        .saturating_add(dn)
+        .saturating_add(halves)
+    }
+
+    /// The arrays of the storage that `div_rem` declares as its working space for a storage of `n`
+    /// limbs: three hold the limbs of `div_rem_bound` below the storages where the division by
+    /// halves runs, and stable Rust names no array of `2 * n + 1` limbs for a generic `n`; four
+    /// from there.
+    const fn div_rem_arrays(n: usize) -> usize {
+      if n < 2 * THRESHOLDS.division_halves { 3 } else { 4 }
+    }
+
         }
         let even = c.steps & 1 == 0;
         let factors = match (swapped, even) {

@@ -3,9 +3,9 @@
 //! `Decimal` performs every operation on its coefficient through this module. The core has two
 //! layers. The lower layer works on magnitudes: it reads and writes decimal digits, computes powers
 //! of ten and scales by them, multiplies, divides and rounds quotients, and adds and subtracts with
-//! overflow checks. The upper layer handles the sign and passes magnitude work to the lower layer
-//! through `unsigned_abs`. A function whose implementation does not depend on the sign has the same
-//! implementation in both layers.
+//! overflow checks. The upper layer supplies the sign. Products, powers, roots and division read
+//! borrowed magnitude views. Operations independent of the sign use the same implementation in
+//! both layers.
 //!
 //! Each storage has a module of the same name. For the native storages, the modules for `u8`
 //! through `u128` form the lower layer and the modules for `i8` through `i128` the upper layer.
@@ -39,6 +39,121 @@
 mod half_limbs;
 mod limb_layer;
 
+/// Failures known before division or the first result allocation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DivError {
+  /// Zero divisor.
+  Zero,
+  /// The logical signed minimum divided by minus one.
+  Overflow,
+}
+
+/// The adjustment to apply before restoring the signs.
+#[derive(Clone, Copy, Debug)]
+pub enum DivMode {
+  /// Quotient toward zero, remainder with the dividend's sign.
+  Truncate,
+  /// Nonnegative remainder.
+  Euclid,
+  /// Round the quotient and retain the truncating remainder if requested.
+  Round(crate::RoundingMode),
+  /// Leave a remainder magnitude for the next multiple.
+  Multiple,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DivKind {
+  Unit,
+  Below,
+  Equal,
+  Word,
+  Estimate,
+  Long,
+}
+
+/// A trimmed magnitude can be reconstructed from the borrowed input after
+/// allocating the destinations. The first nonzero index matters only for negatives.
+#[derive(Clone, Copy)]
+pub(crate) struct DivOperand {
+  pub(crate) len: usize,
+  pub(crate) first: usize,
+  pub(crate) negative: bool,
+}
+
+/// The result of a division preflight. Valid only for the two original operands.
+#[derive(Clone, Copy)]
+pub struct DivPlan {
+  pub(crate) lhs: DivOperand,
+  pub(crate) rhs: DivOperand,
+  pub(crate) kind: DivKind,
+}
+
+/// Facts about the truncating remainder and the selected rounding.
+#[derive(Clone, Copy)]
+pub struct DivFlags {
+  pub(crate) exact: bool,
+  pub(crate) away: bool,
+}
+
+/// Outcome of deciding a product before any result allocation.
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[derive(Clone, Copy)]
+pub enum ProductDecision {
+  /// At least one factor is zero.
+  Zero,
+  /// Exact signed minimum (`-2^(bits - 1)`), known without multiplying.
+  Min,
+  /// Product fits in `bits` bits.
+  Fits,
+  /// Product overflows `bits` bits.
+  Overflows,
+  /// Bit-length bounds do not settle overflow.
+  Open,
+}
+
+/// Outcome of deciding a power before any result allocation.
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[derive(Clone, Copy)]
+pub enum PowerDecision {
+  /// Power is zero (`0^exp` for `exp > 0`).
+  Zero,
+  /// Power is one (`base^0`, `1^exp`, or `(-1)^even`).
+  One,
+  /// Power equals `base` (`exp == 1`).
+  CopyBase,
+  /// Exact signed minimum (`-2^(bits - 1)`), known without multiplying.
+  Min,
+  /// Positive power of two `1 << shift`.
+  PowerOfTwo(u32),
+  /// Negative power of two `-(1 << shift)`.
+  NegPowerOfTwo(u32),
+  /// Power fits in `bits` bits.
+  Fits,
+  /// Power overflows `bits` bits.
+  Overflows,
+  /// Bit-length bounds do not settle overflow.
+  Open,
+}
+
+/// Overflow handling for an in-place assignment kernel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AssignMode {
+  /// Forward overflow to the native panic or wrap rule.
+  Forward,
+  /// Wrap modulo `2^bits`, or wrap signed `MIN / -1` to `MIN` and `MIN % -1` to `0`.
+  Wrapping,
+  /// Clamp to the nearest representable bound on overflow.
+  Saturating,
+}
+
 pub(crate) mod float;
 pub(crate) mod input;
 pub(crate) mod order;
@@ -67,6 +182,24 @@ pub(crate) mod unsigned;
   feature = "sqlx-postgres"
 ))]
 pub(crate) mod work;
+
+/// Delay publication until overflow forwarding has returned. A checked
+/// call refuses overflow even when profile overflow checks are disabled.
+#[inline]
+#[track_caller]
+pub(crate) const fn accept_multiple<T: Copy>(
+  multiple: Option<(T, bool)>,
+  checked: bool,
+) -> Option<T> {
+  match multiple {
+    Some((value, false)) => Some(value),
+    Some((value, true)) if !checked => {
+      crate::integer::overflow::forward_add();
+      Some(value)
+    }
+    _ => None,
+  }
+}
 
 macro_rules! native {
   (unsigned $uint:ident => $int:ident, $limbs:ident) => {
@@ -943,7 +1076,6 @@ macro_rules! native {
 
       /// The magnitude in ruint's grammar, with no sign. Overflow
       /// stops arithmetic but every remaining byte must pass syntax.
-      #[cfg(feature = "serde")]
       pub(crate) const fn separated_digits(
         digits: &[u8],
         radix: u32,
@@ -970,6 +1102,27 @@ macro_rules! native {
         match value {
           Some(n) if n <= max_of_bits(bits) => Ok(n),
           _ => Err(parse_errors::POS_OVERFLOW),
+        }
+      }
+
+      /// Strictly hexadecimal digits without sign or separators, at most `ceil(bits / 4)` bytes.
+      pub(crate) const fn hex_digits(digits: &[u8], bits: u32) -> Result<$uint, ParseIntError> {
+        if digits.len() as u64 > bits.div_ceil(4) as u64 {
+          return Err(parse_errors::POS_OVERFLOW);
+        }
+        let mut value: $uint = 0;
+        let mut i = 0;
+        while i < digits.len() {
+          let Some(d) = digit_value(digits[i], 16) else {
+            return Err(parse_errors::INVALID_DIGIT);
+          };
+          value = (value << 4) | (d as $uint);
+          i += 1;
+        }
+        if value <= max_of_bits(bits) {
+          Ok(value)
+        } else {
+          Err(parse_errors::POS_OVERFLOW)
         }
       }
 
@@ -2322,6 +2475,28 @@ macro_rules! native {
       (lhs / rhs, lhs % rhs)
     }
 
+    #[inline]
+    pub(crate) const fn divides_evenly(lhs: $int, rhs: $int) -> bool {
+      lhs % rhs == 0
+    }
+
+    #[inline]
+    pub(crate) const fn rounded_remainder(
+      lhs: $int, rhs: $int, mode: RoundingMode,
+    ) -> ($int, bool) {
+      // A plain remainder also accepts a negative divisor.
+      if matches!(mode, RoundingMode::Down) {
+        return (lhs % rhs, false);
+      }
+      let (_, remainder, away) = round_div(lhs, rhs, mode);
+      (remainder, away)
+    }
+
+    #[inline]
+    pub(crate) const fn rounded_quotient(lhs: $int, rhs: $int, mode: RoundingMode) -> $int {
+      round_div(lhs, rhs, mode).0
+    }
+
     /// `10^exp`. Requires `10^exp` to be representable.
     #[inline]
     pub(crate) const fn pow10(exp: u32) -> $int {
@@ -2436,6 +2611,76 @@ macro_rules! native {
   // with `$extend`, `zero_extend` or `sign_extend`. The operands have `bits` bits, so the result
   // overflows `bits` bits when the native operation overflows or when wrapping changes it.
   (@bits $int:ident, $extend:ident) => {
+    #[inline]
+    pub(crate) const fn division_pair_bits(
+      lhs: $int, rhs: $int, bits: u32, mode: super::DivMode,
+    ) -> Result<($int, $int), super::DivError> {
+      let pair = if matches!(mode, super::DivMode::Euclid) {
+        div_rem_euclid_bits(lhs, rhs, bits)
+      } else {
+        div_rem_bits(lhs, rhs, bits)
+      };
+      match pair {
+        Some((q, r, false)) => Ok((q, r)),
+        Some((_, _, true)) => Err(super::DivError::Overflow),
+        None => Err(super::DivError::Zero),
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn quotient_bits(
+      lhs: $int, rhs: $int, bits: u32, mode: super::DivMode,
+    ) -> Result<$int, super::DivError> {
+      let rounded = match mode {
+        super::DivMode::Round(RoundingMode::Floor) => div_floor_bits(lhs, rhs, bits),
+        super::DivMode::Round(RoundingMode::Ceiling) => div_ceil_bits(lhs, rhs, bits),
+        _ => {
+          assert!(
+            matches!(mode, super::DivMode::Truncate | super::DivMode::Euclid),
+            "unsupported division rounding mode"
+          );
+          return match division_pair_bits(lhs, rhs, bits, mode) {
+            Ok((q, _)) => Ok(q),
+            Err(e) => Err(e),
+          };
+        }
+      };
+      match rounded {
+        Some((q, false)) => Ok(q),
+        Some((_, true)) => Err(super::DivError::Overflow),
+        None => Err(super::DivError::Zero),
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn remainder_bits(
+      lhs: $int, rhs: $int, bits: u32, mode: super::DivMode,
+    ) -> Result<$int, super::DivError> {
+      match division_pair_bits(lhs, rhs, bits, mode) {
+        Ok((_, r)) => Ok(r),
+        Err(e) => Err(e),
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn exact_division_bits(
+      lhs: $int, rhs: $int, bits: u32,
+    ) -> Result<Option<$int>, super::DivError> {
+      match division_pair_bits(lhs, rhs, bits, super::DivMode::Truncate) {
+        Ok((q, 0)) => Ok(Some(q)),
+        Ok(_) => Ok(None),
+        Err(e) => Err(e),
+      }
+    }
+
+    #[inline]
+    #[track_caller]
+    pub(crate) const fn multiple_bits(
+      lhs: $int, rhs: $int, bits: u32, checked: bool,
+    ) -> Option<$int> {
+      super::accept_multiple(next_multiple_of_bits(lhs, rhs, bits), checked)
+    }
+
     /// `lhs + rhs` wrapped to `bits` bits, and whether the exact sum is outside the range of
     /// `bits` bits. Requires `bits <= BITS` and both values within that range.
     #[inline]
@@ -2510,9 +2755,9 @@ macro_rules! native {
     /// range.
     #[inline]
     pub(crate) const fn checked_div_exact_bits(lhs: $int, rhs: $int, bits: u32) -> Option<$int> {
-      match div_rem_bits(lhs, rhs, bits) {
-        Some((quotient, 0, false)) => Some(quotient),
-        _ => None,
+      match exact_division_bits(lhs, rhs, bits) {
+        Ok(quotient) => quotient,
+        Err(_) => None,
       }
     }
   };
@@ -2543,7 +2788,7 @@ macro_rules! wide {
       use super::unsigned::b64;
       use crate::{$uint, rounding::RoundingMode};
 
-      wide!(@shared $uint, b64, $limbs);
+      wide!(@shared $uint, b64, $limbs, false);
     }
   };
   (signed $int:ident: $limbs:literal) => {
@@ -2558,7 +2803,7 @@ macro_rules! wide {
       use super::signed::b64;
       use crate::{$int, rounding::RoundingMode};
 
-      wide!(@shared $int, b64, $limbs);
+      wide!(@shared $int, b64, $limbs, true);
 
       #[inline]
       pub(crate) const fn is_negative(value: &$int) -> bool {
@@ -2578,7 +2823,7 @@ macro_rules! wide {
       }
     }
   };
-  (@shared $ty:ident, $layer:ident, $limbs:literal) => {
+  (@shared $ty:ident, $layer:ident, $limbs:literal, $signed:literal) => {
     pub(crate) const ZERO: $ty = $ty::ZERO;
 
     #[inline]
@@ -2640,10 +2885,54 @@ macro_rules! wide {
       ($ty::from_limbs(quotient), $ty::from_limbs(remainder))
     }
 
+    /// The scale and step callers check the divisor and exclude the signed minimum.
+    #[inline]
+    pub(crate) const fn divides_evenly(lhs: &$ty, rhs: &$ty) -> bool {
+      let (a, b) = (lhs.as_limbs(), rhs.as_limbs());
+      let plan = match super::unsigned::b64::division_plan::<$limbs, $signed>(a, b, $ty::BITS) {
+        Ok(plan) => plan,
+        Err(super::DivError::Zero) => panic!("attempt to divide by zero"),
+        Err(super::DivError::Overflow) => panic!("attempt to divide with overflow"),
+      };
+      super::unsigned::b64::division_into::<$limbs, $signed, true>(
+        None,
+        None,
+        a,
+        b,
+        plan,
+        super::DivMode::Truncate,
+      )
+      .exact
+    }
+
+    /// Truncating remainder and whether the quotient would round away from zero.
+    #[inline]
+    pub(crate) const fn rounded_remainder(
+      lhs: &$ty, rhs: &$ty, mode: RoundingMode,
+    ) -> ($ty, bool) {
+      match super::unsigned::b64::division_part::<$limbs, $signed, true>(
+        lhs.as_limbs(), rhs.as_limbs(), $ty::BITS, super::DivMode::Round(mode),
+      ) {
+        Ok((r, flags)) => ($ty::from_limbs(r), flags.away),
+        Err(_) => panic!("attempt to divide by zero"),
+      }
+    }
+
+    #[inline]
+    pub(crate) const fn rounded_quotient(lhs: &$ty, rhs: &$ty, mode: RoundingMode) -> $ty {
+      match $layer::quotient_bits(
+        lhs.as_limbs(), rhs.as_limbs(), $ty::BITS, super::DivMode::Round(mode),
+      ) {
+        Ok(q) => $ty::from_limbs(q),
+        Err(_) => panic!("attempt to divide by zero"),
+      }
+    }
+
     /// `value / divisor` rounded to an integer with `mode`, the remainder of the division rounded
     /// toward zero, which for a signed type has the sign of `value`, and whether `mode` rounded the
     /// quotient away from zero. Requires `divisor > 0`.
     #[inline]
+    #[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
     pub(crate) const fn round_div(
       value: &$ty,
       divisor: &$ty,
