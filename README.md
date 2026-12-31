@@ -548,7 +548,7 @@ uniform bits otherwise, and shrinks toward zero, few significant bits and one.
 | `defmt` | No | `defmt::Format` on bare metal (`target_os = "none"`, no-op elsewhere). Integers through 128 bits use native formats. Wider integers, decimals, floats, bits, bytes, hashes, modes and errors send their `Display` text |
 | `pyo3` | No | Exact Python conversions for integers, decimals, bytes, hashes and floats. Links `std`. The extension chooses its ABI |
 | `schemars` | No | `JsonSchema` of `schemars` 1 for the forms that `serde` writes (excluding `DynamicDecimal`), in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
-| `postgres-types` | No | PostgreSQL through `postgres` and `tokio-postgres`: decimals (including fixed-width `DynamicDecimal`) as `NUMERIC`, integers, floats of at most 16 bits, bytes, hashes, and the forms of `karat::db`; turns on no tier (requires a `std` target) |
+| `postgres-types` | No | PostgreSQL through `postgres` and `tokio-postgres`: decimals (including `DynamicDecimal` and `GrowingDecimal`) as `NUMERIC`, integers, floats of at most 16 bits, bytes, hashes, and the forms of `karat::db`; turns on no tier (requires a `std` target) |
 | `sqlx` | No | What is the same in every driver of `sqlx` 0.9: bytes, hashes, bits, and the forms of `karat::db` as bytes and as text; turns on no tier (requires a `std` target) |
 | `sqlx-postgres` | No | `sqlx`, and PostgreSQL through it: decimals as `NUMERIC`, integers, floats of at most 16 bits, and the coefficients of `karat::db` |
 | `sqlx-mysql` | No | `sqlx`, and MySQL and MariaDB through it: decimals as `DECIMAL`, integers, floats of at most 16 bits, and the coefficients of `karat::db`; turns on the feature `bigdecimal` of `sqlx-mysql` |
@@ -571,8 +571,11 @@ uniform bits otherwise, and shrinks toward zero, few significant bits and one.
 `std` and `alloc` are independent tiers — neither enables the other, `small-stack` changes nothing
 without `std` or `alloc`, and no optional dependency feature enables `std` or `alloc`.
 
-Of the optional features, `DynamicDecimal` has `serde`, `num-traits`, `postgres-types`, `zeroize`,
-`rust-decimal` and `bigdecimal`; every other one that names decimals takes the fixed decimals only.
+Of the optional decimal features, `DynamicDecimal` intentionally omits `sqlx-sqlite`,
+`diesel-sqlite`, and `sqlx-any` (SQLite has no decimal type; store `to_string()` and read back with
+`parse`), `StandardUniform` of `rand` (bounded generators live in `karat::sample`), and `Zero` /
+`Bounded` of `num-traits`. `GrowingDecimal` additionally omits the fixed-layout traits `rkyv`,
+`bytemuck`, and `zerocopy`.
 
 The stack that the main operations take at each width, measured on CI on bare-metal targets and
 x86-64, is in the [Stack](https://docs.rs/karat/latest/karat/#stack) section of the crate docs.

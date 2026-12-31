@@ -100,4 +100,6 @@ primitive library.
   `ndarray`, `alloy-primitives`, `rust-decimal`, and `bigdecimal`.
 - Databases and interop: `karat::db::{OrderedBytes, CanonicalText, Coefficient}`, `postgres-types`,
   `sqlx` (`sqlx-postgres`, `sqlx-mysql`, `sqlx-sqlite`, `sqlx-any`), `diesel` (`diesel-postgres`,
-  `diesel-mysql`, `diesel-mariadb`, `diesel-sqlite`), `defmt`, and `pyo3`.
+  `diesel-mysql`, `diesel-mariadb`, `diesel-sqlite`), `defmt`, and `pyo3` (including
+  `DynamicDecimal` and `GrowingDecimal` across PostgreSQL, MySQL, MariaDB, `pyo3`,
+  `async-graphql`, and `wasm`).

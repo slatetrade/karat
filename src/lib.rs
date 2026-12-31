@@ -1690,12 +1690,12 @@
 //! # Optional `postgres-types` integration
 //!
 //! With the `postgres-types` (`0.2`) feature, the crates `postgres` and `tokio-postgres` write and
-//! read the types of this crate in every storage: fixed [`Decimal`], [`Scaled`], [`Rounded`], and
-//! fixed-width [`DynamicDecimal`] values as `NUMERIC`, integers as `SMALLINT`, `INTEGER`, `BIGINT`
-//! or `NUMERIC`, floats of at most 16 bits as `REAL` or `DOUBLE PRECISION`, bytes, hashes and bits
-//! as `BYTEA`, arrays of each, and the forms of the module [`db`]. Its docs say
-//! [what each type writes and reads](db#postgresql), what the server does with the columns, and
-//! how to declare them.
+//! read the types of this crate in every storage: fixed [`Decimal`], [`Scaled`], [`Rounded`],
+//! [`DynamicDecimal`], and `GrowingDecimal` values as `NUMERIC`, integers as `SMALLINT`,
+//! `INTEGER`, `BIGINT` or `NUMERIC`, floats of at most 16 bits as `REAL` or `DOUBLE PRECISION`,
+//! bytes, hashes and bits as `BYTEA`, arrays of each, and the forms of the module [`db`]. Its
+//! docs say [what each type writes and reads](db#postgresql), what the server does with the
+//! columns, and how to declare them.
 //!
 //! For [`DynamicDecimal`], an unconstrained `NUMERIC` column preserves `(coefficient, scale)`
 //! verbatim for scales `0..=16383` (while a column declared with a scale, such as `NUMERIC(10, 2)`,
@@ -2008,6 +2008,9 @@
 //!   - [`Decimal`] (`Decimal_{I}_{F}` / `UnsignedDecimal_{I}_{F}`) and [`Scaled`]
 //!     (`ScaledDecimal_{I}_{F}` / `UnsignedScaledDecimal_{I}_{F}`): accept exact `Value::String`
 //!     and exact integer `Value::Number` (rejecting floats) and always emit exact `Value::String`.
+//!   - [`DynamicDecimal`] (`DynamicDecimal_{D}` / `UnsignedDynamicDecimal_{D}`) and
+//!     `GrowingDecimal` (`GrowingDecimal_{D}`): accept `Value::String` only (rejecting all
+//!     `Value::Number`) and always emit exact `Value::String`.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`]: delegate transparently to their inner type,
 //!     with its name and its `Description`.
 //!

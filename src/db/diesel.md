@@ -32,6 +32,7 @@ A schema says what each column holds, as `diesel print-schema` writes it, and th
 | Type | In the schema | Reads |
 |---|---|---|
 | [`Decimal`](crate::Decimal), [`Scaled`](crate::Scaled) | `Numeric`; on MySQL and MariaDB with at most 65 digits, 30 of them after the point | `Numeric` |
+| [`DynamicDecimal`](crate::DynamicDecimal), `GrowingDecimal` | `Numeric` (PostgreSQL: scales `0..=16383`; MySQL and MariaDB: fixed storages to 65 digits at compile time, `GrowingDecimal` to 65 digits at run time, scales `0..=30`) | `Numeric` |
 | [`Rounded`](crate::Rounded) | `Numeric` | `Numeric`, `Float` and `Double`, rounded once |
 | [`Uint`](crate::Uint) to 15, 31 and 63 bits, [`Int`](crate::Int) to 16, 32 and 64 | `SmallInt`, `Integer`, `BigInt`, and `Numeric` | the same four, whatever its width |
 | the same on MySQL and MariaDB | also `TinyInt`, for a `Uint` to 7 bits and an `Int` to 8, and for a `Uint` to 8, 16, 32 and 64 bits `Unsigned<TinyInt>`, `Unsigned<SmallInt>`, `Unsigned<Integer>` and `Unsigned<BigInt>` | all of these |
@@ -43,8 +44,9 @@ A schema says what each column holds, as `diesel print-schema` writes it, and th
 | [`Wrapping`](crate::Wrapping), [`Saturating`](crate::Saturating) | as the value | as the value |
 
 SQLite has no `Numeric`. A decimal has no type there, nor has an integer that an `i64` does not
-hold, and neither compiles: hold one of the three forms. A `Rounded` is only read, from a `Float` or
-a `Double`.
+hold, and neither compiles: hold one of the three forms for fixed decimals, or store
+[`DynamicDecimal`](crate::DynamicDecimal) / `GrowingDecimal` as text via `to_string()` and `parse`.
+A `Rounded` is only read, from a `Float` or a `Double`.
 
 A field holds the form, or the plain decimal with the form in two attributes. The attributes do not
 reach into an `Option`, so the field of a nullable column holds the form:

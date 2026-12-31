@@ -66,3 +66,6 @@ The macros `query!` and `query_as!` know no type of another crate, so a statemen
   database: `'shop.account'`.
 - A [`Float`](crate::Float) of at most 16 bits is a field of its own type, `weight: f16`. A field of
   an `f128` holds the number of its text by `#[sqlx(try_from = "CanonicalText<f128>")]`.
+- [`DynamicDecimal`](crate::DynamicDecimal) and `GrowingDecimal` are direct `NUMERIC` / `DECIMAL`
+  fields on PostgreSQL, MySQL, and MariaDB. On SQLite, store `to_string()` in a text column and
+  read back with `parse`.

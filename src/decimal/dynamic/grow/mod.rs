@@ -39,8 +39,7 @@ use self::words::{fits_decimal, format_mag_digits, space, trim_slice};
 ///
 /// `GrowingDecimal` implements [`VariableScale`](crate::traits::VariableScale) and exact standard
 /// operators (`+`, `-`, `*`, `%`, unary `-`, compound assignments, and `Sum`), while intentionally
-/// omitting `Copy`, [`ConstVariableScale`](crate::traits::ConstVariableScale), `/`, and fixed-row
-/// PostgreSQL `NUMERIC` codecs.
+/// omitting `Copy`, [`ConstVariableScale`](crate::traits::ConstVariableScale), and `/`.
 ///
 /// ```compile_fail,E0277
 /// use karat::GrowingDecimal;
