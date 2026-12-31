@@ -8,8 +8,8 @@ use karat::{
   f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i256,
   traits::WasmValue,
   typenum::{
-    Diff, Sum, U, U0, U1, U2, U7, U8, U10, U12, U15, U18, U64, U76, U128, U256, U308, U4096,
-    U65536, U131072,
+    Diff, Sum, U, U0, U1, U2, U7, U8, U10, U12, U15, U18, U64, U76, U128, U256, U308, U65536,
+    U131072,
   },
   u256, u1024,
   wasm::WasmError,
@@ -142,7 +142,7 @@ mod heap {
     shared: NonZeroInt<U256, Rc<[u64; 4]>>;
     boxed_quote: Scaled<Decimal<U60, U18, Uint<U320, Box<[u64; 5]>>>>;
     dyn_boxed: DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
-    dyn_growing: karat::GrowingDecimal<U4096>;
+    dyn_growing: karat::GrowingDecimal<karat::typenum::U4096>;
     rc_flags: FixedBits<U12, Rc<[u32; 2]>>;
     boxed_address: FixedHash<karat::typenum::U160, Box<[u8; 20]>>;
   }

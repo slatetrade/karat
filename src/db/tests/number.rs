@@ -665,7 +665,7 @@ fn fraction_syntax_precedes_exactness_and_integer_range() {
 
 #[test]
 fn dynamic_decimal_from_number_and_mysql_format() {
-  use crate::{DynamicDecimal, VariableScale, typenum::U18};
+  use crate::{DynamicDecimal, typenum::U18};
 
   type D18 = DynamicDecimal<U18, i64>;
   type U18Dec = DynamicDecimal<U18, u64>;

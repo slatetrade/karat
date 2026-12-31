@@ -1,6 +1,7 @@
 //! Decimal construction and conversion without a context operation.
 
 use core::str::FromStr;
+use std::string::ToString;
 
 use pyo3::{
   prelude::*,

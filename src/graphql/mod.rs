@@ -714,14 +714,14 @@ where
   #[inline]
   fn parse(value: Value) -> InputValueResult<Self> {
     match &value {
-      Value::String(text) => Self::parse(text).map_err(InputValueError::custom),
+      Value::String(text) => <Self as VariableScale>::parse(text).map_err(InputValueError::custom),
       _ => Err(InputValueError::expected_type(value)),
     }
   }
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    matches!(value, Value::String(text) if Self::parse(text).is_ok())
+    matches!(value, Value::String(text) if <Self as VariableScale>::parse(text).is_ok())
   }
 
   #[inline]
