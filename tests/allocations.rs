@@ -74,6 +74,14 @@ thread_local! {
   /// The blocks of this thread that held a byte that is not zero when they were freed, while it
   /// was watched.
   static DIRTY: Cell<usize> = const { Cell::new(0) };
+
+  /// Minimum block size inspected while `WATCHED` is set (0 watches every block).
+  #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+  static WATCH_MIN: Cell<usize> = const { Cell::new(0) };
+
+  /// Count of blocks with size at least `WATCH_MIN` freed while `WATCHED` is set.
+  #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+  static WATCHED_FREES: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Adds one to `counter` on this thread.
@@ -129,13 +137,21 @@ unsafe impl GlobalAlloc for Counting {
   unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
     count(&FREES);
     if WATCHED.try_with(Cell::get).unwrap_or(false) {
-      // SAFETY: the caller guarantees that `ptr` is a block of `layout.size()` bytes that nothing
-      // else uses, and it is freed only below. A watched thread frees only blocks that it allocated
-      // while it was watched, which were zeroed then, and the operations that are watched write
-      // integers alone, which have no padding. So every byte of them has a value.
-      let block = unsafe { std::slice::from_raw_parts(ptr, layout.size()) };
-      if block.iter().any(|byte| *byte != 0) {
-        count(&DIRTY);
+      #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+      let check = layout.size() >= WATCH_MIN.try_with(Cell::get).unwrap_or(0);
+      #[cfg(not(all(feature = "zeroize", any(feature = "std", feature = "alloc"))))]
+      let check = true;
+      if check {
+        #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+        count(&WATCHED_FREES);
+        // SAFETY: the caller guarantees that `ptr` is a block of `layout.size()` bytes that nothing
+        // else uses, and it is freed only below. A watched thread frees only blocks that it
+        // allocated while it was watched, which were zeroed then, and the operations that are
+        // watched write integers alone, which have no padding. So every byte of them has a value.
+        let block = unsafe { std::slice::from_raw_parts(ptr, layout.size()) };
+        if block.iter().any(|byte| *byte != 0) {
+          count(&DIRTY);
+        }
       }
     }
     // SAFETY: the caller guarantees that `ptr` is a block that this allocator, and so `System`,
@@ -186,14 +202,16 @@ const WORK: usize =
 /// The inline twin of `Boxed` and of each `Shared`.
 type Inline = Uint<U256, [u64; 4]>;
 
-/// Asserts that `operation` panics without allocating or freeing any block before entering the
-/// panic machinery.
-fn assert_panics_without_allocating<T>(operation: impl FnOnce() -> T) {
-  static HOOK: std::sync::Once = std::sync::Once::new();
-  thread_local! {
-    static AT_PANIC: Cell<Option<[usize; 2]>> = const { Cell::new(None) };
-  }
-  HOOK.call_once(|| {
+static PANIC_HOOK: std::sync::Once = std::sync::Once::new();
+
+thread_local! {
+  static AT_PANIC: Cell<Option<[usize; 2]>> = const { Cell::new(None) };
+  #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+  static SILENT_PANIC: Cell<bool> = const { Cell::new(false) };
+}
+
+fn install_panic_hook() {
+  PANIC_HOOK.call_once(|| {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
       let silent = AT_PANIC.with(|slot| match slot.get() {
@@ -203,11 +221,28 @@ fn assert_panics_without_allocating<T>(operation: impl FnOnce() -> T) {
         }
         None => false,
       });
+      #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+      let silent = silent || SILENT_PANIC.with(Cell::get);
       if !silent {
         previous(info);
       }
     }));
   });
+}
+
+#[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+fn catch_silent_panic<T>(operation: impl FnOnce() -> T) -> std::thread::Result<T> {
+  install_panic_hook();
+  SILENT_PANIC.with(|flag| flag.set(true));
+  let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation));
+  SILENT_PANIC.with(|flag| flag.set(false));
+  res
+}
+
+/// Asserts that `operation` panics without allocating or freeing any block before entering the
+/// panic machinery.
+fn assert_panics_without_allocating<T>(operation: impl FnOnce() -> T) {
+  install_panic_hook();
   AT_PANIC.with(|slot| slot.set(Some([0, 0])));
   let _ = std::panic::catch_unwind(|| black_box(Inline::MAX).strict_add(&black_box(Inline::ONE)));
   AT_PANIC.with(|slot| slot.set(None));
@@ -380,6 +415,354 @@ macro_rules! bit_field_allocations {
 /// The address of the limbs of `value`: that of its allocation.
 fn address<T: ArrayInteger>(value: &T) -> *const T::Array {
   std::ptr::from_ref(value.as_limbs())
+}
+
+// The width ends two bits into the third limb. Compare the entire result, including the
+// spare fourth limb. An equal result must still be independent of the borrowed operands.
+macro_rules! linear_results {
+  ($pointer:ident) => {{
+    type U = Uint<U130, $pointer<[u64; 4]>>;
+    type I = Int<U130, $pointer<[u64; 4]>>;
+    let max = allocates!(1, 0; U::max_value());
+    let min = allocates!(1, 0; I::min_value());
+    let one = allocates!(1, 0; U::one());
+    let minus = allocates!(1, 0; min.signum());
+    assert_eq!(max.to_limbs(), [u64::MAX, u64::MAX, 3, 0]);
+    assert_eq!(min.to_limbs(), [0, 0, u64::MAX - 1, u64::MAX]);
+    assert_eq!(minus.to_limbs(), [u64::MAX; 4]);
+    let saturated = allocates!(1, 0; max.saturating_add(&one));
+    assert_eq!(saturated, max);
+    assert_ne!(address(&saturated), address(&max));
+    let empty = allocates!(1, 0; U::zero());
+    let (zero, carry) = allocates!(1, 0; max.carrying_add(&empty, true));
+    assert!(carry && zero.is_zero());
+    let (hi, overflow) = allocates!(1, 0; min.borrowing_sub(&minus, false));
+    assert!(!overflow);
+    assert_eq!(hi.to_limbs(), [1, 0, u64::MAX - 1, u64::MAX]);
+    let negated = allocates!(1, 0; min.saturating_neg());
+    assert_eq!(negated.to_limbs(), [u64::MAX, u64::MAX, 1, 0]);
+    assert_eq!(allocates!(1, 0; min.abs_diff(&negated)), max);
+    assert_eq!(allocates!(1, 0; min.midpoint(&negated)), I::zero());
+    assert_eq!(allocates!(1, 0; min.unsigned_abs()).to_limbs(), [0, 0, 2, 0]);
+    let sum = allocates!(1, 0; max.checked_add_signed(&min)).unwrap();
+    assert_eq!(sum.to_limbs(), negated.to_limbs());
+    assert_eq!(allocates!(1, 0; min.saturating_sub_unsigned(&one)), min);
+    assert_eq!(allocates!(1, 0; zero.saturating_add_signed(&minus)), zero);
+    assert!(allocates!(0, 0; min.checked_sub_unsigned(&one)).is_none());
+    assert!(allocates!(0, 0; max.checked_signed_diff(&one)).is_none());
+    assert!(allocates!(0, 0; min.checked_shr(130)).is_none());
+    assert!(allocates!(0, 0; one.checked_shl(u32::MAX)).is_none());
+    assert!(allocates!(0, 0; min.shl_exact(1)).is_none());
+    assert!(allocates!(0, 0; minus.shr_exact(1)).is_none());
+    assert_eq!(allocates!(1, 0; min.shr_exact(129)).unwrap(), minus);
+    assert_eq!(allocates!(1, 0; minus.shl_exact(129)).unwrap(), min);
+    assert_eq!(allocates!(1, 0; min.unbounded_shr(u32::MAX)), minus);
+    assert_eq!(allocates!(1, 0; one.reverse_bits()).to_limbs(), [0, 0, 2, 0]);
+    assert_eq!(allocates!(1, 0; min.rotate_left(1)).to_limbs(), [1, 0, 0, 0]);
+    assert_eq!(allocates!(1, 0; min.isolate_lowest_one()), min);
+    assert_eq!(allocates!(1, 0; &one ^ &max), allocates!(1, 0; !&one));
+    assert_eq!(allocates!(1, 0; &one | &max), max);
+    assert_eq!(allocates!(1, 0; &max & &one), one);
+    let wrapped = Wrapping(max);
+    let addend = Wrapping(one);
+    assert_eq!(allocates!(1, 0; &wrapped + &addend).0, zero);
+    let saturated = Saturating(min);
+    assert_eq!(allocates!(1, 0; -&saturated).0, negated);
+  }};
+}
+
+// One row for each byte, limb, float, cast, hex and ordered-bytes source built directly into
+// heap storage, plus refused inputs and zero-bit widths.
+macro_rules! source_results {
+  ($pointer:ident, $zst_allocs:expr) => {{
+    use karat::{
+      FromFloatError, RoundingMode,
+      aliases::{f16, f128},
+      db::OrderedBytes,
+      traits::{
+        BoundedCastFrom, ByteArray, FixedHexText, FromByteArray, IntegerBytes, TruncateFrom,
+      },
+      typenum::U64,
+    };
+
+    type U = Uint<U130, $pointer<[u64; 4]>>;
+    type I = Int<U130, $pointer<[u64; 4]>>;
+    type NzU = NonZeroUint<U130, $pointer<[u64; 4]>>;
+    type NzI = NonZeroInt<U130, $pointer<[u64; 4]>>;
+    type U8Limb = Uint<U130, $pointer<[u8; 18]>>;
+    type I8Limb = Int<U130, $pointer<[u8; 18]>>;
+    type U256Heap = Uint<U256, $pointer<[u64; 4]>>;
+    type I256Heap = Int<U256, $pointer<[u64; 4]>>;
+    type U64Heap = Uint<U64, $pointer<[u64; 2]>>;
+    type I64Heap = Int<U64, $pointer<[u64; 2]>>;
+    type NzU64Heap = NonZeroUint<U64, $pointer<[u64; 2]>>;
+    type NzI64Heap = NonZeroInt<U64, $pointer<[u64; 2]>>;
+    type U0Empty = Uint<U0, $pointer<[u64; 0]>>;
+    type I0Empty = Int<U0, $pointer<[u64; 0]>>;
+    type U0Spare = Uint<U0, $pointer<[u64; 1]>>;
+    type I0Spare = Int<U0, $pointer<[u64; 1]>>;
+    type NzU0Empty = NonZeroUint<U0, $pointer<[u64; 0]>>;
+
+    // Byte slice readers (LE and BE), in-range, overflowing, saturating and refused.
+    let mut le_ok_u = [0x55u8; 17];
+    le_ok_u[16] = 0x03;
+    let mut le_bad_u = le_ok_u;
+    le_bad_u[16] = 0x04;
+    let mut be_ok_u = le_ok_u;
+    be_ok_u.reverse();
+    let mut be_bad_u = le_bad_u;
+    be_bad_u.reverse();
+
+    let mut le_ok_i = [0xaau8; 17];
+    le_ok_i[16] = 0xfe;
+    let mut le_bad_hi_i = [0x55u8; 17];
+    le_bad_hi_i[16] = 0x02;
+    let mut le_bad_lo_i = [0x00u8; 17];
+    le_bad_lo_i[16] = 0xfc;
+    let mut be_ok_i = le_ok_i;
+    be_ok_i.reverse();
+    let mut be_bad_hi_i = le_bad_hi_i;
+    be_bad_hi_i.reverse();
+    let mut be_bad_lo_i = le_bad_lo_i;
+    be_bad_lo_i.reverse();
+
+    assert!(allocates!(1, 0; U::checked_from_le_slice(&le_ok_u)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_le_slice(&le_bad_u)).is_none());
+    assert!(allocates!(1, 0; U::checked_from_be_slice(&be_ok_u)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_be_slice(&be_bad_u)).is_none());
+    assert_eq!(allocates!(1, 0; U::wrapping_from_le_slice(&le_bad_u)).to_limbs()[3], 0);
+    assert_eq!(allocates!(1, 0; U::wrapping_from_be_slice(&be_bad_u)).to_limbs()[3], 0);
+    assert!(!allocates!(1, 0; U::overflowing_from_le_slice(&le_ok_u)).1);
+    assert!(allocates!(1, 0; U::overflowing_from_le_slice(&le_bad_u)).1);
+    assert!(!allocates!(1, 0; U::overflowing_from_be_slice(&be_ok_u)).1);
+    assert!(allocates!(1, 0; U::overflowing_from_be_slice(&be_bad_u)).1);
+    assert_eq!(allocates!(1, 0; U::saturating_from_le_slice(&le_bad_u)), U::max_value());
+    assert_eq!(allocates!(1, 0; U::saturating_from_be_slice(&be_bad_u)), U::max_value());
+    assert_eq!(allocates!(1, 0; U::saturating_from_le_slice(&le_ok_u)).to_limbs()[3], 0);
+    assert_eq!(allocates!(1, 0; U::strict_from_le_slice(&le_ok_u)).to_limbs()[3], 0);
+    assert_eq!(allocates!(1, 0; U::strict_from_be_slice(&be_ok_u)).to_limbs()[3], 0);
+    assert_panics_without_allocating(|| U::strict_from_le_slice(black_box(&le_bad_u)));
+    assert_panics_without_allocating(|| U::strict_from_be_slice(black_box(&be_bad_u)));
+
+    assert!(allocates!(1, 0; I::checked_from_le_slice(&le_ok_i)).is_some());
+    assert!(allocates!(0, 0; I::checked_from_le_slice(&le_bad_hi_i)).is_none());
+    assert!(allocates!(0, 0; I::checked_from_le_slice(&le_bad_lo_i)).is_none());
+    assert!(allocates!(1, 0; I::checked_from_be_slice(&be_ok_i)).is_some());
+    assert!(allocates!(0, 0; I::checked_from_be_slice(&be_bad_hi_i)).is_none());
+    assert_eq!(allocates!(1, 0; I::wrapping_from_le_slice(&le_bad_lo_i)).to_limbs()[3], 0);
+    assert_eq!(allocates!(1, 0; I::wrapping_from_be_slice(&be_bad_lo_i)).to_limbs()[3], 0);
+    assert!(!allocates!(1, 0; I::overflowing_from_le_slice(&le_ok_i)).1);
+    assert!(allocates!(1, 0; I::overflowing_from_le_slice(&le_bad_lo_i)).1);
+    assert!(!allocates!(1, 0; I::overflowing_from_be_slice(&be_ok_i)).1);
+    assert!(allocates!(1, 0; I::overflowing_from_be_slice(&be_bad_hi_i)).1);
+    assert_eq!(allocates!(1, 0; I::saturating_from_le_slice(&le_bad_hi_i)), I::max_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_le_slice(&le_bad_lo_i)), I::min_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_be_slice(&be_bad_hi_i)), I::max_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_be_slice(&be_bad_lo_i)), I::min_value());
+    assert_eq!(allocates!(1, 0; I::strict_from_le_slice(&le_ok_i)).to_limbs()[3], u64::MAX);
+    assert_eq!(allocates!(1, 0; I::strict_from_be_slice(&be_ok_i)).to_limbs()[3], u64::MAX);
+    assert_panics_without_allocating(|| I::strict_from_le_slice(black_box(&le_bad_hi_i)));
+    assert_panics_without_allocating(|| I::strict_from_be_slice(black_box(&be_bad_lo_i)));
+
+    // Byte array readers (`ByteArray` and `FromByteArray`).
+    assert!(allocates!(1, 0; U::checked_from_le_bytes(le_ok_u)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_le_bytes(le_bad_u)).is_none());
+    assert!(allocates!(1, 0; U::checked_from_be_bytes(be_ok_u)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_be_bytes(be_bad_u)).is_none());
+    assert!(allocates!(1, 0; I::checked_from_ne_bytes(if cfg!(target_endian = "big") { be_ok_i } else { le_ok_i })).is_some());
+    assert!(allocates!(0, 0; I::checked_from_ne_bytes(if cfg!(target_endian = "big") { be_bad_hi_i } else { le_bad_hi_i })).is_none());
+    let full_bytes = [0x3cu8; 32];
+    let _ = allocates!(1, 0; U256Heap::from_le_bytes(full_bytes));
+    let _ = allocates!(1, 0; U256Heap::from_be_bytes(full_bytes));
+    let _ = allocates!(1, 0; I256Heap::from_ne_bytes(full_bytes));
+
+    // Limb slice readers (`u64` and `u8` limbs).
+    let ok_u_limbs = [1u64, 2, 3, 0];
+    let bad_u_limbs = [1u64, 2, 4, 0];
+    let ok_i_limbs = [1u64, 2, u64::MAX - 1, u64::MAX];
+    let bad_hi_i_limbs = [0u64, 0, 2, 0];
+    let bad_lo_i_limbs = [0u64, 0, u64::MAX - 3, u64::MAX];
+
+    assert!(allocates!(1, 0; U::checked_from_limbs_slice(&ok_u_limbs)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_limbs_slice(&bad_u_limbs)).is_none());
+    assert_eq!(allocates!(1, 0; U::wrapping_from_limbs_slice(&bad_u_limbs)).to_limbs(), [1, 2, 0, 0]);
+    assert!(!allocates!(1, 0; U::overflowing_from_limbs_slice(&ok_u_limbs)).1);
+    assert!(allocates!(1, 0; U::overflowing_from_limbs_slice(&bad_u_limbs)).1);
+    assert_eq!(allocates!(1, 0; U::saturating_from_limbs_slice(&bad_u_limbs)), U::max_value());
+    assert_eq!(allocates!(1, 0; U::strict_from_limbs_slice(&ok_u_limbs)).to_limbs(), ok_u_limbs);
+    assert_panics_without_allocating(|| U::strict_from_limbs_slice(black_box(&bad_u_limbs)));
+
+    assert!(allocates!(1, 0; I::checked_from_limbs_slice(&ok_i_limbs)).is_some());
+    assert!(allocates!(0, 0; I::checked_from_limbs_slice(&bad_hi_i_limbs)).is_none());
+    assert!(allocates!(0, 0; I::checked_from_limbs_slice(&bad_lo_i_limbs)).is_none());
+    assert_eq!(allocates!(1, 0; I::wrapping_from_limbs_slice(&bad_lo_i_limbs)).to_limbs(), [0; 4]);
+    assert!(!allocates!(1, 0; I::overflowing_from_limbs_slice(&ok_i_limbs)).1);
+    assert!(allocates!(1, 0; I::overflowing_from_limbs_slice(&bad_hi_i_limbs)).1);
+    assert_eq!(allocates!(1, 0; I::saturating_from_limbs_slice(&bad_hi_i_limbs)), I::max_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_limbs_slice(&bad_lo_i_limbs)), I::min_value());
+    assert_eq!(allocates!(1, 0; I::strict_from_limbs_slice(&ok_i_limbs)).to_limbs(), ok_i_limbs);
+    assert_panics_without_allocating(|| I::strict_from_limbs_slice(black_box(&bad_lo_i_limbs)));
+
+    assert!(allocates!(1, 0; U8Limb::checked_from_limbs_slice(&le_ok_u)).is_some());
+    assert!(allocates!(0, 0; U8Limb::checked_from_limbs_slice(&le_bad_u)).is_none());
+    assert_eq!(allocates!(1, 0; I8Limb::saturating_from_limbs_slice(&le_bad_lo_i)), I8Limb::min_value());
+
+    // Float readers (`f64`, `f32`, `f16`, `f128`).
+    assert!(allocates!(1, 0; U::checked_from_f64(123.75)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_f64(-1.0)).is_none());
+    assert!(allocates!(0, 0; U::checked_from_f64(f64::NAN)).is_none());
+    assert!(allocates!(0, 0; U::checked_from_f64(2.0f64.powi(130))).is_none());
+    assert!(allocates!(1, 0; I::checked_from_f64(-123.75)).is_some());
+    assert!(allocates!(0, 0; I::checked_from_f64(2.0f64.powi(129))).is_none());
+    assert!(allocates!(1, 0; U::checked_from_f32(42.5)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_f32(f32::INFINITY)).is_none());
+    assert!(allocates!(1, 0; I::checked_from_f32(-42.5)).is_some());
+    assert!(allocates!(0, 0; I::checked_from_f32(f32::NEG_INFINITY)).is_none());
+
+    assert_eq!(allocates!(1, 0; U::saturating_from_f64(f64::INFINITY)), U::max_value());
+    assert_eq!(allocates!(1, 0; U::saturating_from_f64(f64::NEG_INFINITY)), U::zero());
+    assert_eq!(allocates!(1, 0; U::saturating_from_f64(f64::NAN)), U::zero());
+    assert_eq!(allocates!(1, 0; I::saturating_from_f64(f64::INFINITY)), I::max_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_f64(f64::NEG_INFINITY)), I::min_value());
+    assert_eq!(allocates!(1, 0; I::saturating_from_f32(f32::NEG_INFINITY)), I::min_value());
+    assert_eq!(allocates!(1, 0; U::saturating_from_f32(f32::INFINITY)), U::max_value());
+
+    let _ = allocates!(1, 0; U::strict_from_f64(42.0));
+    let _ = allocates!(1, 0; I::strict_from_f32(-42.0));
+    assert_panics_without_allocating(|| U::strict_from_f64(black_box(-1.0)));
+    assert_panics_without_allocating(|| I::strict_from_f32(black_box(f32::NAN)));
+
+    assert!(allocates!(1, 0; U::round_from_f64(2.5, RoundingMode::HalfEven)).is_ok());
+    assert_eq!(
+      allocates!(0, 0; U::round_from_f64(-0.5, RoundingMode::Up)),
+      Err(FromFloatError::NegOverflow)
+    );
+    assert!(allocates!(1, 0; I::round_from_f32(-2.5, RoundingMode::Floor)).is_ok());
+    assert_eq!(
+      allocates!(0, 0; I::round_from_f32(f32::NAN, RoundingMode::Down)),
+      Err(FromFloatError::Nan)
+    );
+
+    assert!(allocates!(1, 0; U::exact_from_f64(-0.0)).is_ok());
+    assert_eq!(allocates!(0, 0; U::exact_from_f64(0.5)), Err(FromFloatError::Inexact));
+    assert_eq!(allocates!(0, 0; U::exact_from_f64(-0.5)), Err(FromFloatError::NegOverflow));
+    assert!(allocates!(1, 0; I::exact_from_f64(-2.0f64.powi(129))).is_ok());
+    assert_eq!(
+      allocates!(0, 0; I::exact_from_f64(2.0f64.powi(129))),
+      Err(FromFloatError::PosOverflow)
+    );
+    assert!(allocates!(1, 0; I::exact_from_f32(-16.0)).is_ok());
+    assert_eq!(allocates!(0, 0; I::exact_from_f32(-0.5)), Err(FromFloatError::Inexact));
+
+    assert!(allocates!(1, 0; U::checked_from_float(f16::ONE)).is_some());
+    assert!(allocates!(0, 0; U::checked_from_float(f16::NAN)).is_none());
+    assert_eq!(allocates!(1, 0; I::saturating_from_float(f128::NEG_INFINITY)), I::min_value());
+    assert!(allocates!(1, 0; I::round_from_float(f128::from_f64(-3.5), RoundingMode::HalfUp)).is_ok());
+    assert!(allocates!(0, 0; U::exact_from_float(f128::from_f64(0.5))).is_err());
+    assert_panics_without_allocating(|| I::strict_from_float(black_box(f16::INFINITY)));
+
+    // Casts (checked, wrapping, saturating, strict, widen, truncate, NonZero targets, From).
+    let wide_u = allocates!(1, 0; U256Heap::max_value());
+    let wide_i = allocates!(1, 0; I256Heap::min_value());
+    let small_u = allocates!(1, 0; U64Heap::from(99u64));
+    let small_i = allocates!(1, 0; I64Heap::from(-99i64));
+    let nz_small_u = allocates!(1, 0; NzU64Heap::checked_cast_from(77u64)).unwrap();
+    let nz_small_i = allocates!(1, 0; NzI64Heap::checked_cast_from(-77i64)).unwrap();
+
+    assert!(allocates!(0, 0; U::checked_cast_from(&wide_u)).is_none());
+    assert!(allocates!(1, 0; U::checked_cast_from(&small_u)).is_some());
+    assert!(allocates!(0, 0; I::checked_cast_from(&wide_i)).is_none());
+    assert!(allocates!(1, 0; I::checked_cast_from(&small_i)).is_some());
+    assert_eq!(allocates!(1, 0; U::wrapping_cast_from(&wide_u)), U::max_value());
+    assert_eq!(allocates!(1, 0; I::wrapping_cast_from(&wide_i)), I::zero());
+    assert_eq!(allocates!(1, 0; U::saturating_cast_from(&wide_u)), U::max_value());
+    assert_eq!(allocates!(1, 0; U::saturating_cast_from(&wide_i)), U::zero());
+    assert_eq!(allocates!(1, 0; I::saturating_cast_from(&wide_u)), I::max_value());
+    assert_eq!(allocates!(1, 0; I::saturating_cast_from(&wide_i)), I::min_value());
+    assert_eq!(allocates!(1, 0; U::strict_cast_from(&small_u)).to_limbs()[0], 99);
+    assert_panics_without_allocating(|| U::strict_cast_from(black_box(&wide_u)));
+    assert_panics_without_allocating(|| I::strict_cast_from(black_box(&wide_i)));
+
+    assert_eq!(allocates!(1, 0; U::widen_from(&small_u)).to_limbs(), [99, 0, 0, 0]);
+    assert_eq!(
+      allocates!(1, 0; I::widen_from(&small_i)).to_limbs(),
+      [(-99i64) as u64, u64::MAX, u64::MAX, u64::MAX]
+    );
+    assert_eq!(allocates!(1, 0; NzU::widen_from(&nz_small_u)).as_integer().to_limbs()[0], 77);
+    assert_eq!(allocates!(1, 0; NzI::widen_from(&nz_small_i)).as_integer().to_limbs()[3], u64::MAX);
+
+    assert_eq!(allocates!(1, 0; U64Heap::truncate_from(&wide_u)), U64Heap::max_value());
+    assert!(allocates!(0, 0; U64Heap::checked_truncate_from(&wide_u)).is_none());
+    assert_eq!(allocates!(1, 0; U64Heap::saturating_truncate_from(&wide_u)), U64Heap::max_value());
+    assert_eq!(allocates!(1, 0; I64Heap::saturating_truncate_from(&wide_i)), I64Heap::min_value());
+
+    // Non-zero cast targets: zero and out-of-range refuse before allocating.
+    assert!(allocates!(0, 0; NzU::checked_cast_from(0u64)).is_none());
+    assert!(allocates!(0, 0; NzI::checked_cast_from(0i64)).is_none());
+    assert!(allocates!(0, 0; NzU::checked_cast_from(&wide_u)).is_none());
+    assert!(allocates!(0, 0; NzI::checked_cast_from(&wide_i)).is_none());
+    assert!(allocates!(1, 0; NzU::checked_cast_from(&small_u)).is_some());
+    assert!(allocates!(1, 0; NzI::checked_cast_from(&small_i)).is_some());
+    assert_panics_without_allocating(|| NzU::strict_cast_from(black_box(0u64)));
+    assert_panics_without_allocating(|| NzI::strict_cast_from(black_box(0i64)));
+
+    let _ = allocates!(1, 0; U::from(true));
+    let _ = allocates!(1, 0; I::from(true));
+
+    // Zero-bit widths: empty storage vs spare limb.
+    assert!(allocates!($zst_allocs, 0; U0Empty::checked_from_le_slice(&[])).is_some());
+    assert!(allocates!($zst_allocs, 0; I0Empty::checked_from_be_slice(&[0])).is_some());
+    assert!(allocates!($zst_allocs, 0; U0Empty::checked_from_limbs_slice(&[])).is_some());
+    assert!(allocates!($zst_allocs, 0; I0Empty::exact_from_f64(-0.0)).is_ok());
+    assert!(allocates!($zst_allocs, 0; U0Empty::checked_cast_from(0u64)).is_some());
+    assert!(allocates!(0, 0; U0Empty::checked_from_le_slice(&[1])).is_none());
+    assert!(allocates!(0, 0; I0Empty::checked_from_be_slice(&[0xff])).is_none());
+    assert!(allocates!(0, 0; U0Empty::checked_from_limbs_slice(&[1])).is_none());
+    assert!(allocates!(0, 0; I0Empty::exact_from_f64(1.0)).is_err());
+    assert!(allocates!(0, 0; U0Empty::checked_cast_from(1u64)).is_none());
+    assert!(allocates!(0, 0; NzU0Empty::checked_cast_from(0u64)).is_none());
+
+    assert_eq!(allocates!(1, 0; U0Spare::checked_from_le_slice(&[])).unwrap().to_limbs(), [0]);
+    assert_eq!(allocates!(1, 0; I0Spare::saturating_from_be_slice(&[0xff])).to_limbs(), [0]);
+    assert!(allocates!(0, 0; U0Spare::checked_from_le_slice(&[1])).is_none());
+    assert!(allocates!(0, 0; I0Spare::checked_from_limbs_slice(&[1])).is_none());
+    assert!(allocates!(0, 0; U0Spare::round_from_f64(1.0, RoundingMode::Down)).is_err());
+    assert!(allocates!(0, 0; I0Spare::checked_cast_from(-1i64)).is_none());
+
+    // Direct callers: FixedHexText and OrderedBytes on integers and non-zero integers.
+    let hex_nz = b"0x03ffffffffffffffffffffffffffffffff";
+    let hex_zero = b"0x0000000000000000000000000000000000";
+    let hex_bad = b"0x0400000000000000000000000000000000";
+    assert!(allocates!(1, 0; U::from_fixed_hex(hex_nz)).is_ok());
+    assert!(allocates!(0, 0; U::from_fixed_hex(hex_bad)).is_err());
+    assert!(allocates!(1, 0; I::from_fixed_hex(hex_nz)).is_ok());
+    assert!(allocates!(1, 0; NzU::from_fixed_hex(hex_nz)).is_ok());
+    assert!(allocates!(0, 0; NzU::from_fixed_hex(hex_zero)).is_err());
+    assert!(allocates!(1, 0; NzI::from_fixed_hex(hex_nz)).is_ok());
+    assert!(allocates!(0, 0; NzI::from_fixed_hex(hex_zero)).is_err());
+
+    let mut ord_u = [0u8; OrderedBytes::<U>::BYTES];
+    ord_u[16] = 1;
+    let mut ord_u_bad = [0u8; OrderedBytes::<U>::BYTES];
+    ord_u_bad[0] = 0x04;
+    let ord_u_zero = [0u8; OrderedBytes::<U>::BYTES];
+    assert!(allocates!(1, 0; OrderedBytes::<U>::try_from_slice(&ord_u)).is_ok());
+    assert!(allocates!(0, 0; OrderedBytes::<U>::try_from_slice(&ord_u_bad)).is_err());
+    assert!(allocates!(1, 0; OrderedBytes::<NzU>::try_from_slice(&ord_u)).is_ok());
+    assert!(allocates!(0, 0; OrderedBytes::<NzU>::try_from_slice(&ord_u_zero)).is_err());
+    assert!(allocates!(0, 0; OrderedBytes::<NzU>::try_from_slice(&ord_u_bad)).is_err());
+
+    let mut ord_i_zero = [0u8; OrderedBytes::<I>::BYTES];
+    ord_i_zero[0] = 0x80;
+    let mut ord_i_pos = ord_i_zero;
+    ord_i_pos[16] = 1;
+    let ord_i_bad = [0u8; OrderedBytes::<I>::BYTES];
+    assert!(allocates!(1, 0; OrderedBytes::<I>::try_from_slice(&ord_i_pos)).is_ok());
+    assert!(allocates!(0, 0; OrderedBytes::<I>::try_from_slice(&ord_i_bad)).is_err());
+    assert!(allocates!(1, 0; OrderedBytes::<NzI>::try_from_slice(&ord_i_pos)).is_ok());
+    assert!(allocates!(0, 0; OrderedBytes::<NzI>::try_from_slice(&ord_i_zero)).is_err());
+    assert!(allocates!(0, 0; OrderedBytes::<NzI>::try_from_slice(&ord_i_bad)).is_err());
+  }};
 }
 
 /// The digits of `2^256` in the radix 256, most significant first: one more than the largest value
@@ -568,6 +951,8 @@ fn the_inline_twin_allocates_what_a_writer_returns() {
 /// The checks of the storage that holds its value in place, `Box<[u64; 4]>` at 256 bits.
 #[cfg(any(feature = "std", feature = "alloc"))]
 mod boxed {
+  use karat::traits::IntegerBytes;
+
   use super::*;
 
   /// An unsigned integer of 256 bits in a box of four limbs.
@@ -581,6 +966,59 @@ mod boxed {
 
   /// The non-zero integer over `BoxedInt`.
   type BoxedNonZeroInt = NonZeroInt<U256, Box<[u64; 4]>>;
+
+  #[test]
+  fn linear_rows_fill_the_returned_box() {
+    linear_results!(Box);
+    let mut a = boxed_int(7);
+    let before = address(&a);
+    allocates!(0, 0; a.set_bit(255, true));
+    assert_eq!(before, address(&a));
+    assert!(a.is_negative());
+    assert_panics_without_allocating(|| a.set_bit(256, false));
+    assert_eq!(before, address(&a));
+    let swapped = allocates!(1, 0; a.swap_bytes());
+    assert_eq!(swapped.to_limbs(), [128, 0, 0, 7 << 56]);
+  }
+
+  #[test]
+  fn source_rows_fill_the_returned_box() {
+    use karat::{
+      RoundingMode,
+      traits::BoundedCastFrom,
+      typenum::{Diff, U8, U2048, U4096},
+    };
+
+    source_results!(Box, 0);
+
+    // Physical array staging boundaries: 255, 256, 257 and 511, 512, 513 bytes.
+    macro_rules! check_boundary {
+      ($bits:ty, $n:literal) => {{
+        type U = Uint<$bits, Box<[u8; $n]>>;
+        type I = Int<$bits, Box<[u8; $n]>>;
+        let ok = [0x55u8; $n];
+        let mut over = [0x55u8; $n + 2];
+        over[$n + 1] = 0x7f;
+        assert!(allocates!(1, 0; U::checked_from_le_slice(&ok[..U::BYTES])).is_some());
+        assert!(allocates!(0, 0; U::checked_from_le_slice(&over)).is_none());
+        assert_eq!(allocates!(1, 0; U::saturating_from_le_slice(&over)), U::max_value());
+        assert!(allocates!(1, 0; I::checked_from_limbs_slice(&ok[..I::BYTES])).is_some());
+        assert!(allocates!(0, 0; I::checked_from_limbs_slice(&over)).is_none());
+        assert_eq!(allocates!(1, 0; I::saturating_from_limbs_slice(&over)), I::max_value());
+        assert!(allocates!(1, 0; U::round_from_f64(2.0f64.powi(500), RoundingMode::Down)).is_ok());
+        assert!(allocates!(0, 0; U::round_from_f64(-1.0, RoundingMode::Down)).is_err());
+        assert!(allocates!(1, 0; I::checked_cast_from(-7i64)).is_some());
+        assert_eq!(allocates!(1, 0; U::saturating_cast_from(-7i64)), U::zero());
+      }};
+    }
+
+    check_boundary!(Diff<U2048, U8>, 255);
+    check_boundary!(U2048, 256);
+    check_boundary!(U2048, 257);
+    check_boundary!(Diff<U4096, U8>, 511);
+    check_boundary!(U4096, 512);
+    check_boundary!(U4096, 513);
+  }
 
   /// The boxed unsigned integer of `value`, observed.
   fn boxed(value: u64) -> Boxed {
@@ -832,6 +1270,7 @@ mod boxed {
     allocates!(0, 0; a.count_ones());
     allocates!(0, 0; a.leading_zeros());
     allocates!(0, 0; a.bit(3));
+    allocates!(0, 0; IntegerBytes::word(&a, 0));
   }
 
   /// The text of a boxed integer allocates what the text of its inline twin does: the `String`.
@@ -854,6 +1293,7 @@ mod boxed {
   fn nonzero_integers_move_and_lend_their_pointer() {
     let (a, b) = pair();
     let nonzero = allocates!(0, 0; BoxedNonZero::new(a)).expect("not zero");
+    allocates!(0, 0; FixedNonZero::as_integer(&nonzero));
     let integer = allocates!(0, 0; nonzero.get());
     let nonzero = allocates!(0, 0; BoxedNonZero::try_from(integer)).expect("not zero");
     let signed = allocates!(0, 0; nonzero.cast_signed());
@@ -1113,7 +1553,7 @@ mod boxed {
   }
 
   /// The rows of the non-zero integers build what they return: nothing for `None`, and the bound
-  /// alone where they saturate. `|=` builds its result and frees the value that it replaces.
+  /// alone where they saturate. `|=` changes its target in place without allocating.
   #[test]
   fn nonzero_methods_build_only_what_they_return() {
     let least = black_box(<BoxedNonZeroInt as NonZeroLimits>::min_value());
@@ -1134,7 +1574,9 @@ mod boxed {
 
     let mut target = divisor();
     let other = divisor();
-    allocates!(1, 1; target |= &other);
+    let limbs = address(&*target.as_integer());
+    allocates!(0, 0; target |= &other);
+    assert_eq!(address(&*target.as_integer()), limbs);
 
     // The absolute value of a value that is not negative is a copy of it.
     let positive = black_box(BoxedNonZeroInt::new(boxed_int(5)).expect("not zero"));
@@ -1820,6 +2262,30 @@ macro_rules! shared_storage {
 
       /// The non-zero integer over `SharedInt`.
       type SharedNonZeroInt = NonZeroInt<U256, $pointer<[u64; 4]>>;
+
+      #[test]
+      fn linear_rows_fill_a_fresh_shared_result() {
+        linear_results!($pointer);
+        let mut a = shared_int(7);
+        let witness = a.clone();
+        allocates!(1, 0; a.set_bit(255, true));
+        assert_ne!(address(&a), address(&witness));
+        assert_eq!(witness.to_limbs(), [7, 0, 0, 0]);
+        assert!(a.is_negative());
+        assert_panics_without_allocating(|| a.set_bit(256, false));
+        let swapped = allocates!(1, 0; a.swap_bytes());
+        assert_eq!(swapped.to_limbs(), [128, 0, 0, 7 << 56]);
+      }
+
+      #[test]
+      fn source_rows_fill_a_fresh_shared_result() {
+        source_results!($pointer, 1);
+        let a = shared_int(-7);
+        let witness = a.clone();
+        let widened = allocates!(1, 0; Int::<U256, $pointer<[u64; 4]>>::widen_from(&a));
+        assert_ne!(address(&widened), address(&a));
+        assert_eq!(witness.to_limbs(), [(-7i64) as u64, u64::MAX, u64::MAX, u64::MAX]);
+      }
 
       /// The shared unsigned integer of `value`, with one owner, observed.
       fn shared(value: u64) -> Shared {
@@ -2684,6 +3150,7 @@ macro_rules! heap_decimal {
     #[test]
     fn decimal_reads_allocate_nothing() {
       let (a, b) = pair();
+      allocates!(0, 0; a.as_repr());
       allocates!(0, 0; a.to_inline());
       allocates!(0, 0; a.is_zero());
       allocates!(0, 0; a.is_positive());
@@ -2707,21 +3174,21 @@ macro_rules! heap_decimal {
       allocates!(0, 0; f16::round_from(&a, RoundingMode::HalfEven));
       allocates!(0, 0; f128::round_from(&a, RoundingMode::HalfEven));
       allocates!(0, 0; f64::round_from(&a, RoundingMode::HalfEven));
-      allocates!(0, 0; a.exact_mul(&b));
+      allocates!(0, 0; a.widening_mul(&b));
     }
 
-    /// `repr` and `from_repr` in range move the storage, and `from_repr` out of range drops the
+    /// `into_repr` and `from_repr` in range move the storage, and `from_repr` out of range drops the
     /// storage that it was given: the largest value of the storage, and `10^DIGITS` and
     /// `-10^DIGITS`, the first coefficients beyond the limits of the type.
     #[test]
     fn decimal_storages_move() {
       let (a, _) = pair();
-      let repr = allocates!(0, 0; a.repr());
+      let repr = allocates!(0, 0; a.into_repr());
       allocates!(0, 0; Heap::from_repr(repr)).expect("in range");
       let beyond = black_box(<Int<U256, $pointer<[u64; 4]>> as FixedInteger>::max_value());
       assert!(allocates!(0, 1; Heap::from_repr(beyond)).is_none());
       let one = Int::<U256, [u64; 4]>::ONE;
-      for coefficient in [Twin::MAX.repr() + one, Twin::MIN.repr() - one] {
+      for coefficient in [Twin::MAX.into_repr() + one, Twin::MIN.into_repr() - one] {
         let limbs = coefficient.into_limbs();
         let storage = black_box(<Int<U256, $pointer<[u64; 4]>> as FromLimbs>::from_limbs(limbs));
         assert!(allocates!(0, 1; Heap::from_repr(storage)).is_none());
@@ -2744,14 +3211,14 @@ macro_rules! heap_decimal {
       allocates!(1, 0; Heap::round_from_f32(1.5, mode)).expect("in range");
       allocates!(1, 0; Heap::round_from_float(f16::from_f64(0.5), mode)).expect("in range");
       allocates!(1, 0; Heap::round_from_float(f128::from_f64(0.5), mode)).expect("in range");
-      allocates!(1, 0; Heap::from_f64_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; Heap::from_f32_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; Heap::from_float_shortest(f16::from_f64(0.5), mode)).expect("in range");
-      allocates!(1, 0; Heap::from_float_shortest(f128::from_f64(0.5), mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_f64(1.5, mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_f32(1.5, mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_float(f16::from_f64(0.5), mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_float(f128::from_f64(0.5), mode)).expect("in range");
       // The trait's readings of the shortest text, beside the inherent ones of every storage.
-      allocates!(1, 0; <Heap as DecimalFloat>::from_f64_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; <Heap as DecimalFloat>::from_f32_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; <Heap as DecimalFloat>::from_float_shortest(f16::from_f64(0.5), mode))
+      allocates!(1, 0; <Heap as DecimalFloat>::shortest_from_f64(1.5, mode)).expect("in range");
+      allocates!(1, 0; <Heap as DecimalFloat>::shortest_from_f32(1.5, mode)).expect("in range");
+      allocates!(1, 0; <Heap as DecimalFloat>::shortest_from_float(f16::from_f64(0.5), mode))
         .expect("in range");
       assert!(allocates!(0, 0; Heap::round_from_f64(f64::NAN, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_f32(f32::INFINITY, mode)).is_err());
@@ -2759,24 +3226,24 @@ macro_rules! heap_decimal {
       assert!(allocates!(0, 0; Heap::round_from_float(f128::INFINITY, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_float(f128::MAX, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_float(f128::MIN, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f16::NAN, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::INFINITY, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::MAX, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::MIN, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f16::NAN, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f128::INFINITY, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f128::MAX, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f128::MIN, mode)).is_err());
       assert!(
-        allocates!(0, 0; <Heap as DecimalFloat>::from_float_shortest(f128::MAX, mode)).is_err()
+        allocates!(0, 0; <Heap as DecimalFloat>::shortest_from_float(f128::MAX, mode)).is_err()
       );
       // A finite value above the range: the twin reads it, and refuses it.
       assert!(allocates!(0, 0; Heap::round_from_f64(1e300, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_f64_shortest(1e300, mode)).is_err());
-      assert!(allocates!(0, 0; <Heap as DecimalFloat>::from_f64_shortest(1e300, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_f64(1e300, mode)).is_err());
+      assert!(allocates!(0, 0; <Heap as DecimalFloat>::shortest_from_f64(1e300, mode)).is_err());
       // Every finite `f32` is below `10^39`, which 58 integral digits hold: only a value that is
       // not finite fails here, and a finite one above the ten integral digits of `HeapNarrow`.
-      assert!(allocates!(0, 0; Heap::from_f32_shortest(f32::NEG_INFINITY, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_f32(f32::NEG_INFINITY, mode)).is_err());
       assert!(allocates!(0, 0; HeapNarrow::round_from_f32(1e38, mode)).is_err());
-      assert!(allocates!(0, 0; HeapNarrow::from_f32_shortest(1e38, mode)).is_err());
+      assert!(allocates!(0, 0; HeapNarrow::shortest_from_f32(1e38, mode)).is_err());
       assert!(
-        allocates!(0, 0; <HeapNarrow as DecimalFloat>::from_f32_shortest(1e38, mode)).is_err()
+        allocates!(0, 0; <HeapNarrow as DecimalFloat>::shortest_from_f32(1e38, mode)).is_err()
       );
     }
 
@@ -3239,6 +3706,40 @@ mod working_space {
   type Inline8192 = Uint<U8192, [u64; 128]>;
   type Inline8192Int = Int<U8192, [u64; 128]>;
 
+  // A constant starts with its repeated word and patches just its boundary.
+  // Even beyond the inline limit there is no zeroed allocation request.
+  #[test]
+  fn boxed_constants_use_one_ordinary_allocation() {
+    let before = ZEROED.get();
+    let one = allocates!(1, 0; Boxed256Int::one());
+    let min = allocates!(1, 0; Boxed4096Int::min_value());
+    let max = allocates!(1, 0; Boxed4096Int::max_value());
+    let wide_one = allocates!(1, 0; Boxed65536::one());
+    let all = allocates!(1, 0; Boxed65536::max_value());
+    assert_eq!(ZEROED.get(), before);
+    assert_eq!(one.as_limbs(), &[1, 0, 0, 0]);
+    assert_eq!(min.as_limbs()[63], 1 << 63);
+    assert!(min.as_limbs()[..63].iter().all(|&x| x == 0));
+    assert_eq!(max.as_limbs()[63], u64::MAX >> 1);
+    assert!(max.as_limbs()[..63].iter().all(|&x| x == u64::MAX));
+    assert_eq!(wide_one.as_limbs()[0], 1);
+    assert!(wide_one.as_limbs()[1..].iter().all(|&x| x == 0));
+    assert!(all.as_limbs().iter().all(|&x| x == u64::MAX));
+  }
+
+  #[test]
+  fn linear_results_need_no_work_block() {
+    let all = allocates!(1, 0; Boxed65536::max_value());
+    let one = allocates!(1, 0; Boxed65536::one());
+    let (sum, flag) = allocates!(1, 0; all.overflowing_add(&one));
+    assert!(flag && sum.is_zero());
+    let top = allocates!(1, 0; one.rotate_right(1));
+    assert_eq!(top.highest_one(), Some(65535));
+    assert_eq!(allocates!(1, 0; all.midpoint(&one)), top);
+    assert_eq!(allocates!(1, 0; top.reverse_bits()), one);
+    assert!(allocates!(0, 0; top.shl_exact(1)).is_none());
+  }
+
   const INLINE_WORK: usize = if cfg!(feature = "small-stack") {
     WORK
   } else {
@@ -3642,6 +4143,16 @@ mod working_space {
     let (a256, b256) = (boxed256([1_000_000, 0, 0, 0]), boxed256([7, 0, 0, 0]));
     allocates!(1, 0; &a256 * &b256);
 
+    let dense = boxed256([0xdad5_c1e7_af38_7491; 4]);
+    allocates!(1 + WORK, WORK; dense.wrapping_pow(3));
+    allocates!(1, 0; dense.wrapping_mul(&dense));
+    let packed = black_box(Int::<U256, Box<[u32; 8]>>::min_value());
+    allocates!(0, 0; packed.widening_mul(&packed));
+    let wide = black_box(Boxed65536::max_value());
+    let factor = black_box(Boxed65536::from(7u8));
+    allocates!(1, 0; wide.wrapping_mul(&factor));
+    allocates!(1, 0; factor.wrapping_mul(&wide));
+
     let a32 = boxed4096(32, 3);
     let b32 = boxed4096(32, 5);
     allocates!(1 + WORK, WORK; &a32 * &b32);
@@ -3668,6 +4179,35 @@ mod working_space {
     let szero = black_box(<Boxed4096Int as FixedInteger>::zero());
     allocates!(2 + WORK, WORK; sa.carrying_mul(&sb, &szero));
     allocates!(2 + WORK, WORK; sa.carrying_mul_add(&sb, &szero, &sb));
+  }
+
+  #[test]
+  fn product_results_share_only_the_scratch() {
+    let a = black_box(Boxed4096Int::from_limbs([0x8765_4321_a123_9877; 64]));
+    let b = black_box(Boxed4096Int::from_limbs([0x9321_0fed_abcd_4321; 64]));
+    // Both negative input magnitudes are live alongside the low product,
+    // or the full product and its scratch. Each exact need exceeds 1 KiB.
+    let low = usize::from(karat::WORK_STACK < 6 * 512);
+    let full = usize::from(karat::WORK_STACK < 7 * 512);
+    allocates!(1 + low, low; a.overflowing_mul(&b));
+    allocates!(2 + full, full; a.carrying_mul_add(&b, &a, &b));
+    allocates!(1 + full, full; a.wrapping_pow(5));
+    allocates!(1, 0; a.saturating_mul(&b));
+    allocates!(1, 0; a.saturating_pow(5));
+    let (x, y) = (Wrapping(a), Wrapping(b));
+    allocates!(1 + low, low; &x * &y);
+    let (x, y) = (Saturating(x.0), Saturating(y.0));
+    allocates!(1, 0; &x * &y);
+    let short = black_box(Boxed4096Int::from(-3i8));
+    allocates!(1, 0; short.wrapping_pow(2));
+    let max = black_box(Boxed4096::max_value());
+    assert!(allocates!(0, 0; max.checked_next_power_of_two()).is_none());
+    allocates!(1, 0; max.wrapping_next_power_of_two());
+    let top = max.isolate_highest_one();
+    assert!(allocates!(1, 0; top.checked_next_power_of_two()).is_some());
+    let a = black_box(Boxed4096::from_limbs([3; 64]));
+    let work = usize::from(karat::WORK_STACK < 5 * 512);
+    allocates!(2 + work, work; a.carrying_mul(&a, &a));
   }
 
   /// A `Product` of boxed values takes at most one block of working space for the whole fold,
@@ -3789,6 +4329,66 @@ mod working_space {
     allocates!(WORK, WORK; UnsignedMath::is_multiple_of(&div_a4096, &div_b4096));
   }
 
+  #[test]
+  fn division_result_selection() {
+    type U = Uint<U8192, Box<[u64; 128]>>;
+    type I = Int<U8192, Box<[u64; 128]>>;
+    let mut words = [0; 128];
+    words[0] = 3;
+    words[63] = 1;
+    let divisor = black_box(U::from_limbs(words));
+    let d = black_box(I::from_limbs(words));
+    let a = black_box(U::max_value());
+    let x = black_box(I::min_value());
+    // The normalized dividend and divisor alone exceed 1 KiB. A quotient
+    // uses four arrays at the halves threshold. Omitting it, or holding an
+    // unvalidated quotient inside working space, requires five.
+    let q = usize::from(karat::WORK_STACK < 4 * 1024);
+    let r = usize::from(karat::WORK_STACK < 5 * 1024);
+    allocates!(1 + q, q; &a / &divisor);
+    allocates!(1 + r, r; &a % &divisor);
+    allocates!(1 + q, q; x.div_floor(&d));
+    allocates!(1 + q, q; x.div_ceil(&d));
+    allocates!(1 + r, r; x.rem_euclid(&d));
+    allocates!(1 + r, r; x.checked_next_multiple_of(&d));
+    assert!(!allocates!(r, r; a.is_multiple_of(&divisor)));
+    assert!(allocates!(r, r; x.checked_div_exact(&d)).is_none());
+    let nz = NonZeroUint::<U8192, Box<[u64; 128]>>::new(divisor.clone()).unwrap();
+    allocates!(1 + q, q; &a / &nz);
+    allocates!(1 + r, r; &a % &nz);
+    #[cfg(feature = "num-traits")]
+    {
+      let (quotient, rem) = allocates!(2 + q, q; num_traits::Euclid::div_rem_euclid(&x, &d));
+      assert_eq!(quotient, x.div_euclid(&d));
+      assert_eq!(rem, x.rem_euclid(&d));
+      assert_ne!(quotient.as_limbs().as_ptr(), rem.as_limbs().as_ptr());
+    }
+    let (zero, one, minus) = (
+      black_box(I::zero()),
+      black_box(I::one()),
+      black_box(I::from(-1i8)),
+    );
+    assert!(allocates!(0, 0; x.checked_div(&minus)).is_none());
+    assert!(allocates!(0, 0; x.checked_rem_euclid(&minus)).is_none());
+    assert!(allocates!(0, 0; x.checked_next_multiple_of(&zero)).is_none());
+    assert!(allocates!(0, 0; one.checked_div_exact(&d)).is_none());
+    assert_eq!(allocates!(1, 0; x.next_multiple_of(&minus)), x);
+    assert_eq!(allocates!(1, 0; one.next_multiple_of(&d)), d);
+    let small = black_box(I::from(17i8));
+    let seven = black_box(I::from(7i8));
+    assert_eq!(
+      allocates!(1, 0; small.next_multiple_of(&seven)),
+      I::from(21i8)
+    );
+    assert_eq!(allocates!(1, 0; x.div_exact(&one)), Some(x.clone()));
+    assert_eq!(allocates!(1, 0; &one % &d), one);
+    assert_eq!(allocates!(1, 0; x.wrapping_rem(&minus)), zero);
+    assert_panics_without_allocating(|| x.div_exact(&minus));
+    assert_panics_without_allocating(|| x.div_floor(&minus));
+    assert_panics_without_allocating(|| &x % &zero);
+    assert_panics_without_allocating(|| x.next_multiple_of(&zero));
+  }
+
   /// Mixed-width and equal-width `widening_mul` on `Box` operands delegates working space to the
   /// heap regardless of whether the boxed storage is the left or right operand, and whether it is
   /// the wider or the narrower one, while returning an inline result. The boxed operands have 32
@@ -3803,19 +4403,20 @@ mod working_space {
     allocates!(WORK, WORK; a4096.widening_mul(&inline2048));
     allocates!(WORK, WORK; inline2048.widening_mul(&a4096));
 
-    // The boxed operand is the narrower: the product is computed in the inline storage of 128
-    // limbs, and the box still places its working space on the heap.
+    // The narrower box still selects heap work. Even the input words
+    // alone (32 + 128) exceed the 128-word local buffer.
     let inline8192 = black_box(Inline8192::from_limbs([3u64; 128]));
-    allocates!(WORK, WORK; a4096.widening_mul(&inline8192));
-    allocates!(WORK, WORK; inline8192.widening_mul(&a4096));
+    let work = usize::from(karat::WORK_STACK < 6 * 192 * 8);
+    allocates!(work, work; a4096.widening_mul(&inline8192));
+    allocates!(work, work; inline8192.widening_mul(&a4096));
 
     let sa4096 = black_box(-Boxed4096Int::from_limbs(limbs_at(32, 3)));
     let sb4096 = black_box(Boxed4096Int::from_limbs(limbs_at(32, 5)));
     allocates!(WORK, WORK; sa4096.widening_mul(&sb4096));
 
     let signed8192 = black_box(Inline8192Int::from_limbs([3u64; 128]));
-    allocates!(WORK, WORK; sa4096.widening_mul(&signed8192));
-    allocates!(WORK, WORK; signed8192.widening_mul(&sa4096));
+    allocates!(work, work; sa4096.widening_mul(&signed8192));
+    allocates!(work, work; signed8192.widening_mul(&sa4096));
   }
 
   /// `gcd`, `lcm`, `checked_lcm` and `extended_gcd` on `Box`: zero operands and operands of at
@@ -3844,10 +4445,38 @@ mod working_space {
 
     let sa = black_box(-Boxed4096Int::from_limbs(limbs_at(32, 3)));
     let sb = black_box(Boxed4096Int::from_limbs(limbs_at(32, 5)));
+    let s_zero = black_box(<Boxed4096Int as FixedInteger>::zero());
+    let s_short_a = black_box(-Boxed4096Int::from_limbs(limbs_at(2, 97)));
+    let s_short_b = black_box(Boxed4096Int::from_limbs(limbs_at(2, 35)));
+    allocates!(1, 0; sa.gcd(&s_zero));
+    allocates!(1, 0; s_zero.gcd(&sa));
+    allocates!(3, 0; sa.extended_gcd(&s_zero));
+    allocates!(3, 0; s_zero.extended_gcd(&sa));
+    allocates!(1, 0; s_short_a.gcd(&s_short_b));
+    allocates!(3, 0; s_short_a.extended_gcd(&s_short_b));
     allocates!(1 + WORK, WORK; sa.gcd(&sb));
     allocates!(1 + WORK, WORK; sa.lcm(&sb));
     assert!(allocates!(1 + WORK, WORK; sa.checked_lcm(&sb)).is_some());
     allocates!(3 + WORK, WORK; sa.extended_gcd(&sb));
+
+    // Above the 512-byte box staging cap: one result allocation for gcd, three for extended_gcd,
+    // and at most one working-space block when spilling.
+    type Boxed8192 = Uint<U8192, Box<[u64; 128]>>;
+    type Boxed8192Int = Int<U8192, Box<[u64; 128]>>;
+    let mut u8k_a = [0u64; 128];
+    let mut u8k_b = [0u64; 128];
+    u8k_a[..64].fill(0x9e37_79b9_7f4a_7c15);
+    u8k_b[..64].fill(0xd1b5_4a32_d192_ed03);
+    let ua8k = black_box(Boxed8192::from_limbs(u8k_a));
+    let ub8k = black_box(Boxed8192::from_limbs(u8k_b));
+    let gcd8k_work = usize::from(karat::WORK_STACK < 5 * 1024);
+    let ext8k_work = usize::from(karat::WORK_STACK < 6 * 1024);
+    allocates!(1 + gcd8k_work, gcd8k_work; ua8k.gcd(&ub8k));
+    allocates!(3 + ext8k_work, ext8k_work; ua8k.extended_gcd(&ub8k));
+    let sa8k = black_box(-Boxed8192Int::from_limbs(u8k_a));
+    let sb8k = black_box(Boxed8192Int::from_limbs(u8k_b));
+    allocates!(1 + gcd8k_work, gcd8k_work; sa8k.gcd(&sb8k));
+    allocates!(3 + ext8k_work, ext8k_work; sa8k.extended_gcd(&sb8k));
   }
 
   /// `inv_ring`, `mul_redc`, `checked_mul_redc`, `square_redc` and `checked_square_redc` on `Box`:
@@ -4013,6 +4642,79 @@ mod working_space {
     let limit24k = usize::try_from(24_576u32).unwrap_or(usize::MAX);
     let limit48k = usize::try_from(49_152u32).unwrap_or(usize::MAX);
     let limit64k = usize::try_from(65_536u32).unwrap_or(usize::MAX);
+
+    // Full-width odd 256-bit `pow_mod` takes the fixed-array path when its 18 arrays fit
+    // `WORK_STACK`, and one temporary heap work block otherwise.
+    let fixed_mod = boxed256([0xd1b5_4a32_d192_ed03, 1, 2, 0xc700_0000_0000_0001]);
+    let fixed_exp = boxed256([65_537, 0, 0, 0]);
+    let fixed256_work = usize::from(karat::WORK_STACK < 18 * 32);
+    allocates!(1 + fixed256_work, fixed256_work; div_a.pow_mod(&fixed_exp, &fixed_mod));
+    let sfixed_mod = black_box(Boxed256Int::from_limbs([
+      0xd1b5_4a32_d192_ed03,
+      1,
+      2,
+      0x4700_0000_0000_0001,
+    ]));
+    let sfixed_exp = black_box(Boxed256Int::from(65_537i64));
+    allocates!(1 + fixed256_work, fixed256_work; sdiv_a.pow_mod(&sfixed_exp, &sfixed_mod));
+
+    // Above the 512-byte box staging cap: one result allocation and at most one working block,
+    // zero allocations on refused moduli.
+    type Boxed8192 = Uint<U8192, Box<[u64; 128]>>;
+    type Boxed8192Int = Int<U8192, Box<[u64; 128]>>;
+    let mut u8k_a = [0u64; 128];
+    let mut u8k_b = [0u64; 128];
+    let mut u8k_m = [0u64; 128];
+    u8k_a[..64].fill(0x9e37_79b9_7f4a_7c15);
+    u8k_b[..64].fill(0xd1b5_4a32_d192_ed03);
+    u8k_m[..128].fill(0x5555_5555_5555_5555);
+    u8k_m[0] |= 1;
+    let ua8k = black_box(Boxed8192::from_limbs(u8k_a));
+    let ub8k = black_box(Boxed8192::from_limbs(u8k_b));
+    let um8k = black_box(Boxed8192::from_limbs(u8k_m));
+    let uzero8k = black_box(<Boxed8192 as FixedInteger>::zero());
+    let ueven8k = black_box(Boxed8192::from_limbs({
+      let mut w = u8k_m;
+      w[0] &= !1;
+      w
+    }));
+    let inv8k = 3u64;
+    let redc8k_work = usize::from(karat::WORK_STACK < 5 * 1024);
+    let mul8k_work = usize::from(karat::WORK_STACK < 7 * 1024);
+    let limit74k = usize::try_from(74 * 1024u32).unwrap_or(usize::MAX);
+    let pow8k_work = usize::from(karat::WORK_STACK < limit74k);
+    assert!(allocates!(0, 0; ueven8k.inv_ring()).is_none());
+    assert!(allocates!(1, 0; um8k.inv_ring()).is_some());
+    assert!(allocates!(0, 0; ua8k.checked_mul_redc(&ub8k, &um8k, inv8k ^ 2)).is_none());
+    assert!(allocates!(0, 0; ua8k.checked_square_redc(&um8k, inv8k ^ 2)).is_none());
+    allocates!(1 + redc8k_work, redc8k_work; ua8k.mul_redc(&ub8k, &um8k, inv8k));
+    allocates!(1 + redc8k_work, redc8k_work; ua8k.square_redc(&um8k, inv8k));
+    assert!(allocates!(0, 0; ua8k.checked_add_mod(&ub8k, &uzero8k)).is_none());
+    assert!(allocates!(0, 0; ua8k.checked_sub_mod(&ub8k, &uzero8k)).is_none());
+    assert!(allocates!(0, 0; ua8k.checked_neg_mod(&uzero8k)).is_none());
+    assert!(allocates!(0, 0; ua8k.checked_mul_mod(&ub8k, &uzero8k)).is_none());
+    assert!(allocates!(0, 0; ua8k.checked_pow_mod(&ub8k, &uzero8k)).is_none());
+    allocates!(1, 0; ua8k.add_mod(&ub8k, &um8k));
+    allocates!(1, 0; ua8k.sub_mod(&ub8k, &um8k));
+    allocates!(1, 0; ua8k.neg_mod(&um8k));
+    allocates!(1 + mul8k_work, mul8k_work; ua8k.mul_mod(&ub8k, &um8k));
+    let mut e8k_w = [0u64; 128];
+    e8k_w[0] = 7;
+    let e8k = black_box(Boxed8192::from_limbs(e8k_w));
+    allocates!(1 + pow8k_work, pow8k_work; ua8k.pow_mod(&e8k, &um8k));
+
+    let sa8k = black_box(-Boxed8192Int::from_limbs(u8k_a));
+    let sb8k = black_box(Boxed8192Int::from_limbs(u8k_b));
+    let sm8k = black_box(-Boxed8192Int::from_limbs(u8k_m));
+    let szero8k = black_box(<Boxed8192Int as FixedInteger>::zero());
+    let se8k = black_box(Boxed8192Int::from_limbs(e8k_w));
+    assert!(allocates!(0, 0; sa8k.checked_add_mod(&sb8k, &szero8k)).is_none());
+    assert!(allocates!(0, 0; sa8k.checked_pow_mod(&se8k, &szero8k)).is_none());
+    allocates!(1, 0; sa8k.add_mod(&sb8k, &sm8k));
+    allocates!(1, 0; sa8k.sub_mod(&sb8k, &sm8k));
+    allocates!(1, 0; sa8k.neg_mod(&sm8k));
+    allocates!(1 + mul8k_work, mul8k_work; sa8k.mul_mod(&sb8k, &sm8k));
+    allocates!(1 + pow8k_work, pow8k_work; sa8k.pow_mod(&se8k, &sm8k));
     if !cfg!(miri)
       && !cfg!(debug_assertions)
       && karat::WORK_STACK < usize::MAX
@@ -4310,9 +5012,111 @@ mod fixed_bytes {
     }
   }
 
+  // Wide padded storage (520 bytes > 512) exercises in-place allocation for every moved
+  // operation on both `FixedBytes` and `FixedHash`, plus zero allocations on refused inputs.
+  macro_rules! bytes_direct_results {
+    ($pointer:ident, $shared:literal) => {{
+      type Wide = FixedBytes<U4096, $pointer<[u64; 65]>>;
+      type Partial = FixedBytes<U4095, $pointer<[u64; 65]>>;
+      type WideHash = FixedHash<U4096, $pointer<[u64; 65]>>;
+      type PartialHash = FixedHash<U4095, $pointer<[u64; 65]>>;
+
+      let shared: bool = $shared;
+      let raw_a = [0x5au8; 512];
+      let raw_b = [0xa5u8; 512];
+      let mut ok_partial = [0x5au8; 512];
+      ok_partial[0] &= 0x7f;
+      let mut bad_partial = [0x00u8; 512];
+      bad_partial[0] = 0x80;
+      let too_long = [0u8; 513];
+
+      let hex_a = format!("0x{}", "5a".repeat(512));
+      let hex_bad_digit = format!("0x{}5g", "5a".repeat(511));
+      let hex_bad_partial = format!("0x80{}", "00".repeat(511));
+      let hex_bare = "5a".repeat(512);
+
+      let z = allocates!(1, 0; Wide::zero());
+      assert_eq!(z.as_words()[0], 0);
+      let rep = allocates!(1, 0; Wide::repeat_byte(0x5a));
+      assert_eq!(rep.as_words()[0], 0);
+      let a = allocates!(1, 0; Wide::from_be_bytes(black_box(raw_a)));
+      let b = allocates!(1, 0; Wide::from_be_bytes(black_box(raw_b)));
+      assert_eq!(a.as_words()[0], 0);
+
+      assert!(allocates!(1, 0; Partial::checked_from_be_bytes(black_box(ok_partial))).is_some());
+      assert!(allocates!(0, 0; Partial::checked_from_be_bytes(black_box(bad_partial))).is_none());
+
+      assert!(allocates!(1, 0; Wide::try_from_slice(black_box(&raw_a))).is_ok());
+      assert!(allocates!(0, 0; Wide::try_from_slice(black_box(&raw_a[..511]))).is_err());
+      assert!(allocates!(0, 0; Partial::try_from_slice(black_box(&bad_partial))).is_err());
+
+      assert!(allocates!(1, 0; Wide::left_padding_from(black_box(&raw_a[..16]))).is_some());
+      assert!(allocates!(0, 0; Wide::left_padding_from(black_box(&too_long))).is_none());
+      assert!(allocates!(1, 0; Wide::right_padding_from(black_box(&raw_a[..16]))).is_some());
+      assert!(allocates!(0, 0; Wide::right_padding_from(black_box(&too_long))).is_none());
+
+      assert!(allocates!(1, 0; Wide::try_from_hex_str(black_box(&hex_a))).is_ok());
+      assert!(allocates!(1, 0; Wide::try_from_hex_str(black_box(&hex_bare))).is_ok());
+      assert!(allocates!(0, 0; Wide::try_from_hex_str(black_box("0x00"))).is_err());
+      assert!(allocates!(0, 0; Wide::try_from_hex_str(black_box(&hex_bad_digit))).is_err());
+      assert!(allocates!(0, 0; Partial::try_from_hex_str(black_box(&hex_bad_partial))).is_err());
+
+      assert!(allocates!(1, 0; black_box(hex_a.as_str()).parse::<Wide>()).is_ok());
+      assert!(allocates!(0, 0; black_box(hex_bare.as_str()).parse::<Wide>()).is_err());
+      assert!(allocates!(0, 0; black_box(hex_bad_digit.as_str()).parse::<Wide>()).is_err());
+      assert!(allocates!(0, 0; black_box(hex_bad_partial.as_str()).parse::<Partial>()).is_err());
+
+      let uint = black_box(a.to_uint_be());
+      assert_eq!(allocates!(1, 0; Wide::from_uint_be(uint)).as_words()[0], 0);
+
+      let witness = shared.then(|| (a.clone(), std::ptr::from_ref(a.as_words())));
+      let r_and = allocates!(1, 0; &a & &b);
+      let r_or = allocates!(1, 0; &a | &b);
+      let r_xor = allocates!(1, 0; &a ^ &b);
+      let r_not = allocates!(1, 0; !&a);
+      let r_shl = allocates!(1, 0; &a << 137u32);
+      let r_shr = allocates!(1, 0; &a >> 137u32);
+      let r_rol = allocates!(1, 0; a.rotate_left(137));
+      let r_ror = allocates!(1, 0; a.rotate_right(137));
+      let r_rev = allocates!(1, 0; a.reverse_bits());
+      let r_swp = allocates!(1, 0; a.swap_bytes());
+      for res in [
+        &r_and, &r_or, &r_xor, &r_not, &r_shl, &r_shr, &r_rol, &r_ror, &r_rev, &r_swp,
+      ] {
+        assert_eq!(res.as_words()[0], 0);
+      }
+      if let Some((kept, addr)) = witness {
+        assert_eq!(std::ptr::from_ref(kept.as_words()), addr);
+        assert_eq!(kept, a);
+        assert_ne!(std::ptr::from_ref(r_xor.as_words()), addr);
+      }
+
+      // `FixedHash` direct-result rows and zero-allocation `common_prefix_len`.
+      let ha = allocates!(1, 0; WideHash::repeat_byte(0x5a));
+      let hb = allocates!(1, 0; WideHash::from_be_bytes(black_box(raw_b)));
+      assert!(allocates!(1, 0; WideHash::try_from_slice(black_box(&raw_a))).is_ok());
+      assert!(allocates!(1, 0; WideHash::try_from_hex_str(black_box(&hex_a))).is_ok());
+      assert!(allocates!(1, 0; black_box(hex_a.as_str()).parse::<WideHash>()).is_ok());
+      assert!(allocates!(0, 0; PartialHash::try_from_slice(black_box(&bad_partial))).is_err());
+      assert!(
+        allocates!(0, 0; PartialHash::try_from_hex_str(black_box(&hex_bad_partial))).is_err()
+      );
+      assert_eq!(allocates!(1, 0; &ha ^ &hb).as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; ha.xor_distance(&hb)).as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; &ha << 73u32).as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; ha.rotate_left(73)).as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; ha.reverse_bits()).as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; ha.swap_bytes()).as_words()[0], 0);
+      assert_eq!(allocates!(0, 0; ha.common_prefix_len(&hb)), 0);
+    }};
+  }
+
   #[cfg(any(feature = "std", feature = "alloc"))]
   mod boxed {
-    use karat::typenum::U160;
+    use karat::{
+      FixedHash,
+      typenum::{U160, U4095, U4096},
+    };
 
     use super::*;
 
@@ -4508,6 +5312,28 @@ mod fixed_bytes {
       });
       assert_panics_without_allocating(|| target.set_bit(256, true));
     }
+
+    #[test]
+    fn direct_results_in_place() {
+      bytes_direct_results!(Box, false);
+
+      // Zero-bit boxed results perform zero allocations across all moved operations.
+      let z = allocates!(0, 0; Box0::zero());
+      let z2 = allocates!(0, 0; Box0::repeat_byte(0xaa));
+      assert!(allocates!(0, 0; Box0::try_from_slice(&[])).is_ok());
+      assert!(allocates!(0, 0; Box0::try_from_hex_str("0x")).is_ok());
+      assert!(allocates!(0, 0; "0x".parse::<Box0>()).is_ok());
+      allocates!(0, 0; &z & &z2);
+      allocates!(0, 0; &z | &z2);
+      allocates!(0, 0; &z ^ &z2);
+      allocates!(0, 0; !&z);
+      allocates!(0, 0; &z << 1u32);
+      allocates!(0, 0; &z >> 1u32);
+      allocates!(0, 0; z.rotate_left(1));
+      allocates!(0, 0; z.rotate_right(1));
+      allocates!(0, 0; z.reverse_bits());
+      allocates!(0, 0; z.swap_bytes());
+    }
   }
 
   macro_rules! shared_fixed_bytes {
@@ -4638,6 +5464,16 @@ mod fixed_bytes {
 
           #[cfg(any(feature = "std", feature = "alloc"))]
           assert_eq!(allocates!(1, 0; a.to_vec()).len(), 32);
+        }
+
+        #[test]
+        fn direct_results_in_place() {
+          use karat::{
+            FixedHash,
+            typenum::{U4095, U4096},
+          };
+
+          bytes_direct_results!($pointer, true);
         }
       }
     };
@@ -4775,13 +5611,13 @@ mod fixed_hash {
       allocates!(0, 0; a.common_prefix_len(&b));
       allocates!(0, 0; a.ct_eq(&b));
 
-      // `into_option` moves without allocating (dropping on zero).
+      // `into_nonzero` moves without allocating (dropping on zero).
       let (nz, _) = pair();
       let addr_nz = std::ptr::from_ref(nz.as_words());
-      let kept = allocates!(0, 0; nz.into_option()).unwrap();
+      let kept = allocates!(0, 0; nz.into_nonzero()).unwrap();
       assert_eq!(std::ptr::from_ref(kept.as_words()), addr_nz);
       let z = BoxH256::zero();
-      assert!(allocates!(0, 1; z.into_option()).is_none());
+      assert!(allocates!(0, 1; z.into_nonzero()).is_none());
 
       // Owned operators reuse Box in place.
       let (a, b) = pair();
@@ -5194,9 +6030,9 @@ mod fixed_hash {
           allocates!(0, 0; a.ct_eq(&b));
 
           let z = SharedH256::zero();
-          assert!(allocates!(0, 1; z.into_option()).is_none());
+          assert!(allocates!(0, 1; z.into_nonzero()).is_none());
           let keep = a.clone();
-          let kept = allocates!(0, 0; keep.into_option()).unwrap();
+          let kept = allocates!(0, 0; keep.into_nonzero()).unwrap();
           assert_eq!(std::ptr::from_ref(kept.as_words()), addr_a);
 
           let ptr = black_box($pointer::new([1u64, 2, 3, 4]));
@@ -5379,12 +6215,12 @@ mod decimal_maths {
     assert!(allocates!(0, 0; x.try_cos(m)).is_ok());
     assert!(allocates!(0, 0; x.try_tan(m)).is_ok());
     assert!(allocates!(0, 0; x.try_sin_cos(m)).is_ok());
-    assert!(allocates!(0, 0; Big::try_pi(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_tau(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_e(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_ln2(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_ln10(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_sqrt2(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_pi(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_tau(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_e(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_ln2(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_ln10(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_sqrt2(m)).is_some());
   }
 
   macro_rules! heap_maths {
@@ -5420,7 +6256,7 @@ mod decimal_maths {
           assert!(allocates!(1, 0; pos.try_cos(m)).is_ok());
           assert!(allocates!(1, 0; pos.try_tan(m)).is_ok());
           assert!(allocates!(2, 0; pos.try_sin_cos(m)).is_ok());
-          assert!(allocates!(1, 0; HeapD::try_pi(m)).is_some());
+          assert!(allocates!(1, 0; HeapD::checked_pi(m)).is_some());
 
           // Error / None paths: 0 allocations, 0 frees.
           assert!(allocates!(0, 0; neg.try_sqrt(m)).is_err());
@@ -5434,7 +6270,7 @@ mod decimal_maths {
           assert!(allocates!(0, 0; huge.try_exp_m1(m)).is_err());
           assert!(allocates!(0, 0; z_frac.try_cos(m)).is_err());
           assert!(allocates!(0, 0; z_frac.try_sin_cos(m)).is_err());
-          assert!(allocates!(0, 0; ZeroIntD::try_pi(m)).is_none());
+          assert!(allocates!(0, 0; ZeroIntD::checked_pi(m)).is_none());
         }
       }
     };
@@ -5501,6 +6337,17 @@ mod with_num_traits {
 
         fn rounded(text: &str) -> Rounded<HeapDecimal, HalfEven> {
           Rounded::new(decimal(text))
+        }
+
+        #[test]
+        fn setting_integer_constants_keeps_or_replaces_the_owner() {
+          let mut x = smallest();
+          let original = address(&x);
+          allocates!(REPLACED, REPLACED; One::set_one(&mut x));
+          assert_eq!(x.to_limbs(), [1, 0, 0, 0]);
+          assert_eq!(address(&x) == original, REPLACED == 0);
+          allocates!(REPLACED, REPLACED; num_traits::Zero::set_zero(&mut x));
+          assert_eq!(x.to_limbs(), [0; 4]);
         }
 
         /// A Euclidean division builds its quotient and its remainder, and neither for `None` or
@@ -5671,6 +6518,37 @@ mod with_rand {
     }
   }
 
+  struct PanicOnSecondWord(u32);
+
+  impl TryRng for PanicOnSecondWord {
+    type Error = Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+      panic!("expected 64-bit draws")
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+      self.0 += 1;
+      if self.0 == 2 {
+        panic!("second word")
+      }
+      Ok(1)
+    }
+
+    fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Infallible> {
+      panic!("expected 64-bit draws")
+    }
+  }
+
+  fn check_second_word<T>()
+  where
+    StandardUniform: Distribution<T>,
+  {
+    let mut rng = black_box(PanicOnSecondWord(0));
+    assert_panics_without_allocating(|| rng.random::<T>());
+    assert_eq!(rng.0, 2);
+  }
+
   /// Checks the counts of a type with ranges, for the range from `low` to `high`.
   fn check_samples<T>(low: T, high: T)
   where
@@ -5699,6 +6577,13 @@ mod with_rand {
         type HeapUint = Uint<U256, $pointer<[u64; 4]>>;
         type HeapInt = Int<U256, $pointer<[u64; 4]>>;
         type HeapDecimal = Decimal<U20, U56, HeapInt>;
+
+        #[test]
+        fn a_panicking_generator_allocates_nothing() {
+          // The padding puts even a Box beyond the 512-byte staging limit.
+          check_second_word::<Uint<U256, $pointer<[u64; 65]>>>();
+          check_second_word::<Int<U256, $pointer<[u64; 65]>>>();
+        }
 
         #[test]
         fn samples_are_built_once() {
@@ -5970,7 +6855,7 @@ mod zeroize_allocations {
     let mut dec = black_box(BoxDec::from_repr(BoxI256::from(raw_dec)).unwrap());
     allocates!(0, 0; dec.zeroize());
     assert!(dec.is_zero());
-    assert_eq!(address(&dec.repr()), addr);
+    assert_eq!(address(&dec.into_repr()), addr);
 
     let raw_scaled = black_box(Box::new([222_333u64, 444, 0, 0]));
     let addr = std::ptr::from_ref(&*raw_scaled);
@@ -5981,7 +6866,7 @@ mod zeroize_allocations {
     allocates!(0, 0; scaled.zeroize());
     assert!(scaled.value().is_zero());
     assert_eq!(scaled.scale(), 0);
-    assert_eq!(address(&scaled.into_value().repr()), addr);
+    assert_eq!(address(&scaled.into_value().into_repr()), addr);
 
     let raw_rounded = black_box(Box::new([555_666u64, 777, 0, 0]));
     let addr = std::ptr::from_ref(&*raw_rounded);
@@ -5990,7 +6875,7 @@ mod zeroize_allocations {
     ));
     allocates!(0, 0; rounded.zeroize());
     assert!(rounded.as_inner().is_zero());
-    assert_eq!(address(&rounded.into_inner().repr()), addr);
+    assert_eq!(address(&rounded.into_inner().into_repr()), addr);
 
     let mut wrap = black_box(Wrapping(BoxU256::from_limbs([9, 8, 7, 6])));
     let addr = address(&wrap.0);
@@ -6088,9 +6973,23 @@ mod zeroize_allocations {
     let one = black_box(<Boxed as IntegerOne>::one());
     let odd = black_box(<Boxed as FixedInteger>::max_value());
 
+    let negative = black_box(Int::<U4096, Box<[u64; 64]>>::from_limbs([u64::MAX - 3; 64]));
+    let carry = usize::from(karat::WORK_STACK < 7 * 512);
+    frees_zeroed!(carry; negative.carrying_mul(&negative, &negative));
+    frees_zeroed!(carry; negative.wrapping_pow(3));
+    frees_zeroed!(usize::from(karat::WORK_STACK < 6 * 1024); negative.widening_mul(&negative));
     frees_zeroed!(WORK; &a * &b);
     frees_zeroed!(WORK; &odd / &b);
     frees_zeroed!(WORK; &odd % &b);
+    // Halves write an omitted quotient into the same guarded allocation.
+    type Larger = Uint<karat::typenum::U8192, Box<[u64; 128]>>;
+    let mut limbs = [0; 128];
+    limbs[..64].fill(7);
+    let d = black_box(Larger::from_limbs(limbs));
+    let n = black_box(Larger::max_value());
+    let remainder_work = usize::from(karat::WORK_STACK < 5 * 1024);
+    frees_zeroed!(remainder_work; &n % &d);
+    frees_zeroed!(remainder_work; n.is_multiple_of(&d));
     frees_zeroed!(WORK; a.wrapping_pow(3));
     frees_zeroed!(usize::from(karat::WORK_STACK < 48 * 8); a.isqrt());
     frees_zeroed!(usize::from(karat::WORK_STACK < 98 * 8); a.nth_root(3));
@@ -6139,6 +7038,296 @@ mod zeroize_allocations {
     assert_eq!(blocks, [1, 0]);
   }
 
+  /// The blocks of size at least `min_size` that `operation` freed, and those among them that held
+  /// a byte that is not zero.
+  fn freed_at_least<T>(min_size: usize, operation: impl FnOnce() -> T) -> [usize; 2] {
+    DIRTY.set(0);
+    WATCHED_FREES.set(0);
+    WATCH_MIN.set(min_size);
+    WATCHED.set(true);
+    let result = black_box(operation());
+    WATCHED.set(false);
+    WATCH_MIN.set(0);
+    drop(result);
+    [WATCHED_FREES.get(), DIRTY.get()]
+  }
+
+  /// Late-failing heap operations above the 512-byte staging limit wipe every working block before
+  /// freeing it, and `Pending` / `WorkBuf` in fallible byte reads wipe their payload on both error
+  /// and panic.
+  #[test]
+  fn late_result_failures_and_pending_panics_are_wiped() {
+    type U4160 = karat::typenum::Sum<karat::typenum::U4096, karat::typenum::U64>;
+    type U = Uint<U4160, Box<[u64; 65]>>;
+    type I = Int<U4160, Box<[u64; 65]>>;
+    type NzU = NonZeroUint<U4160, Box<[u64; 65]>>;
+
+    let mut open_a_w = [0u64; 65];
+    open_a_w[..31].fill(0x9e37_79b9_7f4a_7c15);
+    open_a_w[31] = 0xf000_0000_0000_0000;
+    open_a_w[32] = 1;
+    let mut open_b_w = [0u64; 65];
+    open_b_w[..32].fill(0xd1b5_4a32_d192_ed03);
+    open_b_w[32] = 0x9000_0000_0000_0000;
+    let open_a = black_box(U::from_limbs(open_a_w));
+    let open_b = black_box(U::from_limbs(open_b_w));
+
+    // Open product overflow (s == 4161) frees at most one block, always zeroed.
+    let [n, dirty] = freed(|| assert!(open_a.checked_mul(&open_b).is_none()));
+    assert!(n <= 1 && dirty == 0, "open mul: [{n}, {dirty}]");
+
+    // Open power overflow: bit_len == 1387, exp == 3 -> 3 * 1386 = 4158 < 4160 < 3 * 1387.
+    let mut cube_w = [0u64; 65];
+    cube_w[21] = 0x0000_07ff_ffff_ffff;
+    cube_w[0] = 3;
+    let cube_base = black_box(U::from_limbs(cube_w));
+    let [n, dirty] = freed(|| assert!(cube_base.checked_pow(3).is_none()));
+    assert!(n <= 1 && dirty == 0, "open pow: [{n}, {dirty}]");
+
+    // Non-exact division, next multiple overflow, lcm overflow, no inverse, neg pow_mod no inverse.
+    let max_u = black_box(U::max_value());
+    let mut d_w = [0u64; 65];
+    d_w[0] = 7;
+    d_w[31] = 1;
+    let d_u = black_box(U::from_limbs(d_w));
+    let [n, dirty] = freed(|| assert!(max_u.checked_div_exact(&d_u).is_none()));
+    assert!(n <= 1 && dirty == 0, "div_exact: [{n}, {dirty}]");
+    let [n, dirty] = freed(|| assert!(max_u.checked_next_multiple_of(&d_u).is_none()));
+    assert!(n <= 1 && dirty == 0, "next_multiple: [{n}, {dirty}]");
+    let [n, dirty] = freed(|| assert!(max_u.checked_lcm(&d_u).is_none()));
+    assert!(n <= 1 && dirty == 0, "checked_lcm: [{n}, {dirty}]");
+
+    let three = U::from(3u8);
+    let m3 = black_box(d_u.wrapping_mul(&three));
+    let a3 = black_box(open_a.wrapping_mul(&three));
+    let [n, dirty] = freed(|| assert!(a3.inv_mod(&m3).is_none()));
+    assert!(n <= 1 && dirty == 0, "inv_mod: [{n}, {dirty}]");
+
+    let sm3 = black_box(I::from_limbs(*m3.as_limbs()));
+    let sa3 = black_box(I::from_limbs(*a3.as_limbs()));
+    let neg_exp = black_box(I::from(-5i8));
+    let [n, dirty] = freed(|| assert!(sa3.checked_pow_mod(&neg_exp, &sm3).is_none()));
+    assert!(n <= 1 && dirty == 0, "neg pow_mod: [{n}, {dirty}]");
+
+    // Failing decimal parse (overflow and bad last digit) and failing base stream.
+    let bad_dec = format!("{}g", "9".repeat(1250));
+    let [n, dirty] = freed(|| assert!(bad_dec.parse::<U>().is_err()));
+    assert!(n <= 1 && dirty == 0, "bad_dec: [{n}, {dirty}]");
+    let [n, dirty] = freed(|| assert!(bad_dec.parse::<NzU>().is_err()));
+    assert!(n <= 1 && dirty == 0, "bad_dec nz: [{n}, {dirty}]");
+    let [n, dirty] = freed(|| assert!(U::checked_from_base_be([9u64; 1300], 10).is_none()));
+    assert!(n <= 1 && dirty == 0, "base_be: [{n}, {dirty}]");
+
+    // Positive control for `freed_at_least`.
+    assert_eq!(
+      freed_at_least(520, || drop(black_box(vec![0xa5u8; 520]))),
+      [1, 1]
+    );
+
+    // Panicking iterator during wide borrowed `Sum` (PendingLimbs) and borrowed `Product`
+    // (WorkBuf when spilled) wipes every freed temporary block.
+    {
+      let _ = catch_silent_panic(|| panic!("warm unwind"));
+
+      let a = black_box(U::from_limbs([0x5a5a_5a5a_5a5a_5a5a; 65]));
+      let mut wide_w = [0u64; 65];
+      wide_w[..32].fill(0xa5a5_a5a5_a5a5_a5a5);
+      wide_w[0] |= 1;
+      let wide = black_box(U::from_limbs(wide_w));
+
+      let sum_items = [&a, &a];
+      let [n, dirty] = freed_at_least(520, || {
+        let mut idx = 0usize;
+        assert!(
+          catch_silent_panic(|| {
+            core::iter::from_fn(|| {
+              if idx == 2 {
+                panic!("sum iterator panic");
+              }
+              let item = sum_items[idx];
+              idx += 1;
+              Some(item)
+            })
+            .sum::<U>()
+          })
+          .is_err()
+        );
+      });
+      assert_eq!(n, 1, "wide borrowed Sum pending block freed on panic");
+      assert_eq!(dirty, 0, "wide borrowed Sum pending block wiped on panic");
+
+      let prod_items = [&wide, &wide];
+      let [n, dirty] = freed_at_least(520, || {
+        let mut idx = 0usize;
+        assert!(
+          catch_silent_panic(|| {
+            core::iter::from_fn(|| {
+              if idx == 2 {
+                panic!("product iterator panic");
+              }
+              let item = prod_items[idx];
+              idx += 1;
+              Some(item)
+            })
+            .product::<U>()
+          })
+          .is_err()
+        );
+      });
+      let prod_spills = usize::from(6 * 520 > karat::WORK_STACK);
+      assert_eq!(n, prod_spills, "wide borrowed Product block freed on panic");
+      assert_eq!(dirty, 0, "wide borrowed Product block wiped on panic");
+    }
+
+    #[cfg(feature = "serde")]
+    {
+      use karat::serde::raw_bytes;
+      use serde_core::de::{self, Deserializer, IntoDeserializer, SeqAccess, Visitor};
+
+      struct FailingSeq {
+        sent: usize,
+        limit: usize,
+        do_panic: bool,
+      }
+
+      impl<'de> SeqAccess<'de> for FailingSeq {
+        type Error = de::value::Error;
+
+        fn next_element_seed<T: de::DeserializeSeed<'de>>(
+          &mut self,
+          seed: T,
+        ) -> Result<Option<T::Value>, Self::Error> {
+          if self.sent == self.limit {
+            if self.do_panic {
+              panic!("serde fill panic");
+            }
+            return Err(de::Error::custom("stopped"));
+          }
+          self.sent += 1;
+          seed
+            .deserialize(IntoDeserializer::<de::value::Error>::into_deserializer(
+              0xa5u8,
+            ))
+            .map(Some)
+        }
+      }
+
+      struct SeqDe(usize, bool);
+
+      impl<'de> Deserializer<'de> for SeqDe {
+        type Error = de::value::Error;
+
+        fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+          unreachable!()
+        }
+
+        fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+          visitor.visit_seq(FailingSeq {
+            sent: 0,
+            limit: self.0,
+            do_panic: self.1,
+          })
+        }
+
+        serde_core::forward_to_deserialize_any! {
+          bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+          byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct
+          map struct enum identifier ignored_any
+        }
+      }
+
+      macro_rules! check_serde_wipe {
+        ($repr:ty) => {{
+          type B = FixedBytes<U4160, $repr>;
+          assert_eq!(
+            freed_at_least(520, || {
+              assert!(raw_bytes::required::deserialize::<B, _>(SeqDe(200, false)).is_err());
+            }),
+            [1, 0]
+          );
+          assert_eq!(
+            freed_at_least(520, || {
+              catch_silent_panic(|| {
+                let _ = raw_bytes::required::deserialize::<B, _>(SeqDe(200, true));
+              })
+              .unwrap_err()
+            }),
+            [1, 0]
+          );
+        }};
+      }
+
+      check_serde_wipe!(Box<[u8; 520]>);
+      check_serde_wipe!(Rc<[u8; 520]>);
+      #[cfg(target_has_atomic = "ptr")]
+      check_serde_wipe!(Arc<[u8; 520]>);
+      check_serde_wipe!(Box<[u64; 65]>);
+    }
+
+    #[cfg(feature = "borsh")]
+    {
+      use ::borsh::{BorshDeserialize, io};
+
+      struct FailRead {
+        pos: usize,
+        limit: usize,
+        do_panic: bool,
+      }
+
+      impl io::Read for FailRead {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+          if self.pos >= self.limit {
+            if self.do_panic {
+              panic!("borsh fill panic");
+            }
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "short"));
+          }
+          let take = buf.len().min(self.limit - self.pos);
+          buf[..take].fill(0xa5);
+          self.pos += take;
+          Ok(take)
+        }
+      }
+
+      macro_rules! check_borsh_wipe {
+        ($repr:ty) => {{
+          type B = FixedBytes<U4160, $repr>;
+          assert_eq!(
+            freed_at_least(520, || {
+              let mut r = FailRead {
+                pos: 0,
+                limit: 200,
+                do_panic: false,
+              };
+              assert!(B::deserialize_reader(&mut r).is_err());
+            }),
+            [1, 0]
+          );
+          assert_eq!(
+            freed_at_least(520, || {
+              let mut r = FailRead {
+                pos: 0,
+                limit: 200,
+                do_panic: true,
+              };
+              catch_silent_panic(|| {
+                let _ = B::deserialize_reader(&mut r);
+              })
+              .unwrap_err()
+            }),
+            [1, 0]
+          );
+        }};
+      }
+
+      check_borsh_wipe!(Box<[u8; 520]>);
+      check_borsh_wipe!(Rc<[u8; 520]>);
+      #[cfg(target_has_atomic = "ptr")]
+      check_borsh_wipe!(Arc<[u8; 520]>);
+      check_borsh_wipe!(Box<[u64; 65]>);
+    }
+  }
+
   #[cfg(feature = "serde")]
   #[test]
   fn integer_serde_buffers_are_wiped_on_failure() {
@@ -6159,6 +7348,84 @@ mod zeroize_allocations {
       freed(|| postcard::to_slice(&value, &mut [0; 1]).unwrap_err()),
       [WORK, 0]
     );
+  }
+
+  #[test]
+  fn growing_decimal_wipes_on_replacement_error_and_unwind() {
+    use core::any::Any;
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+    use karat::{
+      DynamicDecimal, DynamicDecimalError, Growing,
+      typenum::{U20, U4096},
+    };
+
+    type G20 = DynamicDecimal<U20, Growing>;
+    type G4096 = DynamicDecimal<U4096, Growing>;
+
+    // Replacement during clone_from and += growth wipes the superseded 1-word guarded block.
+    let wider =
+      black_box(G4096::from_le_words(&[0x1111, 0x2222, 0x3333, 0x4444], true, 2).unwrap());
+    assert_eq!(
+      freed(|| {
+        let mut small = G4096::from_le_words(&[0xdead_beef_cafe_babe], false, 1).unwrap();
+        small.clone_from(&wider);
+        small
+      }),
+      [1, 0]
+    );
+    let big_add = black_box(G4096::from_le_words(&[1, 2, 3, 4], false, 1).unwrap());
+    assert_eq!(
+      freed(|| {
+        let mut small = G4096::from_le_words(&[0xdead_beef_cafe_babe], false, 1).unwrap();
+        small += &big_add;
+        small
+      }),
+      [1, 0]
+    );
+
+    // Error path: moving an out-of-range Growing into a narrower budget drops and wipes it.
+    assert_eq!(
+      freed(|| {
+        let big = G4096::from_le_words(&[0x1111, 0x2222, 0x3333], true, 0).unwrap();
+        let (coeff, _) = big.into_parts();
+        let err = G20::from_parts(coeff, 0).err();
+        assert_eq!(err, Some(DynamicDecimalError::OutOfRange));
+      }),
+      [1, 0]
+    );
+
+    // Unwind path: measure baseline of an empty prebuilt resume_unwind, prove an unguarded Vec
+    // adds a dirty free, and prove Growing adds one freed block with zero additional dirty bytes.
+    let base_payload: Box<dyn Any + Send> = Box::new(0x5a5a_u64);
+    let base = freed(|| catch_unwind(AssertUnwindSafe(|| resume_unwind(base_payload))));
+
+    let dirty_payload: Box<dyn Any + Send> = Box::new(0x5a5a_u64);
+    let with_raw = freed(|| {
+      let caught = catch_unwind(AssertUnwindSafe(|| {
+        let raw = vec![0xdead_beef_u64, 0xcafe_babe, 0x1357_9bdf];
+        black_box(&raw);
+        resume_unwind(dirty_payload);
+      }));
+      assert!(caught.is_err());
+      caught
+    });
+    assert_eq!(with_raw[0] - base[0], 1);
+    assert_eq!(with_raw[1] - base[1], 1);
+
+    let payload: Box<dyn Any + Send> = Box::new(0x5a5a_u64);
+    let with_secret = freed(|| {
+      let caught = catch_unwind(AssertUnwindSafe(|| {
+        let secret =
+          G4096::from_le_words(&[0xdead_beef, 0xcafe_babe, 0x1357_9bdf], true, 4).unwrap();
+        black_box(&secret);
+        resume_unwind(payload);
+      }));
+      assert!(caught.is_err());
+      caught
+    });
+    assert_eq!(with_secret[0] - base[0], 1);
+    assert_eq!(with_secret[1], base[1]);
   }
 }
 
@@ -6355,4 +7622,1576 @@ fn oversized_integer_needs_no_copy() {
   let negative = -BigInt::from(huge);
   assert!(allocates!(0, 0; Int::<U256>::try_from(&negative)).is_err());
   assert!(allocates!(0, 0; Inline::try_from(&negative)).is_err());
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn number_texts_and_decimal_coefficients_allocate_only_results() {
+  use karat::{
+    Decimal, FixedHash, Scaled, i256,
+    traits::{FixedDecimal, FixedHexText, QuantityText},
+    typenum::{U18, U58, U200},
+  };
+
+  type BoxU256 = Uint<U256, Box<[u64; 4]>>;
+  type BoxI256 = Int<U256, Box<[u64; 4]>>;
+  type BoxNzU256 = NonZeroUint<U256, Box<[u64; 4]>>;
+  type BoxNzI256 = NonZeroInt<U256, Box<[u64; 4]>>;
+  type BoxBits256 = FixedBits<U256, Box<[u64; 4]>>;
+  type BoxBytes256 = FixedBytes<U256, Box<[u64; 4]>>;
+  type BoxHash256 = FixedHash<U256, Box<[u64; 4]>>;
+  type BoxU200 = Uint<U200, Box<[u64; 4]>>;
+  type BoxDec = Decimal<U58, U18, BoxI256>;
+  type BoxScaled = Scaled<BoxDec>;
+
+  let u = black_box(BoxU256::from(0xdead_beef_u64));
+  let i = black_box(BoxI256::from(-42i64));
+  let nzu = black_box(BoxNzU256::new(BoxU256::from(7u64)).unwrap());
+  let nzi = black_box(BoxNzI256::new(BoxI256::from(-7i64)).unwrap());
+  let bits = black_box(BoxBits256::from_uint(BoxU256::from(0x1234u64)));
+  let bytes = black_box(BoxBytes256::repeat_byte(0xab));
+  let hash = black_box(BoxHash256::repeat_byte(0xcd));
+
+  let mut buf = [0u8; 66];
+  assert_eq!(allocates!(0, 0; u.quantity_len()), 10);
+  assert_eq!(
+    allocates!(0, 0; u.write_quantity(&mut buf)),
+    Some("0xdeadbeef")
+  );
+  assert_eq!(allocates!(0, 0; u.write_quantity(&mut buf[..9])), None);
+  assert_eq!(allocates!(0, 0; nzu.quantity_len()), 3);
+  assert_eq!(allocates!(0, 0; nzu.write_quantity(&mut buf)), Some("0x7"));
+
+  assert!(allocates!(0, 0; u.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; u.write_fixed_hex(&mut buf[..65])).is_none());
+  assert!(allocates!(0, 0; i.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; nzu.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; nzi.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; bits.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; bytes.write_fixed_hex(&mut buf)).is_some());
+  assert!(allocates!(0, 0; hash.write_fixed_hex(&mut buf)).is_some());
+
+  // Good reads allocate once (plus one temporary work block on wide decimal under WORK_STACK=0).
+  assert!(allocates!(1, 0; <BoxU256 as QuantityText>::from_quantity(b"0xdeadbeef")).is_ok());
+  assert!(allocates!(1, 0; BoxU256::from_quantity(b"0x0")).is_ok());
+  assert!(allocates!(1, 0; BoxNzU256::from_quantity(b"0x7")).is_ok());
+  assert!(allocates!(1, 0; BoxU256::from_prefixed(b"0xde_ad_be_ef")).is_ok());
+  assert!(allocates!(1, 0; BoxU256::from_prefixed(b"0o77_77")).is_ok());
+  assert!(allocates!(1, 0; BoxU256::from_prefixed(b"0b1010_0101")).is_ok());
+  assert!(allocates!(1, 0; BoxU256::from_prefixed(b"123_456")).is_ok());
+  let wide_dec = Inline::MAX.to_string();
+  assert!(allocates!(1 + WORK, WORK; BoxU256::from_prefixed(wide_dec.as_bytes())).is_ok());
+  assert!(allocates!(1, 0; BoxNzU256::from_prefixed(b"0x00_07")).is_ok());
+
+  let good_hex = format!("0x{}", "a5".repeat(32));
+  let good_bytes = good_hex.as_bytes();
+  assert!(allocates!(1, 0; <BoxU256 as FixedHexText>::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxI256::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxNzU256::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxNzI256::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxBits256::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxBytes256::from_fixed_hex(good_bytes)).is_ok());
+  assert!(allocates!(1, 0; BoxHash256::from_fixed_hex(good_bytes)).is_ok());
+
+  // Refused texts allocate nothing.
+  let over_hex = format!("0x1{}", "0".repeat(64));
+  let zero_hex = format!("0x{}", "0".repeat(64));
+  for bad in [
+    b"".as_slice(),
+    b"123",
+    b"0x",
+    b"0x01",
+    b"0xdeadbeeg",
+    over_hex.as_bytes(),
+  ] {
+    assert!(allocates!(0, 0; BoxU256::from_quantity(bad)).is_err());
+    assert!(allocates!(0, 0; BoxNzU256::from_quantity(bad)).is_err());
+  }
+  assert!(allocates!(0, 0; BoxNzU256::from_quantity(b"0x0")).is_err());
+  assert!(allocates!(0, 0; BoxU256::from_prefixed(b"0xdeadbeeg")).is_err());
+  assert!(allocates!(0, 0; BoxU256::from_prefixed(over_hex.as_bytes())).is_err());
+  assert!(allocates!(0, 0; BoxU256::from_prefixed(b"123z")).is_err());
+  assert!(allocates!(0, 0; BoxNzU256::from_prefixed(b"0x0")).is_err());
+  assert!(allocates!(0, 0; BoxNzU256::from_prefixed(b"")).is_err());
+
+  let bad_digit_hex = format!("0x{}g", "0".repeat(63));
+  for bad in [
+    b"".as_slice(),
+    b"00",
+    b"0x00",
+    over_hex.as_bytes(),
+    bad_digit_hex.as_bytes(),
+  ] {
+    assert!(allocates!(0, 0; BoxU256::from_fixed_hex(bad)).is_err());
+    assert!(allocates!(0, 0; BoxI256::from_fixed_hex(bad)).is_err());
+    assert!(allocates!(0, 0; BoxBits256::from_fixed_hex(bad)).is_err());
+    assert!(allocates!(0, 0; BoxBytes256::from_fixed_hex(bad)).is_err());
+    assert!(allocates!(0, 0; BoxHash256::from_fixed_hex(bad)).is_err());
+  }
+  assert!(allocates!(0, 0; BoxNzU256::from_fixed_hex(zero_hex.as_bytes())).is_err());
+  assert!(allocates!(0, 0; BoxNzI256::from_fixed_hex(zero_hex.as_bytes())).is_err());
+  let over_u200 = format!("0x01{}", "0".repeat(50));
+  assert!(allocates!(0, 0; BoxU200::from_fixed_hex(over_u200.as_bytes())).is_err());
+
+  // Decimal coefficient byte methods on boxed Decimal and Scaled.
+  let dec = black_box("12345.6789".parse::<BoxDec>().unwrap());
+  let scaled = black_box("-12345.678900".parse::<BoxScaled>().unwrap());
+  let mut cbuf = [0u8; 32];
+  assert_eq!(
+    allocates!(0, 0; dec.checked_copy_coefficient_le(&mut cbuf)),
+    Some(())
+  );
+  assert_eq!(
+    allocates!(0, 0; dec.checked_copy_coefficient_le(&mut cbuf[..1])),
+    None
+  );
+  assert_eq!(
+    allocates!(0, 0; scaled.checked_copy_coefficient_le(&mut cbuf)),
+    Some(())
+  );
+  assert_eq!(
+    allocates!(0, 0; scaled.checked_copy_coefficient_le(&mut cbuf[..1])),
+    None
+  );
+
+  assert!(allocates!(1, 0; <BoxDec as FixedDecimal>::checked_from_coefficient_le(&cbuf)).is_some());
+  assert!(allocates!(1, 0; BoxScaled::checked_from_coefficient_le(&cbuf)).is_some());
+
+  // Refused coefficient: too wide for i256, and 10^76 (fits i256, exceeds DIGITS = 76).
+  let too_wide = [0x01u8; 33];
+  assert!(allocates!(0, 0; BoxDec::checked_from_coefficient_le(&too_wide)).is_none());
+  assert!(allocates!(0, 0; BoxScaled::checked_from_coefficient_le(&too_wide)).is_none());
+  let ten_pow_76 = i256::from_str_radix(&format!("1{}", "0".repeat(76)), 10).unwrap();
+  let over_digits = ten_pow_76.to_le_bytes();
+  assert!(allocates!(0, 0; BoxDec::checked_from_coefficient_le(&over_digits)).is_none());
+  assert!(allocates!(0, 0; BoxScaled::checked_from_coefficient_le(&over_digits)).is_none());
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn boxed_nonzero_number_texts_allocate_directly() {
+  use karat::{ParseNumberErrorKind, traits::QuantityText, typenum::U65536};
+
+  macro_rules! check_width {
+    ($bits_ty:ty, $limbs:expr, $bits:expr) => {{
+      type BoxU = Uint<$bits_ty, Box<[u64; $limbs]>>;
+      type BoxNz = NonZeroUint<$bits_ty, Box<[u64; $limbs]>>;
+
+      let hex_len = $bits / 4;
+      let max_hex = format!("0x{}", "f".repeat(hex_len));
+      let over_hex = format!("0x1{}", "0".repeat(hex_len));
+      let over_bad_hex = format!("0x{}g", "f".repeat(hex_len));
+
+      // Quantity: 1 allocation for values, 0 for refusals.
+      let q_zero = allocates!(0, 0; BoxNz::from_quantity(b"0x0")).unwrap_err();
+      assert_eq!((q_zero.kind(), q_zero.index()), (ParseNumberErrorKind::Zero, 2));
+
+      for good in [b"0x1".as_slice(), max_hex.as_bytes()] {
+        let expected = BoxU::from_quantity(good).unwrap();
+        let actual = allocates!(1, 0; BoxNz::from_quantity(good)).unwrap();
+        assert_eq!(FixedNonZero::get(actual), expected);
+      }
+
+      for bad in [over_hex.as_bytes(), b"0x1g".as_slice(), b"".as_slice()] {
+        let expected = BoxU::from_quantity(bad).unwrap_err();
+        let actual = allocates!(0, 0; BoxNz::from_quantity(bad)).unwrap_err();
+        assert_eq!(actual, expected);
+      }
+
+      // Prefixed: 1 allocation for values, 0 for refusals.
+      for (zero_text, index) in [
+        (b"0x0".as_slice(), 2usize),
+        (b"0o0".as_slice(), 2),
+        (b"0b0".as_slice(), 2),
+        (b"0".as_slice(), 0),
+        (b"00_00".as_slice(), 0),
+        (b"_".as_slice(), 0),
+        (b"".as_slice(), 0),
+      ] {
+        assert!(FixedInteger::is_zero(
+          &BoxU::from_prefixed(zero_text).unwrap()
+        ));
+        let err = allocates!(0, 0; BoxNz::from_prefixed(zero_text)).unwrap_err();
+        assert_eq!((err.kind(), err.index()), (ParseNumberErrorKind::Zero, index));
+      }
+
+      for good in [
+        b"0x1".as_slice(),
+        b"0x00_01".as_slice(),
+        b"1".as_slice(),
+        b"0o1".as_slice(),
+        b"0b1".as_slice(),
+        max_hex.as_bytes(),
+      ] {
+        let expected = BoxU::from_prefixed(good).unwrap();
+        let actual = allocates!(1, 0; BoxNz::from_prefixed(good)).unwrap();
+        assert_eq!(FixedNonZero::get(actual), expected);
+      }
+
+      for bad in [
+        over_hex.as_bytes(),
+        b"0x1g".as_slice(),
+        b"123z".as_slice(),
+        over_bad_hex.as_bytes(),
+      ] {
+        let expected = BoxU::from_prefixed(bad).unwrap_err();
+        let actual = allocates!(0, 0; BoxNz::from_prefixed(bad)).unwrap_err();
+        assert_eq!(actual, expected);
+      }
+    }};
+  }
+
+  check_width!(U256, 4, 256);
+  check_width!(U65536, 1024, 65536);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn dynamic_decimal_box_and_shared_operator_allocations() {
+  use std::panic::{AssertUnwindSafe, catch_unwind};
+
+  use karat::{
+    DynamicDecimal,
+    typenum::{U28, U76, U96, U256},
+  };
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type BoxSmall = DynamicDecimal<U28, Int<U96, Box<[u32; 3]>>>;
+  type RcWide = DynamicDecimal<U76, Int<U256, Rc<[u64; 4]>>>;
+
+  // Owned Box left/right reuse and in-place assignments.
+  let a = black_box(BoxWide::parse("12.50").unwrap());
+  let b = black_box(BoxWide::parse("3.2").unwrap());
+  let a_ptr = a.as_repr().as_limbs().as_ptr();
+
+  let r_owned_both = allocates!(0, 1; a + b);
+  assert!(core::ptr::eq(
+    r_owned_both.as_repr().as_limbs().as_ptr(),
+    a_ptr
+  ));
+  assert_eq!(r_owned_both.to_string(), "15.70");
+
+  let c = black_box(BoxWide::parse("4.25").unwrap());
+  let d = black_box(BoxWide::parse("1.5").unwrap());
+  let c_ptr = c.as_repr().as_limbs().as_ptr();
+  let r_left = allocates!(0, 0; c - &d);
+  assert!(core::ptr::eq(r_left.as_repr().as_limbs().as_ptr(), c_ptr));
+  assert_eq!(r_left.to_string(), "2.75");
+
+  let d_ptr = d.as_repr().as_limbs().as_ptr();
+  let r_right = allocates!(0, 0; &r_left - d);
+  assert!(core::ptr::eq(r_right.as_repr().as_limbs().as_ptr(), d_ptr));
+  assert_eq!(r_right.to_string(), "1.25");
+
+  let e = black_box(BoxWide::parse("0.5").unwrap());
+  let e_ptr = e.as_repr().as_limbs().as_ptr();
+  let r_rem = allocates!(0, 0; &r_right % e);
+  assert!(core::ptr::eq(r_rem.as_repr().as_limbs().as_ptr(), e_ptr));
+  assert_eq!(r_rem.to_string(), "0.25");
+
+  let r_rem_ptr = r_rem.as_repr().as_limbs().as_ptr();
+  let r_neg = allocates!(0, 0; -r_rem);
+  assert!(core::ptr::eq(
+    r_neg.as_repr().as_limbs().as_ptr(),
+    r_rem_ptr
+  ));
+  assert_eq!(r_neg.to_string(), "-0.25");
+
+  // Borrowed Box ops allocate once on success, zero on panic.
+  let r_borrow = allocates!(1, 0; &r_left * &r_neg);
+  assert_eq!(r_borrow.to_string(), "-0.6875");
+  let r_neg_ref = allocates!(1, 0; -&r_neg);
+  assert_eq!(r_neg_ref.to_string(), "0.25");
+
+  // Box assignments reuse allocation in place.
+  let mut target = black_box(BoxWide::parse("10.0").unwrap());
+  let target_ptr = target.as_repr().as_limbs().as_ptr();
+  let step = black_box(BoxWide::parse("2.50").unwrap());
+  allocates!(0, 0; target += &step);
+  allocates!(0, 0; target -= &step);
+  allocates!(0, 0; target *= &step);
+  allocates!(0, 0; target %= &step);
+  assert!(core::ptr::eq(
+    target.as_repr().as_limbs().as_ptr(),
+    target_ptr
+  ));
+  assert_eq!(target.to_string(), "0.0000");
+
+  // Owned Box Sum reuses first item's Box; borrowed Sum allocates once; empty allocates once.
+  let s1 = black_box(BoxWide::parse("1.1").unwrap());
+  let s2 = black_box(BoxWide::parse("2.20").unwrap());
+  let s3 = black_box(BoxWide::parse("3.300").unwrap());
+  let s1_ptr = s1.as_repr().as_limbs().as_ptr();
+  let owned_sum: BoxWide = allocates!(0, 2; [s1, s2, s3].into_iter().sum());
+  assert!(core::ptr::eq(
+    owned_sum.as_repr().as_limbs().as_ptr(),
+    s1_ptr
+  ));
+  assert_eq!(owned_sum.to_string(), "6.600");
+
+  let empty_sum: BoxWide = allocates!(1, 0; core::iter::empty::<BoxWide>().sum());
+  assert_eq!(empty_sum.into_parts().1, 0);
+
+  let refs = [
+    black_box(BoxWide::parse("1.5").unwrap()),
+    black_box(BoxWide::parse("2.50").unwrap()),
+  ];
+  let ref_sum: BoxWide = allocates!(1, 0; refs.iter().sum());
+  assert_eq!(ref_sum.to_string(), "4.00");
+
+  // Failed Box ops panic without allocating, and failed assignments leave target intact.
+  let mut max28 = black_box(BoxSmall::parse(&"9".repeat(28)).unwrap());
+  let max28_ptr = max28.as_repr().as_limbs().as_ptr();
+  let one28 = black_box(BoxSmall::parse("1").unwrap());
+  let zero28 = black_box(BoxSmall::parse("0").unwrap());
+  assert_panics_without_allocating(|| &max28 + &one28);
+  assert_panics_without_allocating(|| &max28 * &max28);
+  assert_panics_without_allocating(|| &max28 % &zero28);
+  assert_panics_without_allocating(|| [&max28, &one28].into_iter().sum::<BoxSmall>());
+  assert!(catch_unwind(AssertUnwindSafe(|| max28 += &one28)).is_err());
+  assert!(core::ptr::eq(
+    max28.as_repr().as_limbs().as_ptr(),
+    max28_ptr
+  ));
+  assert_eq!(max28.to_string(), "9".repeat(28));
+
+  // Shared Rc ops always allocate a fresh result and never allocate on panic.
+  let ra = black_box(RcWide::parse("7.50").unwrap());
+  let rb = black_box(RcWide::parse("2").unwrap());
+  let r_add = allocates!(1, 0; &ra + &rb);
+  let r_add_rc: Rc<[u64; 4]> = r_add.into_parts().0.into();
+  assert!(Rc::try_unwrap(r_add_rc).is_ok());
+
+  let ra_keep = ra.clone();
+  let r_own = allocates!(1, 0; ra + &rb);
+  let r_own_rc: Rc<[u64; 4]> = r_own.into_parts().0.into();
+  assert!(Rc::try_unwrap(r_own_rc).is_ok());
+
+  let r_zero = black_box(RcWide::parse("0").unwrap());
+  assert_panics_without_allocating(|| &ra_keep % &r_zero);
+}
+
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+#[test]
+fn dynamic_decimal_arc_operator_allocations() {
+  use karat::{
+    DynamicDecimal,
+    typenum::{U76, U256},
+  };
+
+  type ArcWide = DynamicDecimal<U76, Int<U256, Arc<[u64; 4]>>>;
+  let a = black_box(ArcWide::parse("7.50").unwrap());
+  let b = black_box(ArcWide::parse("2").unwrap());
+  let r = allocates!(1, 0; &a - &b);
+  let r_arc: Arc<[u64; 4]> = r.into_parts().0.into();
+  assert!(Arc::try_unwrap(r_arc).is_ok());
+  let z = black_box(ArcWide::parse("0").unwrap());
+  assert_panics_without_allocating(|| &a % &z);
+}
+
+#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+#[test]
+fn dynamic_decimal_triomphe_operator_allocations() {
+  use karat::{
+    DynamicDecimal,
+    typenum::{U76, U256},
+  };
+
+  type TriWide = DynamicDecimal<U76, Int<U256, TriompheArc<[u64; 4]>>>;
+  let a = black_box(TriWide::parse("7.50").unwrap());
+  let b = black_box(TriWide::parse("2").unwrap());
+  let r = allocates!(1, 0; &a * &b);
+  let r_arc: TriompheArc<[u64; 4]> = r.into_parts().0.into();
+  assert!(TriompheArc::try_unwrap(r_arc).is_ok());
+  let z = black_box(TriWide::parse("0").unwrap());
+  assert_panics_without_allocating(|| &a % &z);
+}
+
+#[cfg(all(feature = "rust-decimal", any(feature = "std", feature = "alloc")))]
+#[test]
+fn dynamic_rust_decimal_adapter_allocations() {
+  use ::rust_decimal::Decimal as Rd;
+  use karat::{
+    DynamicDecimal, DynamicDecimalError,
+    aliases::{D28, D38},
+    typenum::{U28, U76, U96, U256},
+  };
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type BoxU28 = DynamicDecimal<U28, Uint<U96, Box<[u32; 3]>>>;
+  type RcWide = DynamicDecimal<U76, Int<U256, Rc<[u64; 4]>>>;
+
+  let max_pos = black_box(Rd::from_parts(u32::MAX, u32::MAX, u32::MAX, false, 28));
+  let max_neg = black_box(Rd::from_parts(u32::MAX, u32::MAX, u32::MAX, true, 0));
+
+  // Inline import/export allocates nothing on success or failure.
+  let d38 = allocates!(0, 0; D38::try_from(&max_pos)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; D28::try_from(&max_pos)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  let rt = allocates!(0, 0; Rd::try_from(&d38)).unwrap();
+  assert_eq!(rt.unpack(), max_pos.unpack());
+
+  let too_big = black_box(D38::from_parts(1_i128 << 96, 0).unwrap());
+  let bad_scale = black_box(D38::from_parts(0, -1).unwrap());
+  assert_eq!(
+    allocates!(0, 0; Rd::try_from(&too_big)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; Rd::try_from(&bad_scale)),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+
+  // Heap import allocates only the returned storage on success and zero on failure.
+  let boxed = allocates!(1, 0; BoxWide::try_from(&max_pos)).unwrap();
+  let shared = allocates!(1, 0; RcWide::try_from(&max_neg)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; BoxU28::try_from(&max_pos)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxU28::try_from(&max_neg)),
+    Err(DynamicDecimalError::Negative)
+  );
+
+  // Heap export allocates nothing on success or failure.
+  let _ = allocates!(0, 0; Rd::try_from(&boxed)).unwrap();
+  let _ = allocates!(0, 0; Rd::try_from(&shared)).unwrap();
+  let third_word = black_box(BoxWide::from_le_words(&[0, 0, 1], false, 0).unwrap());
+  assert_eq!(
+    allocates!(0, 0; Rd::try_from(&third_word)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+}
+
+#[cfg(all(
+  feature = "rust-decimal",
+  feature = "triomphe",
+  target_has_atomic = "ptr"
+))]
+#[test]
+fn dynamic_rust_decimal_triomphe_allocations() {
+  use ::rust_decimal::Decimal as Rd;
+  use karat::{
+    DynamicDecimal, DynamicDecimalError,
+    typenum::{U28, U76, U96, U256},
+  };
+
+  type TriWide = DynamicDecimal<U76, Int<U256, TriompheArc<[u64; 4]>>>;
+  type TriU28 = DynamicDecimal<U28, Uint<U96, TriompheArc<[u32; 3]>>>;
+
+  let max_pos = black_box(Rd::from_parts(u32::MAX, u32::MAX, u32::MAX, false, 28));
+  let val = allocates!(1, 0; TriWide::try_from(&max_pos)).unwrap();
+  let _ = allocates!(0, 0; Rd::try_from(&val)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; TriU28::try_from(&max_pos)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+}
+
+#[cfg(all(feature = "bigdecimal", any(feature = "std", feature = "alloc")))]
+#[test]
+fn dynamic_bigdecimal_adapter_allocations() {
+  use ::bigdecimal::{
+    BigDecimal as Bd,
+    num_bigint::{BigInt as BdInt, BigUint as BdUint, Sign as BdSign},
+  };
+  use karat::{
+    DynamicDecimal, DynamicDecimalError,
+    aliases::{D38, D307},
+    typenum::{U76, U256, U308, U1024},
+    u1024,
+  };
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type BoxU308 = DynamicDecimal<U308, Uint<U1024, Box<[u64; 16]>>>;
+  type MaxU308 = DynamicDecimal<U308, u1024>;
+
+  let ten308 = BdUint::from(10_u32).pow(308);
+  let max308_bd = black_box(Bd::new(
+    BdInt::from_biguint(BdSign::Plus, &ten308 - 1_u32),
+    5,
+  ));
+  let over308_bd = black_box(Bd::new(BdInt::from_biguint(BdSign::Plus, ten308), 5));
+  let small_bd = black_box(Bd::new(BdInt::from(-123_400_i64), 4));
+  let hostile_bd = black_box(Bd::new(
+    BdInt::from_biguint(BdSign::Plus, BdUint::from(1_u32) << 4096_u32),
+    0,
+  ));
+  let bad_scale_bd = black_box(Bd::new(BdInt::from(0_i64), i64::from(i32::MAX) + 1));
+
+  // Inline imports allocate nothing on success or failure (including 16-word max and 4097-bit).
+  let inline_max = allocates!(0, 0; MaxU308::try_from(&max308_bd)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; MaxU308::try_from(&over308_bd)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; D307::try_from(&hostile_bd)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; D38::try_from(&bad_scale_bd)),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+
+  // Heap imports allocate only the returned storage on success (no heap scratch) and 0 on error.
+  let boxed_wide = allocates!(1, 0; BoxWide::try_from(&small_bd)).unwrap();
+  let boxed_max = allocates!(1, 0; BoxU308::try_from(&max308_bd)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; BoxU308::try_from(&hostile_bd)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxU308::try_from(&small_bd)),
+    Err(DynamicDecimalError::Negative)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxWide::try_from(&bad_scale_bd)),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+
+  // Zero export allocates nothing; nonzero fixed export uses stack scratch only (0 frees).
+  let zero = black_box(D38::from_parts(0, i32::MIN).unwrap());
+  let exported_zero = allocates!(0, 0; Bd::try_from(&zero)).unwrap();
+  assert_eq!(exported_zero.fractional_digit_count(), i64::from(i32::MIN));
+
+  let frees_before = FREES.get();
+  let exported_max = Bd::try_from(black_box(&inline_max)).unwrap();
+  let exported_boxed = Bd::try_from(black_box(&boxed_max)).unwrap();
+  let exported_small = Bd::try_from(black_box(&boxed_wide)).unwrap();
+  assert_eq!(FREES.get().wrapping_sub(frees_before), 0);
+  assert_eq!(
+    exported_max.as_bigint_and_scale(),
+    max308_bd.as_bigint_and_scale()
+  );
+  assert_eq!(
+    exported_boxed.as_bigint_and_scale(),
+    max308_bd.as_bigint_and_scale()
+  );
+  assert_eq!(
+    exported_small.as_bigint_and_scale(),
+    small_bd.as_bigint_and_scale()
+  );
+}
+
+#[cfg(all(
+  feature = "bigdecimal",
+  feature = "triomphe",
+  target_has_atomic = "ptr"
+))]
+#[test]
+fn dynamic_bigdecimal_triomphe_allocations() {
+  use ::bigdecimal::{
+    BigDecimal as Bd,
+    num_bigint::{BigInt as BdInt, BigUint as BdUint, Sign as BdSign},
+  };
+  use karat::{
+    DynamicDecimal, DynamicDecimalError,
+    typenum::{U76, U256},
+  };
+
+  type TriWide = DynamicDecimal<U76, Int<U256, TriompheArc<[u64; 4]>>>;
+
+  let small_bd = black_box(Bd::new(BdInt::from(123_400_i64), 4));
+  let hostile_bd = black_box(Bd::new(
+    BdInt::from_biguint(BdSign::Plus, BdUint::from(1_u32) << 4096_u32),
+    0,
+  ));
+  let val = allocates!(1, 0; TriWide::try_from(&small_bd)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; TriWide::try_from(&hostile_bd)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  let frees_before = FREES.get();
+  let exported = Bd::try_from(black_box(&val)).unwrap();
+  assert_eq!(FREES.get().wrapping_sub(frees_before), 0);
+  assert_eq!(
+    exported.as_bigint_and_scale(),
+    small_bd.as_bigint_and_scale()
+  );
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn dynamic_decimal_float_input_allocations() {
+  use karat::{
+    DynamicDecimal, DynamicDecimalError, RoundingMode,
+    aliases::D76,
+    typenum::{U28, U76, U96, U256},
+  };
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type BoxU28 = DynamicDecimal<U28, Uint<U96, Box<[u32; 3]>>>;
+
+  // Inline never allocates.
+  let _ = allocates!(0, 0; D76::exact_from_f64(black_box(0.1))).unwrap();
+  assert_eq!(
+    allocates!(0, 0; D76::exact_from_f64(black_box(f64::NAN))),
+    Err(DynamicDecimalError::NotFinite)
+  );
+
+  // Fixed heap allocates only the returned storage on success and zero on failure.
+  let _ = allocates!(1, 0; BoxWide::exact_from_f64(black_box(0.1))).unwrap();
+  let _ = allocates!(1, 0; BoxWide::shortest_from_f64(black_box(1000.0))).unwrap();
+  let _ =
+    allocates!(1, 0; BoxWide::round_from_f64(black_box(1.005), 2, RoundingMode::HalfUp)).unwrap();
+  assert_eq!(
+    allocates!(0, 0; BoxWide::exact_from_f64(black_box(f64::INFINITY))),
+    Err(DynamicDecimalError::NotFinite)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxU28::exact_from_f64(black_box(0.1))),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxU28::round_from_f64(black_box(-0.25), 0, RoundingMode::Floor)),
+    Err(DynamicDecimalError::Negative)
+  );
+
+  // Float exports (exact, shortest, rounded) allocate nothing on inline or fixed heap storages.
+  let heap_exact = black_box(BoxWide::exact_from_f64(0.1).unwrap());
+  let heap_short = black_box(BoxWide::shortest_from_f64(0.1).unwrap());
+  let heap_over = black_box(BoxWide::parse("1e500").unwrap());
+  assert_eq!(
+    allocates!(0, 0; heap_exact.exact_to_f64())
+      .unwrap()
+      .to_bits(),
+    0.1_f64.to_bits()
+  );
+  assert_eq!(
+    allocates!(0, 0; heap_exact.shortest_to_f64()),
+    Err(DynamicDecimalError::Inexact)
+  );
+  assert_eq!(
+    allocates!(0, 0; heap_short.shortest_to_f64())
+      .unwrap()
+      .to_bits(),
+    0.1_f64.to_bits()
+  );
+  assert_eq!(
+    allocates!(0, 0; heap_over.round_to_f64(RoundingMode::HalfEven)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn dynamic_decimal_box_reuse_borrowed_return_and_error_paths() {
+  use core::{fmt::Write as _, num::NonZeroU32};
+  use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
+  };
+
+  use karat::{
+    DecimalLimits, DynamicDecimal, DynamicDecimalError, RoundingMode,
+    typenum::{U28, U76, U96},
+  };
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type BoxU28 = DynamicDecimal<U28, Uint<U96, Box<[u32; 3]>>>;
+
+  // Deterministic Box reuse via clone_from + compound assignment across repeated writes.
+  let canary = black_box(BoxWide::parse("77777.77").unwrap());
+  let lhs = black_box(BoxWide::parse("400001.1234").unwrap());
+  let rhs = black_box(BoxWide::parse("500002.4321").unwrap());
+  let mut dst = canary.clone();
+  let dst_ptr = dst.as_repr().as_limbs().as_ptr();
+  for _ in 0..8 {
+    allocates!(0, 0; {
+      dst.clone_from(&lhs);
+      dst += &rhs;
+    });
+    assert!(core::ptr::eq(dst.as_repr().as_limbs().as_ptr(), dst_ptr));
+    assert_eq!(dst.scale(), 4);
+    assert!(dst.as_parts() != canary.as_parts());
+  }
+  assert_eq!(dst.to_string(), "900003.5555");
+
+  // Borrowed checked methods allocate only the single returned Box (0 frees).
+  let one = black_box(BoxWide::parse("1.00").unwrap());
+  let two = black_box(BoxWide::parse("2").unwrap());
+  let three = black_box(BoxWide::parse("3").unwrap());
+  let step = black_box(BoxWide::parse("0.05").unwrap());
+  let half = allocates!(1, 0; one.div_exact(&two)).unwrap();
+  assert_eq!(half.scale(), 2);
+  assert_eq!(half.to_string(), "0.50");
+  let _ = allocates!(1, 0; one.div_round(&three, 10, RoundingMode::HalfEven)).unwrap();
+  let _ =
+    allocates!(1, 0; one.div_significant(&three, NonZeroU32::new(6).unwrap(), RoundingMode::HalfEven))
+      .unwrap();
+  let _ = allocates!(1, 0; lhs.try_add(&rhs)).unwrap();
+  let _ = allocates!(1, 0; rhs.try_sub(&lhs)).unwrap();
+  let _ = allocates!(1, 0; lhs.try_mul(&two)).unwrap();
+  let _ = allocates!(1, 0; lhs.try_rem(&step)).unwrap();
+  let _ = allocates!(1, 0; two.try_pow(12)).unwrap();
+  let _ = allocates!(1, 0; lhs.rescale(2, RoundingMode::HalfEven)).unwrap();
+  let _ = allocates!(1, 0; one.rescale_exact(1)).unwrap();
+  let _ = allocates!(1, 0; lhs.quantize(&step, RoundingMode::HalfEven)).unwrap();
+  let _ = allocates!(1, 0; one.normalize());
+  let _ = allocates!(1, 0; BoxWide::try_sum([&lhs, &rhs])).unwrap();
+  let _ = allocates!(1, 0; BoxWide::parse(black_box("12.3400"))).unwrap();
+
+  // Error paths allocate nothing on Box storages.
+  let max76 = black_box(BoxWide::parse(&"9".repeat(76)).unwrap());
+  let zero = black_box(BoxWide::parse("0").unwrap());
+  let neg = black_box(BoxWide::parse("-1.50").unwrap());
+  let tiny_limits = DecimalLimits {
+    max_bytes: 8,
+    max_digits: 4,
+    max_abs_scale: 2,
+  };
+  assert_eq!(
+    allocates!(0, 0; max76.try_add(&one)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; one.div_exact(&three)),
+    Err(DynamicDecimalError::NonTerminating)
+  );
+  assert_eq!(
+    allocates!(0, 0; one.div_exact(&zero)),
+    Err(DynamicDecimalError::DivisionByZero)
+  );
+  assert_eq!(
+    allocates!(0, 0; lhs.rescale_exact(1)),
+    Err(DynamicDecimalError::Inexact)
+  );
+  assert_eq!(
+    allocates!(0, 0; lhs.quantize(&zero, RoundingMode::HalfEven)),
+    Err(DynamicDecimalError::InvalidStep)
+  );
+  assert_eq!(
+    allocates!(0, 0; neg.to_precision::<BoxU28>()),
+    Err(DynamicDecimalError::Negative)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxWide::parse(black_box("NaN"))),
+    Err(DynamicDecimalError::NotFinite)
+  );
+  assert_eq!(
+    allocates!(0, 0; BoxWide::parse_with_limits(black_box("0.000"), tiny_limits)),
+    Err(DynamicDecimalError::LimitExceeded)
+  );
+
+  // Formatting into a preallocated String, equality, ordering, and hashing allocate nothing.
+  let mut fmt_buf = String::with_capacity(96);
+  allocates!(0, 0; write!(&mut fmt_buf, "{lhs}").unwrap());
+  assert_eq!(fmt_buf, "400001.1234");
+
+  let a15 = black_box(BoxWide::parse("1.5").unwrap());
+  let a150 = black_box(BoxWide::parse("1.50").unwrap());
+  assert!(allocates!(0, 0; a15 == a150));
+  assert!(allocates!(0, 0; a15.as_parts() != a150.as_parts()));
+  let h1 = allocates!(0, 0; {
+    let mut h = DefaultHasher::new();
+    a15.hash(&mut h);
+    h.finish()
+  });
+  let h2 = allocates!(0, 0; {
+    let mut h = DefaultHasher::new();
+    a150.hash(&mut h);
+    h.finish()
+  });
+  assert_eq!(h1, h2);
+}
+
+#[cfg(all(feature = "serde", any(feature = "std", feature = "alloc")))]
+#[test]
+fn dynamic_decimal_serde_allocations() {
+  use core::fmt;
+
+  use karat::{DynamicDecimal, aliases::D18, typenum::U76};
+  use serde_core::{Deserialize, de::value::StrDeserializer};
+
+  #[derive(Debug)]
+  struct NoAllocError;
+
+  impl fmt::Display for NoAllocError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+      f.write_str("error")
+    }
+  }
+
+  impl core::error::Error for NoAllocError {}
+
+  impl serde_core::de::Error for NoAllocError {
+    fn custom<T: fmt::Display>(_: T) -> Self {
+      Self
+    }
+  }
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+
+  let inline_val =
+    allocates!(0, 0; D18::deserialize(StrDeserializer::<NoAllocError>::new(black_box("12.3400"))))
+      .unwrap();
+  assert_eq!(inline_val.into_parts(), (123_400, 4));
+  assert!(
+    allocates!(0, 0; D18::deserialize(StrDeserializer::<NoAllocError>::new(black_box("bad"))))
+      .is_err()
+  );
+
+  let box_val = allocates!(
+    1,
+    0;
+    BoxWide::deserialize(StrDeserializer::<NoAllocError>::new(black_box("12.3400")))
+  )
+  .unwrap();
+  assert_eq!(box_val.scale(), 4);
+  assert_eq!(box_val.to_string(), "12.3400");
+  assert!(
+    allocates!(0, 0; BoxWide::deserialize(StrDeserializer::<NoAllocError>::new(black_box("NaN"))))
+      .is_err()
+  );
+}
+
+#[cfg(all(feature = "postgres-types", any(feature = "std", feature = "alloc")))]
+#[test]
+fn dynamic_decimal_postgres_types_allocations() {
+  use ::postgres_types::{FromSql, ToSql, Type, private::BytesMut};
+  use karat::{DynamicDecimal, aliases::D18, typenum::U76};
+
+  type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+
+  let wire = [
+    0x00_u8, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x0c, 0x0d, 0x48,
+  ];
+  let inline_val = allocates!(0, 0; D18::from_sql(&Type::NUMERIC, black_box(&wire))).unwrap();
+  assert_eq!(inline_val.into_parts(), (123_400, 4));
+
+  let box_val = allocates!(1, 0; BoxWide::from_sql(&Type::NUMERIC, black_box(&wire))).unwrap();
+  assert_eq!(box_val.scale(), 4);
+  assert_eq!(box_val.to_string(), "12.3400");
+
+  let mut out = BytesMut::with_capacity(64);
+  allocates!(0, 0; box_val.to_sql(&Type::NUMERIC, &mut out).unwrap());
+  assert_eq!(out.as_ref(), &wire);
+
+  // Refused wire decode (NaN) and invalid write scale allocate only the driver's boxed error.
+  let nan_wire = [0x00_u8, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00];
+  assert!(allocates!(1, 0; BoxWide::from_sql(&Type::NUMERIC, black_box(&nan_wire))).is_err());
+  let neg_scale = black_box(BoxWide::parse("1e3").unwrap());
+  let len_before = out.len();
+  assert!(allocates!(1, 0; neg_scale.to_sql(&Type::NUMERIC, &mut out)).is_err());
+  assert_eq!(out.len(), len_before);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growing_decimal_storage_allocations_and_reuse() {
+  use karat::{
+    DynamicDecimal, DynamicDecimalError, Growing,
+    typenum::{U20, U4096, U1048576},
+  };
+
+  type G20 = DynamicDecimal<U20, Growing>;
+  type G4096 = DynamicDecimal<U4096, Growing>;
+  type GMax = DynamicDecimal<U1048576, Growing>;
+
+  // Zero allocates nothing, even at the maximum 1,048,576-digit budget.
+  let z = allocates!(0, 0; GMax::zero());
+  let z_neg = allocates!(0, 0; GMax::from_le_words(&[0, 0, 0], true, -5)).unwrap();
+  assert!(z.is_zero() && z_neg.is_zero());
+
+  // Nonzero value allocates exactly one guarded block.
+  let mut val = allocates!(1, 0; GMax::from_le_words(&[42], false, 2)).unwrap();
+  let small_clone = allocates!(1, 0; val.clone());
+  let zero_clone = allocates!(0, 0; z.clone());
+  assert_eq!(small_clone.magnitude_len(), 1);
+  assert!(zero_clone.is_zero());
+
+  // Huge out-of-range slice is rejected before any allocation.
+  let huge = [u64::MAX; 64];
+  assert_eq!(
+    allocates!(0, 0; G20::from_le_words(&huge, false, 0)).err(),
+    Some(DynamicDecimalError::OutOfRange)
+  );
+
+  // Growing via clone_from replaces the block (1 alloc, 1 free); shrinking and zeroing retain
+  // reserve (0 allocs, 0 frees); re-growing within reserve reuses it (0 allocs, 0 frees).
+  let four = black_box(GMax::from_le_words(&[1, 2, 3, 4], true, 7).unwrap());
+  let two = black_box(GMax::from_le_words(&[5, 6], false, 3).unwrap());
+  allocates!(1, 1; val.clone_from(&four));
+  allocates!(0, 0; val.clone_from(&two));
+  allocates!(0, 0; val.clone_from(&z));
+  assert!(val.is_zero());
+  allocates!(0, 0; val.clone_from(&four));
+  assert_eq!(val.magnitude_len(), 4);
+
+  // from_parts reuses the supplied Growing allocation on success.
+  let (coeff, scale) = val.into_parts();
+  let moved = allocates!(0, 0; G4096::from_parts(coeff, scale)).unwrap();
+  assert_eq!(moved.magnitude_len(), 4);
+
+  // Unchecked huge exponent on |c| >= 2, huge division shift, and parse rejections allocate
+  // nothing.
+  let two_val = black_box(G4096::parse("2").unwrap());
+  assert_eq!(
+    allocates!(0, 0; two_val.try_pow(u32::MAX)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; two_val.div_round(&two_val, 5000, karat::RoundingMode::HalfEven)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    allocates!(0, 0; G4096::parse(black_box("NaN"))),
+    Err(DynamicDecimalError::NotFinite)
+  );
+  let over_len = "9".repeat(4097);
+  assert_eq!(
+    allocates!(0, 0; G4096::parse(black_box(&over_len))),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+
+  // Owned operators and compound assignments reuse sufficient Growing reserve with zero heap
+  // allocations across repeated writes, shrinks, and cross-scale adds.
+  let lhs = black_box(G4096::parse("400001.1234").unwrap());
+  let rhs = black_box(G4096::parse("500002.43").unwrap());
+  let factor = black_box(G4096::parse("3").unwrap());
+  let mut dst = black_box(G4096::from_le_words(&[1, 2, 3, 4], false, 4).unwrap());
+  for _ in 0..8 {
+    allocates!(0, 0; {
+      dst.clone_from(&lhs);
+      dst += &rhs;
+      dst -= &rhs;
+      dst *= &factor;
+    });
+  }
+  assert_eq!(dst.to_string(), "1200003.3702");
+  let owned_neg = allocates!(0, 0; -dst);
+  assert_eq!(owned_neg.to_string(), "-1200003.3702");
+  let owned_sum = allocates!(0, 0; owned_neg + &lhs);
+  assert_eq!(owned_sum.to_string(), "-800002.2468");
+  let owned_sub = allocates!(0, 0; &lhs - owned_sum);
+  assert_eq!(owned_sub.to_string(), "1200003.3702");
+
+  // Checked sum of 1,000 growing decimals keeps a single accumulator with at most 4 allocations.
+  let items: Vec<G4096> = (1..=1000)
+    .map(|i| G4096::parse(&format!("{i}.25")).unwrap())
+    .collect();
+  let (sum, [allocs, _frees]) = counted(|| G4096::try_sum(items.iter()).unwrap());
+  assert_eq!(sum.to_string(), "500750.00");
+  assert!(allocs <= 4, "try_sum allocated {allocs} blocks (max 4)");
+  let (checked, [allocs_checked, _]) = counted(|| G4096::checked_sum(items.iter()).unwrap());
+  assert_eq!(checked.to_string(), "500750.00");
+  assert!(
+    allocs_checked <= 4,
+    "checked_sum allocated {allocs_checked} blocks (max 4)"
+  );
+}
+
+/// Above the 512-byte staging limit (`U4160` = 520 bytes and `U8192` = 1024 bytes), every
+/// late-failing operation across `Box`, `Rc`, and `Arc` allocates at most one temporary block on
+/// failure (and no result), and at most one temporary block plus the result on success, at every
+/// `karat_work_stack` setting.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn late_results_above_staging_limit() {
+  use karat::traits::StrictOps;
+
+  type U4160 = karat::typenum::Sum<karat::typenum::U4096, karat::typenum::U64>;
+
+  fn assert_fail<T>(op: impl FnOnce() -> T) -> T {
+    let (res, [allocs, frees]) = counted(op);
+    assert_eq!(allocs, frees, "failure leaked a block: [{allocs}, {frees}]");
+    assert!(allocs <= 1, "failure allocated {allocs} blocks (max 1)");
+    res
+  }
+
+  fn assert_ok<T>(op: impl FnOnce() -> T) -> T {
+    let (res, [allocs, frees]) = counted(op);
+    assert_eq!(
+      allocs,
+      frees + 1,
+      "success must allocate exactly one result plus temp work: [{allocs}, {frees}]"
+    );
+    assert!(frees <= 1, "success used {frees} temp blocks (max 1)");
+    res
+  }
+
+  macro_rules! check_pointer {
+    ($pointer:ident) => {{
+      type U = Uint<U4160, $pointer<[u64; 65]>>;
+      type I = Int<U4160, $pointer<[u64; 65]>>;
+      type NzU = NonZeroUint<U4160, $pointer<[u64; 65]>>;
+      type NzI = NonZeroInt<U4160, $pointer<[u64; 65]>>;
+
+      let zero_u = black_box(U::zero());
+      let one_u = black_box(U::one());
+      let max_u = black_box(U::max_value());
+      let small_u = black_box(U::from(123_456u64));
+      let min_i = black_box(I::min_value());
+      let max_i = black_box(I::max_value());
+      let neg_one = black_box(I::from(-1i8));
+      let one_i = black_box(I::one());
+      let zero_i = black_box(I::zero());
+
+      // Checked add/sub/neg & borrowed operators: zero allocs on failure, one on success.
+      assert!(allocates!(0, 0; max_u.checked_add(&one_u)).is_none());
+      assert!(allocates!(1, 0; small_u.checked_add(&one_u)).is_some());
+      assert!(allocates!(0, 0; zero_u.checked_sub(&one_u)).is_none());
+      assert!(allocates!(1, 0; max_u.checked_sub(&one_u)).is_some());
+      assert!(allocates!(0, 0; one_u.checked_neg()).is_none());
+      assert!(allocates!(1, 0; zero_u.checked_neg()).is_some());
+      assert!(allocates!(0, 0; min_i.checked_neg()).is_none());
+      assert!(allocates!(1, 0; max_i.checked_neg()).is_some());
+      allocates!(1, 0; &small_u + &one_u);
+      allocates!(1, 0; &max_u - &one_u);
+      allocates!(1, 0; -&max_i);
+      assert_panics_without_allocating(|| max_u.strict_add(&one_u));
+      assert_panics_without_allocating(|| zero_u.strict_sub(&one_u));
+      assert_panics_without_allocating(|| min_i.strict_neg());
+
+      // Products: length-decided fits, length-decided overflow (0 alloc), open fits, open overflow.
+      let mut half_a_w = [0u64; 65];
+      half_a_w[..32].fill(0x3500_0000_0000_0001);
+      let mut half_b_w = [0u64; 65];
+      half_b_w[..32].fill(0x2300_0000_0000_0001);
+      let half_a = black_box(U::from_limbs(half_a_w));
+      let half_b = black_box(U::from_limbs(half_b_w));
+      assert!(assert_ok(|| half_a.checked_mul(&half_b)).is_some());
+      assert_ok(|| &half_a * &half_b);
+      assert!(allocates!(0, 0; max_u.checked_mul(&half_b)).is_none());
+      assert_panics_without_allocating(|| max_u.strict_mul(&half_b));
+
+      let mut open_a_w = [0u64; 65];
+      open_a_w[32] = 1;
+      open_a_w[0] = 3;
+      let mut open_fit_b_w = [0u64; 65];
+      open_fit_b_w[32] = 0x9000_0000_0000_0000;
+      let mut open_over_a_w = [0u64; 65];
+      open_over_a_w[32] = 1;
+      open_over_a_w[31] = 0xf000_0000_0000_0000;
+      let open_a = black_box(U::from_limbs(open_a_w));
+      let open_fit_b = black_box(U::from_limbs(open_fit_b_w));
+      let open_over_a = black_box(U::from_limbs(open_over_a_w));
+      assert!(assert_ok(|| open_a.checked_mul(&open_fit_b)).is_some());
+      assert!(assert_fail(|| open_over_a.checked_mul(&open_fit_b)).is_none());
+
+      // Powers: fits, length-decided overflow (0 alloc), open overflow.
+      let mut p_fit_w = [0u64; 65];
+      p_fit_w[15] = 0x1000_0000_0000_0001;
+      let p_fit = black_box(U::from_limbs(p_fit_w));
+      let mut p_open_over_w = [0u64; 65];
+      p_open_over_w[21] = 0x0000_07ff_ffff_ffff;
+      p_open_over_w[0] = 3;
+      let p_open_over = black_box(U::from_limbs(p_open_over_w));
+      assert!(assert_ok(|| p_fit.checked_pow(3)).is_some());
+      assert_ok(|| p_fit.pow(3));
+      assert!(allocates!(0, 0; max_u.checked_pow(2)).is_none());
+      assert_panics_without_allocating(|| max_u.strict_pow(2));
+      assert!(assert_fail(|| p_open_over.checked_pow(3)).is_none());
+
+      // Exact division, next multiple, lcm, inv_mod, signed negative pow_mod.
+      let exact_num = black_box(half_a.wrapping_mul(&half_b));
+      let non_exact = black_box(exact_num.wrapping_add(&one_u));
+      let below_exact = black_box(exact_num.wrapping_sub(&one_u));
+      assert!(assert_ok(|| exact_num.checked_div_exact(&half_b)).is_some());
+      assert!(assert_fail(|| non_exact.checked_div_exact(&half_b)).is_none());
+      assert!(assert_ok(|| below_exact.checked_next_multiple_of(&half_b)).is_some());
+      assert!(assert_fail(|| max_u.checked_next_multiple_of(&half_b)).is_none());
+      assert!(assert_ok(|| half_a.checked_lcm(&half_b)).is_some());
+      assert!(assert_fail(|| max_u.checked_lcm(&half_b)).is_none());
+
+      let mut m_w = [0u64; 65];
+      m_w[64] = 0xc700_0000_0000_0001;
+      m_w[0] = 9;
+      let m_u = black_box(U::from_limbs(m_w));
+      let three_u = U::from(3u8);
+      let m3_u = black_box(half_a.wrapping_mul(&three_u));
+      let a3_u = black_box(half_b.wrapping_mul(&three_u));
+      assert!(allocates!(0, 0; one_u.checked_inv_mod(&zero_u)).is_none());
+      assert!(assert_fail(|| a3_u.inv_mod(&m3_u)).is_none());
+      let mut cop_w = *half_a.as_limbs();
+      let cop_u = black_box(loop {
+        let cand = U::from_limbs(cop_w);
+        if cand.checked_inv_mod(&m_u).is_some() {
+          break cand;
+        }
+        cop_w[0] = cop_w[0].wrapping_add(2);
+      });
+      assert!(assert_ok(|| cop_u.inv_mod(&m_u)).is_some());
+
+      let sm3 = black_box(I::from_limbs(*m3_u.as_limbs()));
+      let sa3 = black_box(I::from_limbs(*a3_u.as_limbs()));
+      let sm_cop = black_box(I::from_limbs(*half_b.as_limbs()));
+      let sa_cop = black_box(I::from(1i8));
+      assert!(allocates!(0, 0; one_i.checked_pow_mod(&neg_one, &zero_i)).is_none());
+      assert!(assert_fail(|| sa3.checked_pow_mod(&neg_one, &sm3)).is_none());
+      assert!(assert_ok(|| sa_cop.checked_pow_mod(&neg_one, &sm_cop)).is_some());
+
+      // Parsers: binary/hex (0 temp), decimal, NonZero, radix slices, base streams.
+      let hex_ok = format!("{:x}", max_u);
+      let hex_bad = format!("{hex_ok}g");
+      assert!(allocates!(1, 0; U::from_str_radix(&hex_ok, 16)).is_ok());
+      assert!(allocates!(0, 0; U::from_str_radix(&hex_bad, 16)).is_err());
+      assert!(allocates!(0, 0; NzU::from_str_radix("0", 16)).is_err());
+      assert!(allocates!(0, 0; NzI::from_str_radix("-0", 16)).is_err());
+      let dec_ok = exact_num.to_string();
+      let dec_bad = format!("{dec_ok}g");
+      assert!(assert_ok(|| dec_ok.parse::<U>()).is_ok());
+      assert!(assert_fail(|| dec_bad.parse::<U>()).is_err());
+      assert!(assert_ok(|| dec_ok.parse::<NzU>()).is_ok());
+      assert!(allocates!(0, 0; "0".parse::<NzU>()).is_err());
+      assert!(assert_fail(|| dec_bad.parse::<NzU>()).is_err());
+      let raw_ok = vec![9u8; 100];
+      let mut raw_bad = raw_ok.clone();
+      raw_bad[99] = 10;
+      assert!(assert_ok(|| U::checked_from_radix_be(&raw_ok, 10)).is_some());
+      assert!(assert_fail(|| U::checked_from_radix_be(&raw_bad, 10)).is_none());
+      assert!(assert_ok(|| U::checked_from_base_be([9u64; 100], 10)).is_some());
+      assert!(assert_fail(|| U::checked_from_base_be([9u64; 1300], 10)).is_none());
+      assert!(assert_ok(|| U::checked_from_base_le([9u64; 100], 10)).is_some());
+      assert!(assert_fail(|| U::checked_from_base_le([9u64; 1300], 10)).is_none());
+    }};
+  }
+
+  check_pointer!(Box);
+  check_pointer!(Rc);
+  #[cfg(target_has_atomic = "ptr")]
+  check_pointer!(Arc);
+}
+
+/// Above the 512-byte staging limit (`U4160` = 520 bytes, `U8192` = 1024 bytes, and `U65536` =
+/// 8192 bytes), linear compound assignments and owned-box operators allocate nothing and keep the
+/// operand's box address; nonlinear ones take at most one temporary work block freed before return;
+/// panicking assignments allocate nothing and leave the target's limbs and address unchanged; and
+/// shared pointers (`Rc`/`Arc`) allocate a fresh result without modifying other clones.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn assign_in_place_above_staging_limit() {
+  use karat::{
+    FixedHash,
+    typenum::{Sum, U64, U4096, U8192, U65536},
+  };
+
+  type U4160 = Sum<U4096, U64>;
+
+  fn assert_in_place_work<T>(op: impl FnOnce() -> T) -> T {
+    let (res, [allocs, frees]) = counted(op);
+    assert_eq!(
+      allocs, frees,
+      "in-place op leaked or allocated a result: [{allocs}, {frees}]"
+    );
+    assert!(allocs <= 1, "in-place op used {allocs} temp blocks (max 1)");
+    res
+  }
+
+  fn assert_owned_pair_work<T>(op: impl FnOnce() -> T) -> T {
+    let (res, [allocs, frees]) = counted(op);
+    assert_eq!(
+      allocs + 1,
+      frees,
+      "owned pair must free one operand plus temp work: [{allocs}, {frees}]"
+    );
+    assert!(allocs <= 1, "owned pair used {allocs} temp blocks (max 1)");
+    res
+  }
+
+  let overflow_checks = std::panic::catch_unwind(|| black_box(u8::MAX) + black_box(1u8)).is_err();
+
+  macro_rules! check_box_width {
+    ($bits:ty, $n:literal) => {{
+      type U = Uint<$bits, Box<[u64; $n]>>;
+      type I = Int<$bits, Box<[u64; $n]>>;
+      type NzU = NonZeroUint<$bits, Box<[u64; $n]>>;
+      type NzI = NonZeroInt<$bits, Box<[u64; $n]>>;
+      type FB = FixedBits<$bits, Box<[u64; $n]>>;
+      type Bytes = FixedBytes<$bits, Box<[u64; $n]>>;
+      type Hash = FixedHash<$bits, Box<[u64; $n]>>;
+
+      let addr_u = |v: &U| core::ptr::from_ref(v.as_limbs()) as usize;
+      let addr_i = |v: &I| core::ptr::from_ref(v.as_limbs()) as usize;
+
+      let half = $n / 2;
+      let mut low_a_w = [0u64; $n];
+      low_a_w[..half].fill(0x2500_0000_0000_0001);
+      let mut low_b_w = [0u64; $n];
+      low_b_w[..half].fill(0x1300_0000_0000_0001);
+      let mut hi_w = [0u64; $n];
+      hi_w.fill(0x5555_5555_5555_5555);
+      hi_w[$n - 1] = 0x3500_0000_0000_0000;
+
+      let a = black_box(U::from_limbs(hi_w));
+      let b = black_box(U::from_limbs(low_a_w));
+      let c = black_box(U::from_limbs(low_b_w));
+      let zero = black_box(U::zero());
+
+      // Linear Box compound assignments and owned forms: 0 allocations, address preserved.
+      let mut t = a.clone();
+      let p = addr_u(&t);
+      allocates!(0, 0; t += &b);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t -= &b);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t &= &b);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t |= &b);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t ^= &b);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t <<= 65u32);
+      assert_eq!(addr_u(&t), p);
+      allocates!(0, 0; t >>= 65u32);
+      assert_eq!(addr_u(&t), p);
+
+      let t1 = a.clone();
+      let b1 = b.clone();
+      let p = addr_u(&t1);
+      let t1 = allocates!(0, 1; t1 + b1);
+      assert_eq!(addr_u(&t1), p);
+      let t2 = b.clone();
+      let p = addr_u(&t2);
+      let t2 = allocates!(0, 0; &a - t2);
+      assert_eq!(addr_u(&t2), p);
+      let t3 = a.clone();
+      let p = addr_u(&t3);
+      let t3 = allocates!(0, 0; !t3);
+      assert_eq!(addr_u(&t3), p);
+      let t4 = a.clone();
+      let p = addr_u(&t4);
+      let t4 = allocates!(0, 0; <U as IntegerByteOrder>::from_be(t4));
+      assert_eq!(addr_u(&t4), p);
+      let t4 = allocates!(0, 0; <U as IntegerByteOrder>::from_le(t4));
+      assert_eq!(addr_u(&t4), p);
+
+      // Signed unary neg and Wrapping/Saturating linear ops: 0 allocations, address preserved.
+      let ia = black_box(I::from_limbs(low_a_w));
+      let p = addr_i(&ia);
+      let ineg = allocates!(0, 0; -ia);
+      assert_eq!(addr_i(&ineg), p);
+
+      let mut wu = Wrapping(a.clone());
+      let wb = Wrapping(b.clone());
+      let p = addr_u(&wu.0);
+      allocates!(0, 0; wu += &wb);
+      assert_eq!(addr_u(&wu.0), p);
+      allocates!(0, 0; wu -= &wb);
+      assert_eq!(addr_u(&wu.0), p);
+      allocates!(0, 0; wu <<= 65u32);
+      assert_eq!(addr_u(&wu.0), p);
+      allocates!(0, 0; wu >>= 65u32);
+      assert_eq!(addr_u(&wu.0), p);
+
+      let mut su = Saturating(U::max_value());
+      let sb = Saturating(b.clone());
+      let p = addr_u(&su.0);
+      allocates!(0, 0; su += &sb);
+      assert_eq!(addr_u(&su.0), p);
+      allocates!(0, 0; su -= &sb);
+      assert_eq!(addr_u(&su.0), p);
+
+      let smin = Saturating(I::min_value());
+      let p = addr_i(&smin.0);
+      let sneg = allocates!(0, 0; -smin);
+      assert_eq!(addr_i(&sneg.0), p);
+
+      // NonZeroUint and NonZeroInt |= in place: 0 allocations, address preserved.
+      let mut nzu = NzU::new(a.clone()).unwrap();
+      let nzb = NzU::new(b.clone()).unwrap();
+      let p = addr_u(&*nzu.as_integer());
+      allocates!(0, 0; nzu |= &nzb);
+      assert_eq!(addr_u(&*nzu.as_integer()), p);
+
+      let mut nzi = NzI::new(I::from_limbs(low_a_w)).unwrap();
+      let nzib = NzI::new(I::from_limbs(low_b_w)).unwrap();
+      let p = addr_i(&*nzi.as_integer());
+      allocates!(0, 0; nzi |= &nzib);
+      assert_eq!(addr_i(&*nzi.as_integer()), p);
+
+      // FixedBits, FixedBytes, FixedHash in place: 0 allocations, address preserved.
+      let mut fb = FB::from_uint(a.clone());
+      let fb2 = FB::from_uint(b.clone());
+      let p = addr_u(fb.as_uint());
+      allocates!(0, 0; fb ^= &fb2);
+      assert_eq!(addr_u(fb.as_uint()), p);
+      allocates!(0, 0; fb <<= 65u32);
+      assert_eq!(addr_u(fb.as_uint()), p);
+      allocates!(0, 0; fb >>= 65u32);
+      assert_eq!(addr_u(fb.as_uint()), p);
+
+      let mut by = Bytes::repeat_byte(0x5a);
+      let by2 = Bytes::repeat_byte(0x3c);
+      let p = core::ptr::from_ref(by.as_words()) as usize;
+      allocates!(0, 0; by ^= &by2);
+      assert_eq!(core::ptr::from_ref(by.as_words()) as usize, p);
+      allocates!(0, 0; by <<= 65u32);
+      assert_eq!(core::ptr::from_ref(by.as_words()) as usize, p);
+      allocates!(0, 0; by >>= 65u32);
+      assert_eq!(core::ptr::from_ref(by.as_words()) as usize, p);
+
+      let mut hh = Hash::repeat_byte(0x5a);
+      let hh2 = Hash::repeat_byte(0x3c);
+      let p = core::ptr::from_ref(hh.as_fixed_bytes().as_words()) as usize;
+      allocates!(0, 0; hh |= &hh2);
+      assert_eq!(core::ptr::from_ref(hh.as_fixed_bytes().as_words()) as usize, p);
+
+      // Nonlinear Box ops (*=, /=, %=, &a / b, &a % b, Wrapping/Saturating, Pow):
+      // 0 result allocs and at most 1 temporary work block freed before return.
+      let mut tm = b.clone();
+      let p = addr_u(&tm);
+      assert_in_place_work(|| tm *= &c);
+      assert_eq!(addr_u(&tm), p);
+
+      let tm2 = b.clone();
+      let c2 = c.clone();
+      let p = addr_u(&tm2);
+      let tm2 = assert_owned_pair_work(|| tm2 * c2);
+      assert_eq!(addr_u(&tm2), p);
+
+      let mut td = a.clone();
+      let p = addr_u(&td);
+      assert_in_place_work(|| td /= &c);
+      assert_eq!(addr_u(&td), p);
+
+      let mut tr = a.clone();
+      let p = addr_u(&tr);
+      assert_in_place_work(|| tr %= &c);
+      assert_eq!(addr_u(&tr), p);
+
+      let rc_div = c.clone();
+      let p = addr_u(&rc_div);
+      let rc_div = assert_in_place_work(|| &a / rc_div);
+      assert_eq!(addr_u(&rc_div), p);
+
+      let rc_rem = c.clone();
+      let p = addr_u(&rc_rem);
+      let rc_rem = assert_in_place_work(|| &a % rc_rem);
+      assert_eq!(addr_u(&rc_rem), p);
+
+      let mut wm = Wrapping(a.clone());
+      let wc = Wrapping(c.clone());
+      let p = addr_u(&wm.0);
+      assert_in_place_work(|| wm *= &wc);
+      assert_eq!(addr_u(&wm.0), p);
+      assert_in_place_work(|| wm /= &wc);
+      assert_eq!(addr_u(&wm.0), p);
+
+      let mut sm = Saturating(a.clone());
+      let sc = Saturating(c.clone());
+      let p = addr_u(&sm.0);
+      assert_in_place_work(|| sm *= &sc);
+      assert_eq!(addr_u(&sm.0), p);
+      assert_in_place_work(|| sm /= &sc);
+      assert_eq!(addr_u(&sm.0), p);
+
+      #[cfg(feature = "num-traits")]
+      {
+        use num_traits::Pow;
+        let mut base_w = [0u64; $n];
+        base_w[0] = 7;
+        let base = U::from_limbs(base_w);
+        let p = addr_u(&base);
+        let res = assert_in_place_work(|| Pow::pow(base, 3u32));
+        assert_eq!(addr_u(&res), p);
+      }
+
+      // Panicking assignments allocate nothing and leave target limbs and address unchanged.
+      let mut tp = a.clone();
+      let p = addr_u(&tp);
+      assert_panics_without_allocating(|| tp /= &zero);
+      assert_eq!(tp, a);
+      assert_eq!(addr_u(&tp), p);
+      assert_panics_without_allocating(|| tp %= &zero);
+      assert_eq!(tp, a);
+      assert_eq!(addr_u(&tp), p);
+
+      let mut imin = I::min_value();
+      let p = addr_i(&imin);
+      let im1 = I::from(-1i8);
+      assert_panics_without_allocating(|| imin /= &im1);
+      assert_eq!(imin, I::min_value());
+      assert_eq!(addr_i(&imin), p);
+      assert_panics_without_allocating(|| imin %= &im1);
+      assert_eq!(imin, I::min_value());
+      assert_eq!(addr_i(&imin), p);
+
+      if overflow_checks {
+        let mut umax = U::max_value();
+        let p = addr_u(&umax);
+        let one = U::one();
+        assert_panics_without_allocating(|| umax += &one);
+        assert_eq!(umax, U::max_value());
+        assert_eq!(addr_u(&umax), p);
+
+        let mut uz = U::zero();
+        let p = addr_u(&uz);
+        assert_panics_without_allocating(|| uz -= &one);
+        assert_eq!(uz, U::zero());
+        assert_eq!(addr_u(&uz), p);
+
+        let mut um = U::max_value();
+        let p = addr_u(&um);
+        let two = U::from(2u8);
+        assert_panics_without_allocating(|| um *= &two);
+        assert_eq!(um, U::max_value());
+        assert_eq!(addr_u(&um), p);
+
+        let mut us = a.clone();
+        let p = addr_u(&us);
+        assert_panics_without_allocating(|| us <<= U::BITS);
+        assert_eq!(us, a);
+        assert_eq!(addr_u(&us), p);
+      }
+    }};
+  }
+
+  macro_rules! check_shared_width {
+    ($pointer:ident, $bits:ty, $n:literal) => {{
+      type U = Uint<$bits, $pointer<[u64; $n]>>;
+      let a = black_box(U::from(1_000_000u64));
+      let b = black_box(U::from(7u64));
+      let keep = a.clone();
+      let res = allocates!(1, 0; a + &b);
+      assert_ne!(
+        core::ptr::from_ref(res.as_limbs()) as usize,
+        core::ptr::from_ref(keep.as_limbs()) as usize
+      );
+      assert_eq!(keep, U::from(1_000_000u64));
+    }};
+  }
+
+  check_box_width!(U4160, 65);
+  check_box_width!(U8192, 128);
+  if !cfg!(miri) {
+    check_box_width!(U65536, 1024);
+  }
+  check_shared_width!(Rc, U4160, 65);
+  #[cfg(target_has_atomic = "ptr")]
+  check_shared_width!(Arc, U4160, 65);
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn wide_folds_keep_one_accumulator_and_at_most_one_work_block() {
+  use karat::typenum::{Sum, U64, U4096, U8192, U65536};
+
+  type U4160 = Sum<U4096, U64>;
+
+  macro_rules! check_box_fold {
+    ($bits:ty, $n:literal, $items:expr) => {{
+      type U = Uint<$bits, Box<[u64; $n]>>;
+      type I = Int<$bits, Box<[u64; $n]>>;
+
+      let addr_u = |x: &U| core::ptr::from_ref(x.as_limbs()) as usize;
+      let addr_i = |x: &I| core::ptr::from_ref(x.as_limbs()) as usize;
+
+      // Sum: owned allocates nothing and keeps first box; borrowed allocates only the result.
+      let mut sum_w = [0u64; $n];
+      sum_w[0] = 7;
+      sum_w[$n - 1] = 1;
+      let sum_item = U::from_limbs(sum_w);
+      let sum_list: [U; $items] = core::array::from_fn(|_| sum_item.clone());
+      let _ = allocates!(1, 0; sum_list.iter().sum::<U>());
+      let first_addr = addr_u(&sum_list[0]);
+      let owned_sum = allocates!(0, $items - 1; sum_list.into_iter().sum::<U>());
+      assert_eq!(addr_u(&owned_sum), first_addr);
+
+      let w_list: [Wrapping<U>; $items] = core::array::from_fn(|_| Wrapping(sum_item.clone()));
+      let _ = allocates!(1, 0; w_list.iter().sum::<Wrapping<U>>());
+      let first_w = addr_u(&w_list[0].0);
+      let owned_w = allocates!(0, $items - 1; w_list.into_iter().sum::<Wrapping<U>>());
+      assert_eq!(addr_u(&owned_w.0), first_w);
+
+      let s_item = I::from_limbs(sum_w);
+      let s_list: [Saturating<I>; $items] = core::array::from_fn(|_| Saturating(s_item.clone()));
+      let _ = allocates!(1, 0; s_list.iter().sum::<Saturating<I>>());
+      let first_s = addr_i(&s_list[0].0);
+      let owned_s = allocates!(0, $items - 1; s_list.into_iter().sum::<Saturating<I>>());
+      assert_eq!(addr_i(&owned_s.0), first_s);
+
+      // Short product of many items allocates zero work blocks even at WORK_STACK == 0.
+      let short_list: [U; $items] = core::array::from_fn(|k| U::from((k as u64 % 5) + 1));
+      let _ = allocates!(1, 0; short_list.iter().product::<U>());
+      let first_p = addr_u(&short_list[0]);
+      let owned_p = allocates!(0, $items - 1; short_list.into_iter().product::<U>());
+      assert_eq!(addr_u(&owned_p), first_p);
+
+      // Small -> large -> small product takes at most one block across all items.
+      let mut wide_w = [0u64; $n];
+      wide_w[0] = 3;
+      wide_w[$n / 4] = 1;
+      let wide = U::from_limbs(wide_w);
+      let mixed: [Wrapping<U>; $items] = core::array::from_fn(|k| {
+        if k == 0 {
+          Wrapping(U::from(3u64))
+        } else if k == 1 || k.is_multiple_of(4) {
+          Wrapping(wide.clone())
+        } else {
+          Wrapping(U::from(((k as u64) % 7) * 2 + 1))
+        }
+      });
+      let own_spills = usize::from(5 * ($n * 8) > karat::WORK_STACK);
+      let ref_spills = usize::from(6 * ($n * 8) > karat::WORK_STACK);
+      let _ = allocates!(1 + ref_spills, ref_spills; mixed.iter().product::<Wrapping<U>>());
+      let first_m = addr_u(&mixed[0].0);
+      let owned_m = allocates!(
+        own_spills,
+        $items - 1 + own_spills;
+        mixed.into_iter().product::<Wrapping<U>>()
+      );
+      assert_eq!(addr_u(&owned_m.0), first_m);
+
+      // Signed saturating product with large negative factors: at most one block.
+      let mut neg_w = [0u64; $n];
+      neg_w[0] = 5;
+      neg_w[$n / 4] = 1;
+      let neg_item = -I::from_limbs(neg_w);
+      let s_prod: [Saturating<I>; 4] = [
+        Saturating(I::from(3i8)),
+        Saturating(neg_item.clone()),
+        Saturating(neg_item),
+        Saturating(I::from(-1i8)),
+      ];
+      let s_own_spills = usize::from(7 * ($n * 8) > karat::WORK_STACK);
+      let s_ref_spills = usize::from(8 * ($n * 8) > karat::WORK_STACK);
+      let _ = allocates!(
+        1 + s_ref_spills,
+        s_ref_spills;
+        s_prod.iter().product::<Saturating<I>>()
+      );
+      let first_sp = addr_i(&s_prod[0].0);
+      let owned_sp = allocates!(
+        s_own_spills,
+        3 + s_own_spills;
+        s_prod.into_iter().product::<Saturating<I>>()
+      );
+      assert_eq!(addr_i(&owned_sp.0), first_sp);
+    }};
+  }
+
+  macro_rules! check_shared_fold {
+    ($pointer:ident, $bits:ty, $n:literal) => {{
+      type U = Uint<$bits, $pointer<[u64; $n]>>;
+      let mut wide_w = [0u64; $n];
+      wide_w[0] = 3;
+      wide_w[$n / 4] = 1;
+      let wide = U::from_limbs(wide_w);
+      let items = [Wrapping(U::from(5u64)), Wrapping(wide.clone()), Wrapping(wide)];
+      let keep = items.clone();
+      let ref_spills = usize::from(6 * ($n * 8) > karat::WORK_STACK);
+      let _ = allocates!(1, 0; items.iter().sum::<Wrapping<U>>());
+      let _ = allocates!(1, 0; items.clone().into_iter().sum::<Wrapping<U>>());
+      let _ = allocates!(1 + ref_spills, ref_spills; items.iter().product::<Wrapping<U>>());
+      let _ = allocates!(1 + ref_spills, ref_spills; items.into_iter().product::<Wrapping<U>>());
+      // Sole owners drop all 3 inputs on owned fold.
+      let sole = [Wrapping(U::from(5u64)), Wrapping(U::from(7u64)), Wrapping(U::from(9u64))];
+      let _ = allocates!(1, 3; sole.into_iter().sum::<Wrapping<U>>());
+      drop(keep);
+    }};
+  }
+
+  check_box_fold!(U4160, 65, 16);
+  check_box_fold!(U8192, 128, 16);
+  if !cfg!(miri) {
+    check_box_fold!(U65536, 1024, 16);
+  }
+  check_shared_fold!(Rc, U4160, 65);
+  #[cfg(target_has_atomic = "ptr")]
+  check_shared_fold!(Arc, U4160, 65);
 }
