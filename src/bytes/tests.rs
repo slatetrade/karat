@@ -98,7 +98,7 @@ fn model_to_be_bytes(bits_vec: &[bool]) -> Vec<u8> {
 
 fn model_shl(bits_vec: &[bool], shift: u32) -> Vec<bool> {
   let w = bits_vec.len();
-  if shift as usize >= w {
+  if shift >= w as u32 {
     return vec![false; w];
   }
   let s = shift as usize;
@@ -107,7 +107,7 @@ fn model_shl(bits_vec: &[bool], shift: u32) -> Vec<bool> {
 
 fn model_shr(bits_vec: &[bool], shift: u32) -> Vec<bool> {
   let w = bits_vec.len();
-  if shift as usize >= w {
+  if shift >= w as u32 {
     return vec![false; w];
   }
   let s = shift as usize;
@@ -119,7 +119,7 @@ fn model_rotate_left(bits_vec: &[bool], n: u32) -> Vec<bool> {
   if w == 0 {
     return Vec::new();
   }
-  let s = (n as usize) % w;
+  let s = (n % w as u32) as usize;
   (0..w).map(|i| bits_vec[(i + w - s) % w]).collect()
 }
 
@@ -128,7 +128,7 @@ fn model_rotate_right(bits_vec: &[bool], n: u32) -> Vec<bool> {
   if w == 0 {
     return Vec::new();
   }
-  let s = (n as usize) % w;
+  let s = (n % w as u32) as usize;
   (0..w).map(|i| bits_vec[(i + s) % w]).collect()
 }
 
@@ -241,6 +241,7 @@ where
     assert_eq!(format!("{fb:#X}"), format!("0x{upper}"));
     assert_eq!(prefixed.parse::<FixedBytes<B, R>>(), Ok(*fb));
     assert_eq!(format!("0X{upper}").parse::<FixedBytes<B, R>>(), Ok(*fb));
+    assert_eq!(FixedBytes::<B, R>::try_from_hex_str(&upper), Ok(*fb));
 
     // Conversions with `Uint<B>` and `FixedBits<B>`.
     let u = fb.to_uint_be();
@@ -1421,6 +1422,38 @@ fn paddings_and_swap_bytes_in_every_storage() {
   );
   #[cfg(any(feature = "std", feature = "alloc"))]
   check_storages!(U160: std::boxed::Box<[u8; 20]>, std::rc::Rc<[u64; 3]>;);
+}
+
+#[test]
+fn grouped_hex_digits_and_error_order() {
+  type Padded = FixedBytes<U65, [u64; 3]>;
+  const VALUE: Padded = Padded::from_hex_str("0X0123456789aBcDeF01");
+  assert_eq!(VALUE.as_words(), &[0u64, 1, 0x2345_6789_abcd_ef01]);
+
+  // Two full groups and a two-digit tail. An invalid digit in any of them
+  // takes precedence over the unused bits set in the first byte.
+  let overflow = b"f123456789aBcDeF01";
+  assert_eq!(
+    Padded::try_from_hex_str("0xf123456789aBcDeF01"),
+    Err(ParseBytesError::Overflow)
+  );
+  for i in 0..overflow.len() {
+    let mut digits = *overflow;
+    digits[i] = b'g';
+    let text = core::str::from_utf8(&digits).unwrap();
+    assert_eq!(
+      Padded::try_from_hex_str(text),
+      Err(ParseBytesError::InvalidDigit)
+    );
+    assert_eq!(
+      Padded::try_from_hex_str(&text[1..]),
+      Err(ParseBytesError::Length)
+    );
+  }
+  assert_eq!(
+    Padded::try_from_hex_str("f123456789aBcDeFé"),
+    Err(ParseBytesError::InvalidDigit)
+  );
 }
 
 /// Formatting padding/alignment, `ParseBytesError` precedence and redaction, `TryFromSliceError`,
