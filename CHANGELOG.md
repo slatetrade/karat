@@ -96,8 +96,10 @@ primitive library.
   `parity-scale-codec`, `alloy-rlp`, `schemars`, `bytemuck`, `zerocopy`, `async-graphql`, and
   `wasm`.
 - Numerics, sampling, and security: `num-traits`, `num-bigint`, `rand`, `arbitrary`, `proptest`,
-  `quickcheck`, `subtle`, `zeroize` (including wiping internal scratch and `Growing` buffers),
-  `ndarray`, `alloy-primitives`, `rust-decimal`, and `bigdecimal`.
+  `quickcheck` (covering `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`,
+  `FixedHash`, `Wrapping`, `Saturating`, `Decimal`, `Scaled`, `DynamicDecimal`, `GrowingDecimal`,
+  `Rounded`, `RoundingMode`, and `Float`), `subtle`, `zeroize` (including wiping internal scratch
+  and `Growing` buffers), `ndarray`, `alloy-primitives`, `rust-decimal`, and `bigdecimal`.
 - Databases and interop: `karat::db::{OrderedBytes, CanonicalText, Coefficient}`, `postgres-types`,
   `sqlx` (`sqlx-postgres`, `sqlx-mysql`, `sqlx-sqlite`, `sqlx-any`), `diesel` (`diesel-postgres`,
   `diesel-mysql`, `diesel-mariadb`, `diesel-sqlite`), `defmt`, and `pyo3`.
