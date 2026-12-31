@@ -33,10 +33,11 @@ use ::async_graphql::{
 };
 
 use crate::{
-  BytesRepr, CheckedCastFrom, Decimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes,
-  FixedHash, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr,
-  ParseBytesError, ParseError, Rounded, Saturating, Scaled, Storage, TryFromSliceError, Uint,
-  UintRepr, Wrapping, bytes::repr::check_hex_str, int::parse_errors, integer::Parts, layout::Token,
+  BytesRepr, CheckedCastFrom, Decimal, DynamicDecimal, FitsBits, FitsBytes, FixedBits,
+  FixedByteSeq, FixedBytes, FixedHash, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr,
+  NonZeroUint, NonZeroUintRepr, ParseBytesError, ParseError, Rounded, Saturating, Scaled, Storage,
+  TryFromSliceError, Uint, UintRepr, VariableScale, Wrapping, bytes::repr::check_hex_str,
+  decimal::is_growing, int::parse_errors, integer::Parts, layout::Token,
 };
 
 // With `async-graphql/boxed-trait`, the expansion of `#[Scalar]` writes a bare `Box`, which a build
@@ -336,6 +337,8 @@ descriptions! {
     float inputs).";
   Scaled<D>: "Exact fixed-point decimal scalar preserving presentation scale (emits canonical \
     decimal string; rejects float inputs).";
+  DynamicDecimal<D, R>: "Exact run-time-scaled decimal scalar (emits Display string; accepts \
+    decimal string only).";
 }
 
 // ============================================================================
@@ -678,6 +681,52 @@ where
   fn to_value(&self) -> Value {
     let prec = usize::from(self.scale());
     Value::String(format!("{:.prec$}", self.value()))
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "async-graphql")))]
+impl<D, R> TypeName for DynamicDecimal<D, R>
+where
+  D: Send + Sync,
+  R: Send + Sync,
+  Self: VariableScale,
+{
+  #[inline]
+  fn type_name() -> Cow<'static, str> {
+    let prefix = if is_growing::<Self>() {
+      "GrowingDecimal"
+    } else if Self::SIGNED {
+      "DynamicDecimal"
+    } else {
+      "UnsignedDynamicDecimal"
+    };
+    Cow::Owned(format!("{prefix}_{}", Self::DIGITS))
+  }
+}
+
+#[Scalar(name_type, use_type_description)]
+impl<D, R> ScalarType for DynamicDecimal<D, R>
+where
+  D: Send + Sync + 'static,
+  R: Send + Sync + 'static,
+  Self: VariableScale,
+{
+  #[inline]
+  fn parse(value: Value) -> InputValueResult<Self> {
+    match &value {
+      Value::String(text) => Self::parse(text).map_err(InputValueError::custom),
+      _ => Err(InputValueError::expected_type(value)),
+    }
+  }
+
+  #[inline]
+  fn is_valid(value: &Value) -> bool {
+    matches!(value, Value::String(text) if Self::parse(text).is_ok())
+  }
+
+  #[inline]
+  fn to_value(&self) -> Value {
+    Value::String(self.to_string())
   }
 }
 
