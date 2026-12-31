@@ -936,7 +936,7 @@ where
   [L; N]: ArrayRepr,
 {
   fn drop(&mut self) {
-    <[L; N] as super::MutableRepr>::zeroize_repr(self.array_mut(), Token::new());
+    <[L; N] as super::MutableRepr<[L; N], [L; N]>>::zeroize_repr(self.array_mut(), Token::new());
   }
 }
 
@@ -3601,18 +3601,9 @@ macro_rules! heap_storage {
     fn inline_mut(&mut self, _: Token) -> Option<&mut [L; N]> {
       Some(BorrowMut::<[L; N]>::borrow_mut(self))
     }
-
-    #[inline(always)]
-    fn update_nonzero<T>(
-      nonzero: &mut Self,
-      body: impl FnOnce(&mut [L; N]) -> T,
-      _: Token,
-    ) -> Option<T> {
-      Some(body(BorrowMut::<[L; N]>::borrow_mut(nonzero)))
-    }
   };
   // A shared pointer never writes the array that it holds, which other owners may read: a value
-  // replaces the pointer with a new allocation, and `update` refuses in-place mutation.
+  // replaces the pointer with a new allocation, and `inline_mut` refuses in-place mutation.
   (@writes shared, $core:ident, $signed:literal) => {
     #[inline]
     fn set_inline(&mut self, value: &[L; N], token: Token) {
@@ -3621,15 +3612,6 @@ macro_rules! heap_storage {
 
     #[inline(always)]
     fn inline_mut(&mut self, _: Token) -> Option<&mut [L; N]> {
-      None
-    }
-
-    #[inline(always)]
-    fn update_nonzero<T>(
-      _: &mut Self,
-      _: impl FnOnce(&mut [L; N]) -> T,
-      _: Token,
-    ) -> Option<T> {
       None
     }
   };
@@ -3706,14 +3688,31 @@ macro_rules! heap_storage {
     }
   };
   (@mutable in_place, $pointer:ident, [$cfg:meta]) => {
-    impl<L: ArrayLimb, const N: usize> MutableRepr for $pointer<[L; N]>
+    impl<L: ArrayLimb, const N: usize> MutableRepr<[L; N], Self> for $pointer<[L; N]>
     where
       [L; N]: ArrayRepr,
     {
+      #[inline(always)]
+      fn array_mut(&mut self, _: Token) -> &mut [L; N] {
+        BorrowMut::<[L; N]>::borrow_mut(self)
+      }
+
+      #[inline(always)]
+      fn update_nonzero<T>(
+        nonzero: &mut Self,
+        body: impl FnOnce(&mut [L; N]) -> T,
+        _: Token,
+      ) -> T {
+        body(BorrowMut::<[L; N]>::borrow_mut(nonzero))
+      }
+
       #[cfg(feature = "zeroize")]
       #[inline]
       fn zeroize_repr(&mut self, token: Token) {
-        <[L; N] as MutableRepr>::zeroize_repr(BorrowMut::<[L; N]>::borrow_mut(self), token);
+        <[L; N] as MutableRepr<[L; N], [L; N]>>::zeroize_repr(
+          BorrowMut::<[L; N]>::borrow_mut(self),
+          token,
+        );
       }
     }
 

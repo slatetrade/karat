@@ -33,13 +33,13 @@ pub(crate) use heap::heap_bytes;
 ))]
 pub(crate) use heap::{ArrayLimb, ArrayRepr};
 pub(crate) use sealed::{
-  Canonical, InlineIntConsts, InlineUintConsts, IntCore, IntWidth, ReprLimb, TypenumNumber,
-  UintCore, UintWidth, View,
+  Canonical, InlineIntConsts, InlineUintConsts, IntCore, IntWidth, MutableRepr, ReprLimb,
+  TypenumNumber, UintCore, UintWidth, View,
 };
 
 use sealed::{
-  BitsBelow2Pow32, BitsFill, BitsFit, BitsOf, DefaultArray, DefaultRepr, LimbFor, MutableRepr,
-  NativeBitsFit, NativeReprFilled, NonZeroRepr, ReprFilled, Width,
+  BitsBelow2Pow32, BitsFill, BitsFit, BitsOf, DefaultArray, DefaultRepr, LimbFor, NativeBitsFit,
+  NativeReprFilled, NonZeroRepr, ReprFilled, Width,
 };
 
 use crate::{
@@ -169,9 +169,20 @@ mod sealed {
   impl NativeReprFilled for typenum::B1 {}
 
   /// Seals [`UintReprMut`](super::UintReprMut) and [`IntReprMut`](super::IntReprMut): the
-  /// storages that hold the value in place, which every native integer and every array of limbs
-  /// does.
-  pub trait MutableRepr {
+  /// storages that hold the value in place, which every native integer, every array of limbs and
+  /// every `Box` of one does.
+  pub trait MutableRepr<Inline, NonZero> {
+    /// Mutably borrows the value's inline payload in place.
+    fn array_mut(&mut self, token: Token) -> &mut Inline;
+
+    /// Mutates a non-zero value's inline payload in place. The caller preserves the non-zero
+    /// invariant.
+    fn update_nonzero<T>(
+      nonzero: &mut NonZero,
+      body: impl FnOnce(&mut Inline) -> T,
+      token: Token,
+    ) -> T;
+
     /// Zeroes all bits of this storage in place, without another allocation.
     #[cfg(feature = "zeroize")]
     fn zeroize_repr(&mut self, token: Token);
@@ -391,14 +402,6 @@ mod sealed {
       /// Mutably borrows the value's inline payload when this storage owns it uniquely (native
       /// integers, arrays of limbs, and `Box`), returning `None` for shared heap pointers.
       fn inline_mut(&mut self, token: Token) -> Option<&mut Self::Inline>;
-
-      /// Mutates a non-zero value's inline payload in place when this storage owns it uniquely,
-      /// returning `None` for shared heap pointers. The caller preserves the non-zero invariant.
-      fn update_nonzero<T>(
-        nonzero: &mut Self::NonZeroStorage,
-        body: impl FnOnce(&mut Self::Inline) -> T,
-        token: Token,
-      ) -> Option<T>;
 
       /// Adds `rhs` into `self` in place, forwarding overflow before mutating `self`.
       #[inline]
@@ -2037,7 +2040,10 @@ pub trait NonZeroIntRepr: Eq + Clone + NonZeroRepr {
 /// its [`NonZero`](UintRepr::NonZero) has `|=`, and where the storage is `Clone`, as every storage
 /// of this crate is, `Uint` implements [`IntegerAssign`](crate::IntegerAssign). This trait is
 /// sealed and cannot be implemented outside this crate.
-pub trait UintReprMut: UintRepr + MutableRepr {}
+pub trait UintReprMut:
+  UintRepr + MutableRepr<<Self as UintCore>::Inline, <Self as UintRepr>::NonZero>
+{
+}
 
 /// A storage of [`Int`](crate::Int) that holds the value in place, so that the integers have the
 /// compound assignment operators `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=`.
@@ -2048,7 +2054,10 @@ pub trait UintReprMut: UintRepr + MutableRepr {}
 /// the storage is `Clone`, as every storage of this crate is, `Int` implements
 /// [`IntegerAssign`](crate::IntegerAssign). This trait is sealed and cannot be implemented outside
 /// this crate.
-pub trait IntReprMut: IntRepr + MutableRepr {}
+pub trait IntReprMut:
+  IntRepr + MutableRepr<<Self as IntCore>::Inline, <Self as IntRepr>::NonZero>
+{
+}
 
 /// A storage of [`Uint`](crate::Uint) that holds the value inline, so that the integer is `Copy`: a
 /// native unsigned integer, `u8` to `u128`, or an array `[u8; N]` to `[u128; N]`. A heap storage
@@ -2117,15 +2126,6 @@ macro_rules! array_rows {
     #[inline(always)]
     fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
       Some(self)
-    }
-
-    #[inline(always)]
-    fn update_nonzero<T>(
-      nonzero: &mut Self,
-      body: impl FnOnce(&mut Self) -> T,
-      _: Token,
-    ) -> Option<T> {
-      Some(body(nonzero))
     }
 
     #[inline]
@@ -3295,7 +3295,17 @@ macro_rules! array_storage {
       type Unsigned = Self;
     }
 
-    impl<const N: usize> MutableRepr for [$limb; N] {
+    impl<const N: usize> MutableRepr<Self, Self> for [$limb; N] {
+      #[inline(always)]
+      fn array_mut(&mut self, _: Token) -> &mut Self {
+        self
+      }
+
+      #[inline(always)]
+      fn update_nonzero<T>(nonzero: &mut Self, body: impl FnOnce(&mut Self) -> T, _: Token) -> T {
+        body(nonzero)
+      }
+
       #[cfg(feature = "zeroize")]
       #[inline]
       fn zeroize_repr(&mut self, _: Token) {
@@ -3407,18 +3417,6 @@ macro_rules! native_rows {
     #[inline(always)]
     fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
       Some(self)
-    }
-
-    #[inline]
-    fn update_nonzero<T>(
-      nonzero: &mut core::num::NonZero<$ty>,
-      body: impl FnOnce(&mut Self) -> T,
-      _: Token,
-    ) -> Option<T> {
-      let mut value = nonzero.get();
-      let out = body(&mut value);
-      *nonzero = int::$ty::known_nonzero(value);
-      Some(out)
     }
 
     #[inline]
@@ -4335,7 +4333,24 @@ macro_rules! native_storage {
       type Unsigned = core::num::NonZero<$uint>;
     }
 
-    impl MutableRepr for $uint {
+    impl MutableRepr<Self, core::num::NonZero<$uint>> for $uint {
+      #[inline(always)]
+      fn array_mut(&mut self, _: Token) -> &mut Self {
+        self
+      }
+
+      #[inline]
+      fn update_nonzero<T>(
+        nonzero: &mut core::num::NonZero<$uint>,
+        body: impl FnOnce(&mut Self) -> T,
+        _: Token,
+      ) -> T {
+        let mut value = nonzero.get();
+        let out = body(&mut value);
+        *nonzero = int::$uint::known_nonzero(value);
+        out
+      }
+
       #[cfg(feature = "zeroize")]
       #[inline]
       fn zeroize_repr(&mut self, _: Token) {
@@ -4343,7 +4358,24 @@ macro_rules! native_storage {
       }
     }
 
-    impl MutableRepr for $int {
+    impl MutableRepr<Self, core::num::NonZero<$int>> for $int {
+      #[inline(always)]
+      fn array_mut(&mut self, _: Token) -> &mut Self {
+        self
+      }
+
+      #[inline]
+      fn update_nonzero<T>(
+        nonzero: &mut core::num::NonZero<$int>,
+        body: impl FnOnce(&mut Self) -> T,
+        _: Token,
+      ) -> T {
+        let mut value = nonzero.get();
+        let out = body(&mut value);
+        *nonzero = int::$int::known_nonzero(value);
+        out
+      }
+
       #[cfg(feature = "zeroize")]
       #[inline]
       fn zeroize_repr(&mut self, _: Token) {
