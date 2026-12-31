@@ -76,9 +76,11 @@ where
   let mut saw_one = false;
   let mut saw_pos = false;
   let mut saw_neg = false;
+  let mut saw_trailing_zero = false;
   let mut saw_base_scale = false;
   let mut saw_ext_scale = false;
   let mut saw_large_growing = false;
+  let one_value = DynamicDecimal::<D, R>::one();
 
   for _ in 0..draws {
     let val = dynamic_decimal::<D, R>(&mut rng);
@@ -100,9 +102,12 @@ where
       saw_neg = true;
     } else {
       saw_pos = true;
-      if val.coefficient_digits() == 1 && val.to_string().starts_with('1') {
+      if val.as_repr() == one_value.as_repr() {
         saw_one = true;
       }
+    }
+    if val.significant_digits() < val.coefficient_digits() {
+      saw_trailing_zero = true;
     }
     if (0..=scale_cap).contains(&s) {
       saw_base_scale = true;
@@ -120,6 +125,9 @@ where
     assert!(saw_pos);
     if DynamicDecimal::<D, R>::SIGNED {
       assert!(saw_neg);
+    }
+    if DynamicDecimal::<D, R>::DIGITS >= 2 {
+      assert!(saw_trailing_zero);
     }
     assert!(saw_base_scale);
     assert!(saw_ext_scale);

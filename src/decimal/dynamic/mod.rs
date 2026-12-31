@@ -12,7 +12,7 @@ pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
 pub(crate) use traits::sealed::FixedRow;
 pub use traits::{ConstVariableScale, VariableScale};
 
-/// Returns `true` when `T` uses the dynamically growing [`Growing`] storage.
+/// Returns `true` when `T` uses the dynamically growing `Growing` storage.
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 #[inline]
 pub(crate) const fn is_growing<T: VariableScale>() -> bool {

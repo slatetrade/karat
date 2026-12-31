@@ -80,37 +80,75 @@ fn dynamic_proptest_roundtrip_and_public_types() {
   }
 }
 
+/// Drives a `ValueTree` to a minimal failing value for `fails` (returning `true` on failure).
+fn shrink_to_minimal<T: ValueTree>(mut tree: T, fails: impl Fn(&T::Value) -> bool) -> T::Value {
+  assert!(fails(&tree.current()), "starting value must fail");
+  let mut steps = 0usize;
+  loop {
+    steps += 1;
+    assert!(steps <= 10_000, "shrink loop must terminate");
+    if tree.simplify() {
+      while !fails(&tree.current()) {
+        if !tree.complicate() {
+          return tree.current();
+        }
+      }
+    } else {
+      return tree.current();
+    }
+  }
+}
+
 #[test]
 fn dynamic_proptest_shrink_to_three_sig_digits() {
   type D18 = DynamicDecimal<U18, i64>;
 
-  // Fails for any value with more than 2 significant digits; shrinking must end with 3.
+  // Deterministic shrink on `significant_digits() > 2`: `-987654 @ 2` shrinks to `987 @ 0`.
+  let det = shrink_to_minimal(
+    DynamicDecimalValueTree::new(D18::from_parts(-987_654, 2).unwrap()),
+    |v| v.significant_digits() > 2,
+  );
+  assert_eq!(det.into_parts(), (987, 0));
+  assert_eq!(det.significant_digits(), 3);
+
+  // Random proptest on `coefficient_digits() > 2`: every failing value shrinks to 3 digits at
+  // scale 0 and non-negative sign.
   let mut r = runner();
   let err = r
     .run(&any::<D18>(), |v| {
-      if v.significant_digits() > 2 {
-        Err(TestCaseError::fail("too many significant digits"))
+      if v.coefficient_digits() > 2 {
+        Err(TestCaseError::fail("too many coefficient digits"))
       } else {
         Ok(())
       }
     })
-    .expect_err("must find a failing value with > 2 significant digits");
+    .expect_err("must find a failing value with > 2 coefficient digits");
 
   match err {
     TestError::Fail(_, minimal) => {
-      assert_eq!(minimal.significant_digits(), 3);
+      assert_eq!(minimal.coefficient_digits(), 3);
       assert!(!minimal.is_negative());
+      assert_eq!(minimal.scale(), 0);
     }
     TestError::Abort(reason) => panic!("unexpected abort: {reason}"),
   }
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
+    let g_det = shrink_to_minimal(
+      DynamicDecimalValueTree::new(GrowingDecimal::<U4096>::parse("-987654e-2").unwrap()),
+      |v| v.significant_digits() > 2,
+    );
+    assert_eq!(g_det.significant_digits(), 3);
+    assert_eq!(g_det.scale(), 0);
+    assert!(!g_det.is_negative());
+    assert_eq!(g_det.to_string(), "987");
+
     let mut r = runner();
     let err = r
       .run(&any::<GrowingDecimal<U4096>>(), |v| {
-        if v.significant_digits() > 2 {
-          Err(TestCaseError::fail("too many significant digits"))
+        if v.coefficient_digits() > 2 {
+          Err(TestCaseError::fail("too many coefficient digits"))
         } else {
           Ok(())
         }
@@ -118,8 +156,9 @@ fn dynamic_proptest_shrink_to_three_sig_digits() {
       .expect_err("must find a failing growing decimal");
     match err {
       TestError::Fail(_, minimal) => {
-        assert_eq!(minimal.significant_digits(), 3);
+        assert_eq!(minimal.coefficient_digits(), 3);
         assert!(!minimal.is_negative());
+        assert_eq!(minimal.scale(), 0);
       }
       TestError::Abort(reason) => panic!("unexpected abort: {reason}"),
     }

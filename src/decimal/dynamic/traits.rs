@@ -19,7 +19,7 @@ pub(super) mod sealed {
   /// Seals [`VariableScale`](super::VariableScale) and
   /// [`ConstVariableScale`](super::ConstVariableScale) to validated dynamic decimal rows.
   pub trait Sealed: DynamicExp {
-    /// `true` for the dynamically growing storage [`Growing`](super::super::Growing).
+    /// `true` for the dynamically growing storage `Growing`.
     #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
     const IS_GROWING: bool = false;
   }
