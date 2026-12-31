@@ -538,7 +538,7 @@ where
   fn next(&mut self) -> Option<FixedBytes<B, R>> {
     let candidate = bytes_shrink_candidate(&self.value, B::U32, self.next)?;
     self.next += 1;
-    Some(FixedBytes::wrap(R::from_inline(candidate, Token::new())))
+    Some(FixedBytes::wrap(R::from_inline(&candidate, Token::new())))
   }
 }
 

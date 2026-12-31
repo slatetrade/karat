@@ -9,9 +9,9 @@ use crate::{
   BoundedCastFrom, BytesRepr, ConvertError, Decimal, DivideError, FitsBits, FitsBytes, FixedBits,
   FixedBytes, FixedDecimal, FixedHash, Float, FloatLayout, FloatRepr, FromFloatError, Int, IntRepr,
   Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, ParseBitsError,
-  ParseBytesError, ParseError, ParseFloatError, QuantizeError, Rounded, RoundingMode, Saturating,
-  Scaled, Storage, TryFromSliceError, TryNewError, Uint, UintRepr, Wrapping, db::DbError,
-  integer::Parts,
+  ParseBytesError, ParseError, ParseFloatError, ParseNumberError, QuantizeError, Rounded,
+  RoundingMode, Saturating, Scaled, Storage, TryFromSliceError, TryNewError, Uint, UintRepr,
+  Wrapping, db::DbError, integer::Parts,
 };
 
 // Each arm holds the entire range of the source type, so the borrowed casts are exact even
@@ -100,6 +100,7 @@ display!(
   [] FromFloatError,
   [] TryNewError,
   [] ParseBitsError,
+  [] ParseNumberError,
   [] ParseBytesError,
   [] TryFromSliceError,
   [] DbError,

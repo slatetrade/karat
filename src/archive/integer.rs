@@ -101,16 +101,12 @@ macro_rules! integers {
       }
 
       fn read_field(bytes: &[u8], _: Token) -> Result<Self, ArchiveError> {
-        type Inline<R> = <<R as $nz_repr>::Integer as $core>::Inline;
-        let inline = <Inline<R> as $core>::checked_read_bytes(bytes, false, B::U32, Token::new())
-          .ok_or(ArchiveError::HighBits)?;
-        if inline.is_zero(Token::new()) {
+        if bytes.iter().all(|&byte| byte == 0) {
           return Err(ArchiveError::Zero);
         }
-        Ok(Self::known($int::wrap(R::Integer::from_inline(
-          inline,
-          Token::new(),
-        ))))
+        let repr = <R::Integer as $core>::checked_read_bytes(bytes, false, B::U32, Token::new())
+          .ok_or(ArchiveError::HighBits)?;
+        Ok(Self::known($int::wrap(repr)))
       }
 
       fn compare_fields(a: &[u8], b: &[u8], _: Token) -> Ordering {
