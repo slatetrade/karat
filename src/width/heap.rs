@@ -399,8 +399,8 @@ destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
   fn abs_diff_into(out: &mut Self, lhs: &Self, rhs: &Self, signed: bool);
   fn magnitude_into(out: &mut Self, value: &Self);
   fn read_bytes_into(out: &mut Self, bytes: &[u8], big_endian: bool, fill: u8);
-  fn place_wide_into(out: &mut Self, rounded: Rounded<u128>, signed: bool);
-  fn place_u64_into(out: &mut Self, rounded: Rounded, signed: bool);
+  fn place_wide_into<const ZEROED: bool>(out: &mut Self, rounded: Rounded<u128>, signed: bool);
+  fn place_u64_into<const ZEROED: bool>(out: &mut Self, rounded: Rounded, signed: bool);
   fn product_into_at<const SIGNED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, bits: u32, saturate: bool, place: Work
   ) -> bool;
@@ -432,41 +432,41 @@ destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
   fn inv_ring_ready(value: &Self, bits: u32) -> bool;
   fn inv_ring_row_into<const ZEROED: bool>(
     out: &mut Self, value: &Self, bits: u32, place: Work
-  );
+  ) -> bool;
   fn montgomery_ready(modulus: &Self, inv: u64, bits: u32) -> bool;
   fn mul_redc_row_into<const ZEROED: bool>(
-    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, params: (u64, u32), place: Work
-  );
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, inv: u64, bits: u32, place: Work
+  ) -> bool;
   fn square_redc_row_into<const ZEROED: bool>(
-    out: &mut Self, value: &Self, modulus: &Self, params: (u64, u32), place: Work
-  );
+    out: &mut Self, value: &Self, modulus: &Self, inv: u64, bits: u32, place: Work
+  ) -> bool;
   fn add_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   fn sub_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   fn neg_mod_row_into<const ZEROED: bool>(
     out: &mut Self, value: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   fn mul_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   fn pow_mod_row_into<const ZEROED: bool>(
     out: &mut Self, base: &Self, exp: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   [signed] fn signed_add_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   [signed] fn signed_sub_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   [signed] fn signed_neg_mod_row_into<const ZEROED: bool>(
     out: &mut Self, value: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   [signed] fn signed_mul_mod_row_into<const ZEROED: bool>(
     out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
-  );
+  ) -> bool;
   [signed] fn signed_pow_mod_nonneg_row_into<const ZEROED: bool>(
     out: &mut Self, base: &Self, exp: &Self, modulus: &Self, place: Work
   );
@@ -1506,42 +1506,7 @@ macro_rules! heap_rows {
         return <[L; N] as $core>::checked_mul_bits(self.borrow(), rhs.borrow(), bits, token)
           .map(Self::new);
       });
-      match L::decide_product::<N, $signed>(self.borrow(), rhs.borrow(), bits) {
-        ProductDecision::Zero => Some($zero()),
-        ProductDecision::Min => Some(<Self as $core>::bound_bits(bits, false, Token::new())),
-        ProductDecision::Fits => Some(
-          $build(L::ZERO, |out| {
-            let overflow = <[L; N]>::product_into_at::<$signed>(
-              out,
-              self.borrow(),
-              rhs.borrow(),
-              bits,
-              false,
-              token.place(),
-            );
-            debug_assert!(!overflow);
-          })
-          .0,
-        ),
-        ProductDecision::Overflows => None,
-        ProductDecision::Open => L::open_product_at_with::<N, $signed, _>(
-          self.borrow(),
-          rhs.borrow(),
-          bits,
-          true,
-          token.place(),
-          |limbs, needs_finish, negative| {
-            $build(L::ZERO, |out| {
-              if needs_finish {
-                L::finish_region_into::<N, $signed>(out, limbs, negative, bits);
-              } else {
-                out[..limbs.len()].copy_from_slice(limbs);
-              }
-            })
-            .0
-          },
-        ),
-      }
+      heap_rows!(@mul_decided $core, $zero, $build, $signed, true, self, rhs, bits, token)
     }
 
     #[inline]
@@ -1555,56 +1520,8 @@ macro_rules! heap_rows {
         }
         return Self::new(value);
       });
-      match L::decide_product::<N, $signed>(self.borrow(), rhs.borrow(), bits) {
-        ProductDecision::Zero => $zero(),
-        ProductDecision::Min => <Self as $core>::bound_bits(bits, false, Token::new()),
-        ProductDecision::Fits => {
-          $build(L::ZERO, |out| {
-            let overflow = <[L; N]>::product_into_at::<$signed>(
-              out,
-              self.borrow(),
-              rhs.borrow(),
-              bits,
-              false,
-              token.place(),
-            );
-            debug_assert!(!overflow);
-          })
-          .0
-        }
-        ProductDecision::Overflows => {
-          crate::integer::arithmetic::overflow::forward_mul();
-          $build(L::ZERO, |out| {
-            <[L; N]>::product_into_at::<$signed>(
-              out,
-              self.borrow(),
-              rhs.borrow(),
-              bits,
-              false,
-              token.place(),
-            );
-          })
-          .0
-        }
-        ProductDecision::Open => L::open_product_at_with::<N, $signed, _>(
-          self.borrow(),
-          rhs.borrow(),
-          bits,
-          false,
-          token.place(),
-          |limbs, needs_finish, negative| {
-            $build(L::ZERO, |out| {
-              if needs_finish {
-                L::finish_region_into::<N, $signed>(out, limbs, negative, bits);
-              } else {
-                out[..limbs.len()].copy_from_slice(limbs);
-              }
-            })
-            .0
-          },
-        )
-        .expect("forwarded product always produces a value"),
-      }
+      heap_rows!(@mul_decided $core, $zero, $build, $signed, false, self, rhs, bits, token)
+        .expect("forwarded product always produces a value")
     }
 
     #[inline]
@@ -1851,48 +1768,7 @@ macro_rules! heap_rows {
       heap_storage!(@short_late {
         return <[L; N] as $core>::checked_pow_bits(self.borrow(), exp, bits, token).map(Self::new);
       });
-      match L::decide_power::<N, $signed>(self.borrow(), exp, bits) {
-        PowerDecision::Zero => Some($zero()),
-        PowerDecision::One => Some(<Self as $core>::one_value(Token::new())),
-        PowerDecision::CopyBase => Some(<Self as $core>::from_inline(self.borrow(), Token::new())),
-        PowerDecision::Min => Some(<Self as $core>::bound_bits(bits, false, Token::new())),
-        PowerDecision::PowerOfTwo(bit) => Some(
-          $build(L::ZERO, |out| {
-            <[L; N]>::set_bit_assign(out, bit, true, bits, $signed);
-          })
-          .0,
-        ),
-        PowerDecision::NegPowerOfTwo(bit) => Some(
-          $build(L::ZERO, |out| {
-            <[L; N]>::set_bit_assign(out, bit, true, bits, true);
-            L::negate_in_place(out);
-          })
-          .0,
-        ),
-        PowerDecision::Fits => Some(
-          $build(L::ZERO, |out| {
-            let overflow = <[L; N]>::power_into_at::<$signed>(
-              out,
-              self.borrow(),
-              exp,
-              bits,
-              false,
-              token.place(),
-            );
-            debug_assert!(!overflow);
-          })
-          .0,
-        ),
-        PowerDecision::Overflows => None,
-        PowerDecision::Open => L::open_power_at_with::<N, $signed, _>(
-          self.borrow(),
-          exp,
-          bits,
-          true,
-          token.place(),
-          |limbs| $build(L::ZERO, |out| out.copy_from_slice(limbs)).0,
-        ),
-      }
+      heap_rows!(@pow_decided $core, $zero, $build, $signed, true, self, exp, bits, token)
     }
 
     #[inline]
@@ -1906,62 +1782,8 @@ macro_rules! heap_rows {
         }
         return Self::new(value);
       });
-      match L::decide_power::<N, $signed>(self.borrow(), exp, bits) {
-        PowerDecision::Zero => $zero(),
-        PowerDecision::One => <Self as $core>::one_value(Token::new()),
-        PowerDecision::CopyBase => <Self as $core>::from_inline(self.borrow(), Token::new()),
-        PowerDecision::Min => <Self as $core>::bound_bits(bits, false, Token::new()),
-        PowerDecision::PowerOfTwo(bit) => {
-          $build(L::ZERO, |out| {
-            <[L; N]>::set_bit_assign(out, bit, true, bits, $signed);
-          })
-          .0
-        }
-        PowerDecision::NegPowerOfTwo(bit) => {
-          $build(L::ZERO, |out| {
-            <[L; N]>::set_bit_assign(out, bit, true, bits, true);
-            L::negate_in_place(out);
-          })
-          .0
-        }
-        PowerDecision::Fits => {
-          $build(L::ZERO, |out| {
-            let overflow = <[L; N]>::power_into_at::<$signed>(
-              out,
-              self.borrow(),
-              exp,
-              bits,
-              false,
-              token.place(),
-            );
-            debug_assert!(!overflow);
-          })
-          .0
-        }
-        PowerDecision::Overflows => {
-          crate::integer::arithmetic::overflow::forward_pow();
-          $build(L::ZERO, |out| {
-            <[L; N]>::power_into_at::<$signed>(
-              out,
-              self.borrow(),
-              exp,
-              bits,
-              false,
-              token.place(),
-            );
-          })
-          .0
-        }
-        PowerDecision::Open => L::open_power_at_with::<N, $signed, _>(
-          self.borrow(),
-          exp,
-          bits,
-          false,
-          token.place(),
-          |limbs| $build(L::ZERO, |out| out.copy_from_slice(limbs)).0,
-        )
-        .expect("forwarded power always produces a value"),
-      }
+      heap_rows!(@pow_decided $core, $zero, $build, $signed, false, self, exp, bits, token)
+        .expect("forwarded power always produces a value")
     }
 
     #[inline]
@@ -2251,7 +2073,7 @@ macro_rules! heap_rows {
       crate::int::float::check_range(rounded, bits, $signed)?;
       Ok(
         $build(L::ZERO, |out| {
-          <[L; N]>::place_u64_into(out, rounded, $signed)
+          <[L; N]>::place_u64_into::<true>(out, rounded, $signed)
         })
         .0,
       )
@@ -2265,7 +2087,7 @@ macro_rules! heap_rows {
     #[inline]
     fn place_wide(rounded: Rounded<u128>, _: Token) -> Self {
       $build(L::ZERO, |out| {
-        <[L; N]>::place_wide_into(out, rounded, $signed)
+        <[L; N]>::place_wide_into::<true>(out, rounded, $signed)
       })
       .0
     }
@@ -2342,6 +2164,132 @@ macro_rules! heap_rows {
         L::from_words_filled_into(out, word, count, fill_ones, bits, $signed)
       })
       .0
+    }
+  };
+  (
+    @mul_decided $core:ident, $zero:ident, $build:ident, $signed:literal, $checked:literal,
+    $this:expr, $rhs:expr, $bits:expr, $token:expr
+  ) => {
+    match L::decide_product::<N, $signed>($this.borrow(), $rhs.borrow(), $bits) {
+      ProductDecision::Zero => Some($zero()),
+      ProductDecision::Min => Some(<Self as $core>::bound_bits($bits, false, Token::new())),
+      ProductDecision::Fits => Some(
+        $build(L::ZERO, |out| {
+          let overflow = <[L; N]>::product_into_at::<$signed>(
+            out,
+            $this.borrow(),
+            $rhs.borrow(),
+            $bits,
+            false,
+            $token.place(),
+          );
+          debug_assert!(!overflow);
+        })
+        .0,
+      ),
+      ProductDecision::Overflows => {
+        if const { $checked } {
+          None
+        } else {
+          crate::integer::arithmetic::overflow::forward_mul();
+          Some(
+            $build(L::ZERO, |out| {
+              <[L; N]>::product_into_at::<$signed>(
+                out,
+                $this.borrow(),
+                $rhs.borrow(),
+                $bits,
+                false,
+                $token.place(),
+              );
+            })
+            .0,
+          )
+        }
+      }
+      ProductDecision::Open => L::open_product_at_with::<N, $signed, _>(
+        $this.borrow(),
+        $rhs.borrow(),
+        $bits,
+        $checked,
+        $token.place(),
+        |limbs, needs_finish, negative| {
+          $build(L::ZERO, |out| {
+            if needs_finish {
+              L::finish_region_into::<N, $signed>(out, limbs, negative, $bits);
+            } else {
+              out[..limbs.len()].copy_from_slice(limbs);
+            }
+          })
+          .0
+        },
+      ),
+    }
+  };
+  (
+    @pow_decided $core:ident, $zero:ident, $build:ident, $signed:literal, $checked:literal,
+    $this:expr, $exp:expr, $bits:expr, $token:expr
+  ) => {
+    match L::decide_power::<N, $signed>($this.borrow(), $exp, $bits) {
+      PowerDecision::Zero => Some($zero()),
+      PowerDecision::One => Some(<Self as $core>::one_value(Token::new())),
+      PowerDecision::CopyBase => Some(<Self as $core>::from_inline($this.borrow(), Token::new())),
+      PowerDecision::Min => Some(<Self as $core>::bound_bits($bits, false, Token::new())),
+      PowerDecision::PowerOfTwo(bit) => Some(
+        $build(L::ZERO, |out| {
+          <[L; N]>::set_bit_assign(out, bit, true, $bits, $signed);
+        })
+        .0,
+      ),
+      PowerDecision::NegPowerOfTwo(bit) => Some(
+        $build(L::ZERO, |out| {
+          <[L; N]>::set_bit_assign(out, bit, true, $bits, true);
+          L::negate_in_place(out);
+        })
+        .0,
+      ),
+      PowerDecision::Fits => Some(
+        $build(L::ZERO, |out| {
+          let overflow = <[L; N]>::power_into_at::<$signed>(
+            out,
+            $this.borrow(),
+            $exp,
+            $bits,
+            false,
+            $token.place(),
+          );
+          debug_assert!(!overflow);
+        })
+        .0,
+      ),
+      PowerDecision::Overflows => {
+        if const { $checked } {
+          None
+        } else {
+          crate::integer::arithmetic::overflow::forward_pow();
+          Some(
+            $build(L::ZERO, |out| {
+              <[L; N]>::power_into_at::<$signed>(
+                out,
+                $this.borrow(),
+                $exp,
+                $bits,
+                false,
+                $token.place(),
+              );
+            })
+            .0,
+          )
+        }
+      }
+      PowerDecision::Open => L::open_power_at_with::<N, $signed, _>(
+        $this.borrow(),
+        $exp,
+        $bits,
+        $checked,
+        $token.place(),
+        |limbs| $build(L::ZERO, |out| out.copy_from_slice(limbs)).0,
+      ),
     }
   };
 }
@@ -2583,7 +2531,8 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::inv_ring_row_into::<true>(out, self.borrow(), bits, token.place());
+          let done = <[L; N]>::inv_ring_row_into::<true>(out, self.borrow(), bits, token.place());
+          debug_assert!(done);
         })
         .0)
       }
@@ -2612,14 +2561,16 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::mul_redc_row_into::<true>(
+          let done = <[L; N]>::mul_redc_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
-            (inv, bits),
+            inv,
+            bits,
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -2646,13 +2597,15 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::square_redc_row_into::<true>(
+          let done = <[L; N]>::square_redc_row_into::<true>(
             out,
             self.borrow(),
             modulus.borrow(),
-            (inv, bits),
+            inv,
+            bits,
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -2672,13 +2625,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::add_mod_row_into::<true>(
+          let done = <[L; N]>::add_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -2698,13 +2652,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::sub_mod_row_into::<true>(
+          let done = <[L; N]>::sub_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -2724,13 +2679,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::mul_mod_row_into::<true>(
+          let done = <[L; N]>::mul_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -2745,7 +2701,9 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::neg_mod_row_into::<true>(out, self.borrow(), modulus.borrow(), token.place());
+          let done =
+            <[L; N]>::neg_mod_row_into::<true>(out, self.borrow(), modulus.borrow(), token.place());
+          debug_assert!(done);
         })
         .0)
       }
@@ -2765,13 +2723,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::pow_mod_row_into::<true>(
+          let done = <[L; N]>::pow_mod_row_into::<true>(
             out,
             self.borrow(),
             exp.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -3297,13 +3256,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::signed_add_mod_row_into::<true>(
+          let done = <[L; N]>::signed_add_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -3323,13 +3283,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::signed_sub_mod_row_into::<true>(
+          let done = <[L; N]>::signed_sub_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -3349,13 +3310,14 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::signed_mul_mod_row_into::<true>(
+          let done = <[L; N]>::signed_mul_mod_row_into::<true>(
             out,
             self.borrow(),
             rhs.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }
@@ -3370,12 +3332,13 @@ macro_rules! heap_storage {
           return None;
         }
         Some($build(L::ZERO, |out| {
-          <[L; N]>::signed_neg_mod_row_into::<true>(
+          let done = <[L; N]>::signed_neg_mod_row_into::<true>(
             out,
             self.borrow(),
             modulus.borrow(),
             token.place(),
           );
+          debug_assert!(done);
         })
         .0)
       }

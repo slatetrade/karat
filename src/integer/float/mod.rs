@@ -90,18 +90,30 @@ pub(super) const fn f32_of(bits: u64) -> f32 {
 // so the methods are written here once for every storage.
 macro_rules! float_methods {
   // The function `$f` of the layer of the sign of the storage.
-  (@layer [$group:ident, $layer:ident, &] $f:ident($($arg:expr),*)) => {
+  (@layer [$group:ident, $layer:ident, & $(, $n:ident)?] $f:ident($($arg:expr),*)) => {
     int::$group::$layer::$f($($arg),*)
   };
   (@layer [$layer:ident] $f:ident($($arg:expr),*)) => {
     int::$layer::$f($($arg),*)
   };
   // The function `$f` of that layer on the storage of `$value`.
-  (@own [$group:ident, $layer:ident, &] $f:ident($value:expr $(, $arg:expr)*)) => {
+  (@own [$group:ident, $layer:ident, & $(, $n:ident)?] $f:ident($value:expr $(, $arg:expr)*)) => {
     int::$group::$layer::$f(&$value.repr $(, $arg)*)
   };
   (@own [$layer:ident] $f:ident($value:expr $(, $arg:expr)*)) => {
     int::$layer::$f($value.repr $(, $arg)*)
+  };
+  // Places a wide rounded integer into the storage of the sign.
+  (@place_wide [unsigned, $layer:ident, &, $n:ident] $rounded:expr) => {{
+    let mut out = [0; $n];
+    int::unsigned::$layer::place_wide_into::<$n, true>(&mut out, $rounded, false);
+    out
+  }};
+  (@place_wide [signed, $layer:ident, &] $rounded:expr) => {
+    int::signed::$layer::place_wide($rounded)
+  };
+  (@place_wide [$layer:ident] $rounded:expr) => {
+    int::$layer::place_wide($rounded)
   };
   ($args:tt) => {
     /// The float of `parts` rounded to an integer with `mode`, or the error of a value outside the
@@ -395,7 +407,7 @@ macro_rules! float_methods {
       mode: $crate::RoundingMode,
     ) -> Result<Self, $crate::FromFloatError> {
       match float::round_f128::<Self>(value, mode) {
-        Ok(rounded) => Ok(Self::wrap(float_methods!(@layer $args place_wide(rounded)))),
+        Ok(rounded) => Ok(Self::wrap(float_methods!(@place_wide $args rounded))),
         Err(error) => Err(error),
       }
     }
@@ -411,7 +423,7 @@ macro_rules! float_methods {
       value: $crate::aliases::f128,
     ) -> Result<Self, $crate::FromFloatError> {
       match float::exact_f128::<Self>(value) {
-        Ok(rounded) => Ok(Self::wrap(float_methods!(@layer $args place_wide(rounded)))),
+        Ok(rounded) => Ok(Self::wrap(float_methods!(@place_wide $args rounded))),
         Err(error) => Err(error),
       }
     }

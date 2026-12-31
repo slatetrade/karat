@@ -286,6 +286,9 @@ macro_rules! work_shells {
     $(#[$into_meta:meta])*
     fn $into:ident;
 
+    $(#[$row_meta:meta])*
+    fn $row:ident $(($row_inline:ident))?;
+
     $(place: $place:ident,)?
     entry<const $n:ident: usize>($($param:ident: $param_ty:ty),* $(,)?) { $($entry:tt)* }
     write($($arg:ident: $arg_ty:ty),* $(,)?) {
@@ -299,18 +302,47 @@ macro_rules! work_shells {
     $(table: $table:ident,)?
     $(heap: { $($on_heap:tt)* },)?
   ) => {
+    $(#[$row_meta])*
+    #[inline$(($row_inline))?]
+    pub(crate) fn $row<const $n: usize, const ZEROED: bool>(
+      $out: &mut [Limb; $n],
+      $($param: $param_ty,)*
+      place: Work,
+    ) -> bool {
+      if !ZEROED {
+        $layer::clear($out);
+      }
+      $(let $place = place;)?
+      $($entry)*
+      $into($out, ($($arg,)*), place);
+      true
+    }
+
     $(#[$shell_meta])*
     pub(crate) const fn $shell<const $n: usize>($($param: $param_ty),*) -> Option<[Limb; $n]> {
-      $(let $place = Work::Stack;)?
-      $($entry)*
-      Some($shell::on_stack::<$n>(($($arg,)*)))
+      #[inline(always)]
+      const fn enter<const $n: usize>($out: &mut [Limb; $n], $($param: $param_ty),*) -> bool {
+        $(let $place = Work::Stack;)?
+        $($entry)*
+        $shell::on_stack_into::<$n>($out, ($($arg,)*));
+        true
+      }
+      let mut limbs = [0; $n];
+      if enter(&mut limbs, $($param),*) {
+        Some(limbs)
+      } else {
+        None
+      }
     }
 
     $(#[$at_meta])*
     pub(crate) fn $at<const $n: usize>($($param: $param_ty,)* place: Work) -> Option<[Limb; $n]> {
-      $(let $place = place;)?
-      $($entry)*
-      Some($shell::from_into::<$n>(($($arg,)*), place))
+      let mut limbs = [0; $n];
+      if $row::<$n, true>(&mut limbs, $($param,)* place) {
+        Some(limbs)
+      } else {
+        None
+      }
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -321,7 +353,7 @@ macro_rules! work_shells {
       $(#[$into_meta])*
       fn $into;
 
-      helpers: $into;
+      helpers: bounded;
 
       write<const $n: usize>($($arg: $arg_ty),*) {
         |$out, $work, $body_t| $body
@@ -520,31 +552,43 @@ macro_rules! work_shells {
     }
   };
   (@helpers [] $n:ident ($($arg_ty:ty,)*)) => {};
-  (@helpers [$helper_into:ident] $n:ident ($($arg_ty:ty,)*)) => {
-    /// The body on the stack, returning a fresh array.
-    pub(super) const fn on_stack<const $n: usize>(args: ($($arg_ty,)*)) -> [Limb; $n] {
-      let mut out = [0; $n];
-      on_stack_into::<$n>(&mut out, args);
-      out
-    }
-
-    /// The body with working space placed according to `place`, returning a fresh array.
-    #[inline(never)]
-    pub(super) fn from_into<const $n: usize>(
-      args: ($($arg_ty,)*),
-      place: Work,
-    ) -> [Limb; $n] {
-      let mut out = [0; $n];
-      $helper_into::<$n>(&mut out, args, place);
-      out
-    }
-
+  (@helpers [bounded] $n:ident ($($arg_ty:ty,)*)) => {
     #[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
     pub(super) const fn bounded<const $n: usize>(args: ($($arg_ty,)*)) -> [Limb; $n] {
       let mut out = [0; $n];
       bounded_into::<$n>(&mut out, args);
       out
     }
+  };
+}
+
+/// Dispatches a compile-time array count in `try_region_arrays` across every index of
+/// [`REGION_ARRAY_COUNTS`].
+#[cfg(all(
+  not(target_pointer_width = "16"),
+  any(
+    feature = "std",
+    feature = "alloc",
+    all(feature = "triomphe", target_has_atomic = "ptr")
+  )
+))]
+macro_rules! region_array_arms {
+  (
+    $counts:ident,
+    $n:ident,
+    $count:expr,
+    ($t:ident, $cap:ident, $state:ident, $body:ident),
+    $($i:literal),+ $(,)?
+  ) => {
+    const {
+      let indexes: &[usize] = &[$($i),+];
+      assert!(indexes.len() == $crate::int::limb_layer::REGION_ARRAY_COUNTS.len());
+    };
+    $(
+      if const { ($count) == $counts[$i] && arrays_fit_object($counts[$i], $n) } {
+        return Ok(region_arrays::<$n, { $counts[$i] }, _, _, _>($t, $cap, $state, $body));
+      }
+    )+
   };
 }
 
@@ -7515,84 +7559,14 @@ macro_rules! limb_layer {
       B: RegionBody<S, Out>,
     {
       const COUNTS: [usize; 15] = $crate::int::limb_layer::REGION_ARRAY_COUNTS;
-      if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[0]
-          && arrays_fit_object(COUNTS[0], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[0] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[1]
-          && arrays_fit_object(COUNTS[1], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[1] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[2]
-          && arrays_fit_object(COUNTS[2], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[2] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[3]
-          && arrays_fit_object(COUNTS[3], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[3] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[4]
-          && arrays_fit_object(COUNTS[4], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[4] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[5]
-          && arrays_fit_object(COUNTS[5], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[5] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[6]
-          && arrays_fit_object(COUNTS[6], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[6] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[7]
-          && arrays_fit_object(COUNTS[7], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[7] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[8]
-          && arrays_fit_object(COUNTS[8], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[8] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[9]
-          && arrays_fit_object(COUNTS[9], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[9] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[10]
-          && arrays_fit_object(COUNTS[10], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[10] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[11]
-          && arrays_fit_object(COUNTS[11], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[11] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[12]
-          && arrays_fit_object(COUNTS[12], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[12] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[13]
-          && arrays_fit_object(COUNTS[13], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[13] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[14]
-          && arrays_fit_object(COUNTS[14], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[14] }, _, _, _>(t, cap, state, body))
-      } else {
-        Err((state, body))
-      }
+      $crate::int::limb_layer::region_array_arms!(
+        COUNTS,
+        N,
+        if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS },
+        (t, cap, state, body),
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
+      );
+      Err((state, body))
     }
 
     /// Lends a zeroed working-space region for family `F` from `SPILL_LIMBS`, `WorkBuf`,
@@ -19547,6 +19521,7 @@ macro_rules! limb_layer {
 
     /// Writes the inverse of the odd `value` modulo `2^bits` into the zeroed `out`, with the
     /// scratch in `work`. Requires `1 <= bits <= B * N` and `value < 2^bits`.
+    #[inline]
     const fn inv_ring_into<const N: usize>(
       out: &mut [Limb; N],
       value: &[Limb; N],
@@ -19608,20 +19583,25 @@ macro_rules! limb_layer {
       /// Writes the inverse of the odd `value` modulo `2^bits` into the zeroed `out`.
       fn inv_ring_bits_into;
 
+      /// Writes the inverse of `value` modulo `2^bits` into `out` (already zeroed when `ZEROED`
+      /// holds), returning `false` if `value` is even.
+      fn inv_ring_row_into;
+
       entry<const N: usize>(value: &[Limb; N], bits: u32) {
         if bits == 0 {
-          return Some([0; N]);
+          return true;
         }
         let [low, ..] = value as &[Limb] else {
-          return None;
+          return false;
         };
         // An even value has no inverse modulo a power of two.
         if *low & 1 == 0 {
-          return None;
+          return false;
         }
         // Below the division by halves a width declares no working space.
         if const { N < THRESHOLDS.hensel_halves } {
-          return Some(inv_ring_in(value, bits, &mut [], PLAIN));
+          inv_ring_into(out, value, bits, &mut [], PLAIN);
+          return true;
         }
       }
       write(value: &[Limb; N], bits: u32) {
@@ -19636,33 +19616,6 @@ macro_rules! limb_layer {
       arrays: inv_ring_arrays => 3;
       single: inv_ring_in(value, bits, &mut [], PLAIN),
       budget: 0,
-    }
-
-    /// Writes the inverse of `value` modulo `2^bits` into `out` (already zeroed when `ZEROED`
-    /// holds). Requires `inv_ring_ready(value, bits)`.
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn inv_ring_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      value: &[Limb; N],
-      bits: u32,
-      place: Work,
-    ) {
-      if !ZEROED {
-        clear(out);
-      }
-      if bits == 0 {
-        return;
-      }
-      if const { N < THRESHOLDS.hensel_halves } {
-        inv_ring_into(out, value, bits, &mut [], PLAIN);
-        return;
-      }
-      inv_ring_bits_into(out, (value, bits), place);
     }
 
     /// `lhs * rhs / 2^bits` modulo `modulus` by CIOS when the operands fill fewer than `N` limbs.
@@ -19823,75 +19776,7 @@ macro_rules! limb_layer {
       out
     }
 
-    $crate::int::limb_layer::work_shells! {
-      in self;
-
-      /// `lhs * rhs / 2^bits` modulo `modulus`, Montgomery's product at the width `bits`, or `None`
-      /// if `inv` does not belong to `modulus`: if `bits == 0`, or if the lowest `min(64, bits)`
-      /// bits of `modulus * inv` are not all ones, as for every even modulus. The result is below
-      /// `modulus` when `lhs` is, and below `lhs` otherwise. Requires `bits <= B * N` and the
-      /// three values below `2^bits`.
-      const fn mul_redc_bits;
-
-      /// `lhs * rhs / 2^bits` modulo `modulus`, placing working space according to `place`.
-      /// Requires `bits <= B * N` and the three values below `2^bits`.
-      #[inline]
-      fn mul_redc_bits_at;
-
-      /// Writes `lhs * rhs / 2^bits` modulo `modulus` into the zeroed `out`.
-      fn mul_redc_bits_into;
-
-      entry<const N: usize>(
-        lhs: &[Limb; N],
-        rhs: &[Limb; N],
-        modulus: &[Limb; N],
-        inv: u64,
-        bits: u32,
-      ) {
-        if bits == 0 {
-          return None;
-        }
-        let [m0, ..] = modulus as &[Limb] else {
-          return None;
-        };
-        if !montgomery_inverse_matches(modulus, inv, bits) {
-          return None;
-        }
-        let (a, b) = (significant_limbs(lhs), significant_limbs(rhs));
-        if a == 0 || b == 0 {
-          return Some([0; N]);
-        }
-        let lens = (a, b, significant_limbs(modulus));
-        let reduction = (montgomery_limb_inverse(*m0, inv), bits);
-        // From the Karatsuba threshold the product of the significant limbs and the rows cost fewer
-        // limb products than CIOS, and below it a width declares no reduction buffer.
-        if const { N < THRESHOLDS.karatsuba } {
-          let len = larger(lens.0, lens.2);
-          return Some(mul_redc_cios(lhs, rhs, modulus, len, reduction));
-        }
-      }
-      write(
-        lhs: &[Limb; N],
-        rhs: &[Limb; N],
-        modulus: &[Limb; N],
-        lens: (usize, usize, usize),
-        reduction: (Limb, u32),
-      ) {
-        |out, work, t| mul_redc_into(out, (lhs, rhs, modulus), lens, reduction, work, t)
-      }
-      need: |t| mul_redc_need(lens.0, lens.1, lens.2, reduction.1, t),
-      bound: mul_redc_bound,
-      arrays: mul_redc_arrays => 5;
-      single: mul_redc_cios(lhs, rhs, modulus, larger(lens.0, lens.2), reduction),
-      budget: 0,
-    }
-
     /// Writes `lhs * rhs / 2^bits` modulo `modulus` by CIOS into `out` when `len < N`.
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
     #[inline(never)]
     const fn montgomery_cios_short<const N: usize>(
       out: &mut [Limb; N],
@@ -19911,44 +19796,76 @@ macro_rules! limb_layer {
       );
     }
 
-    /// Writes `lhs * rhs / 2^bits` modulo `modulus` into `out` (already zeroed when `ZEROED`
-    /// holds). Requires `montgomery_ready(modulus, inv, bits)`.
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn mul_redc_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      modulus: &[Limb; N],
-      (inv, bits): (u64, u32),
-      place: Work,
-    ) {
-      if !ZEROED {
-        clear(out);
-      }
-      let [m0, ..] = modulus as &[Limb] else {
-        return;
-      };
-      let (a, b) = (significant_limbs(lhs), significant_limbs(rhs));
-      if a == 0 || b == 0 {
-        return;
-      }
-      let lens = (a, b, significant_limbs(modulus));
-      let reduction = (montgomery_limb_inverse(*m0, inv), bits);
-      if const { N < THRESHOLDS.karatsuba } {
-        let len = larger(lens.0, lens.2);
-        if len == N {
-          montgomery_cios(out, lhs, rhs, modulus, reduction.0, reduction.1);
-        } else {
-          montgomery_cios_short(out, lhs, rhs, modulus, len, reduction);
+    $crate::int::limb_layer::work_shells! {
+      in self;
+
+      /// `lhs * rhs / 2^bits` modulo `modulus`, Montgomery's product at the width `bits`, or `None`
+      /// if `inv` does not belong to `modulus`: if `bits == 0`, or if the lowest `min(64, bits)`
+      /// bits of `modulus * inv` are not all ones, as for every even modulus. The result is below
+      /// `modulus` when `lhs` is, and below `lhs` otherwise. Requires `bits <= B * N` and the
+      /// three values below `2^bits`.
+      const fn mul_redc_bits;
+
+      /// `lhs * rhs / 2^bits` modulo `modulus`, placing working space according to `place`.
+      /// Requires `bits <= B * N` and the three values below `2^bits`.
+      #[inline]
+      fn mul_redc_bits_at;
+
+      /// Writes `lhs * rhs / 2^bits` modulo `modulus` into the zeroed `out`.
+      fn mul_redc_bits_into;
+
+      /// Writes `lhs * rhs / 2^bits` modulo `modulus` into `out` (already zeroed when `ZEROED`
+      /// holds), returning `false` if `inv` does not match `modulus`.
+      fn mul_redc_row_into(always);
+
+      entry<const N: usize>(
+        lhs: &[Limb; N],
+        rhs: &[Limb; N],
+        modulus: &[Limb; N],
+        inv: u64,
+        bits: u32,
+      ) {
+        if bits == 0 {
+          return false;
         }
-        return;
+        let [m0, ..] = modulus as &[Limb] else {
+          return false;
+        };
+        if !montgomery_inverse_matches(modulus, inv, bits) {
+          return false;
+        }
+        let (a, b) = (significant_limbs(lhs), significant_limbs(rhs));
+        if a == 0 || b == 0 {
+          return true;
+        }
+        let lens = (a, b, significant_limbs(modulus));
+        let reduction = (montgomery_limb_inverse(*m0, inv), bits);
+        // From the Karatsuba threshold the product of the significant limbs and the rows cost fewer
+        // limb products than CIOS, and below it a width declares no reduction buffer.
+        if const { N < THRESHOLDS.karatsuba } {
+          let len = larger(lens.0, lens.2);
+          if len == N {
+            montgomery_cios(out, lhs, rhs, modulus, reduction.0, reduction.1);
+          } else {
+            montgomery_cios_short(out, lhs, rhs, modulus, len, reduction);
+          }
+          return true;
+        }
       }
-      mul_redc_bits_into(out, (lhs, rhs, modulus, lens, reduction), place);
+      write(
+        lhs: &[Limb; N],
+        rhs: &[Limb; N],
+        modulus: &[Limb; N],
+        lens: (usize, usize, usize),
+        reduction: (Limb, u32),
+      ) {
+        |out, work, t| mul_redc_into(out, (lhs, rhs, modulus), lens, reduction, work, t)
+      }
+      need: |t| mul_redc_need(lens.0, lens.1, lens.2, reduction.1, t),
+      bound: mul_redc_bound,
+      arrays: mul_redc_arrays => 5;
+      single: mul_redc_cios(lhs, rhs, modulus, larger(lens.0, lens.2), reduction),
+      budget: 0,
     }
 
     /// Exact limbs of working space that `square_redc_in` uses for a nonzero operand of `a`
@@ -20070,19 +19987,23 @@ macro_rules! limb_layer {
       /// Writes `value * value / 2^bits` modulo `modulus` into the zeroed `out`.
       fn square_redc_bits_into;
 
+      /// Writes `value * value / 2^bits` modulo `modulus` into `out` (already zeroed when `ZEROED`
+      /// holds), returning `false` if `inv` does not match `modulus`.
+      fn square_redc_row_into;
+
       entry<const N: usize>(value: &[Limb; N], modulus: &[Limb; N], inv: u64, bits: u32) {
         if bits == 0 {
-          return None;
+          return false;
         }
         let [m0, ..] = modulus as &[Limb] else {
-          return None;
+          return false;
         };
         if !montgomery_inverse_matches(modulus, inv, bits) {
-          return None;
+          return false;
         }
         let a = significant_limbs(value);
         if a == 0 {
-          return Some([0; N]);
+          return true;
         }
         let lens = (a, significant_limbs(modulus));
         let reduction = (montgomery_limb_inverse(*m0, inv), bits);
@@ -20100,36 +20021,6 @@ macro_rules! limb_layer {
       arrays: square_redc_arrays => 2, 5;
       single: square_redc_plain(value, modulus, lens, reduction),
       budget: 2,
-    }
-
-    /// Writes `value * value / 2^bits` modulo `modulus` into `out` (already zeroed when `ZEROED`
-    /// holds). Requires `montgomery_ready(modulus, inv, bits)`.
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn square_redc_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      value: &[Limb; N],
-      modulus: &[Limb; N],
-      (inv, bits): (u64, u32),
-      place: Work,
-    ) {
-      if !ZEROED {
-        clear(out);
-      }
-      let [m0, ..] = modulus as &[Limb] else {
-        return;
-      };
-      let a = significant_limbs(value);
-      if a == 0 {
-        return;
-      }
-      let lens = (a, significant_limbs(modulus));
-      let reduction = (montgomery_limb_inverse(*m0, inv), bits);
-      square_redc_bits_into(out, (value, modulus, lens, reduction), place);
     }
 
     /// The value of a trimmed slice, or, where `SIGNED`, the magnitude of an integer in two's
@@ -21300,20 +21191,27 @@ macro_rules! limb_layer {
       /// Writes `lhs * rhs` modulo `modulus` into the zeroed `out`.
       fn mul_mod_into_at;
 
+      /// Writes `lhs * rhs` modulo `modulus` into `out` (already zeroed when `ZEROED` holds),
+      /// returning `false` if `modulus` is zero.
+      fn mul_mod_row_into;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
-          return None;
+          return false;
         }
         if modulus.is_one() {
-          return Some([0; N]);
+          return true;
         }
         let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
         if lhs.is_zero() || rhs.is_zero() {
-          return Some([0; N]);
+          return true;
         }
         if modulus.len() == 1 {
-          return Some(mul_mod_one_limb(lhs, rhs, modulus.limb(0)));
+          if let [low, ..] = out as &mut [Limb] {
+            *low = mul_mod_one_limb_val(lhs, rhs, modulus.limb(0));
+          }
+          return true;
         }
       }
       write(
@@ -21327,41 +21225,6 @@ macro_rules! limb_layer {
       bound: mul_mod_bound,
       arrays: mul_mod_arrays => 2, 4, 5, 7;
       single: mul_mod_single_arrays(lhs, rhs, modulus),
-    }
-
-    /// Writes `lhs * rhs` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
-    /// holds).
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn mul_mod_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      modulus: &[Limb; N],
-      place: Work,
-    ) {
-      if !ZEROED {
-        clear(out);
-      }
-      let modulus = mag_slice(modulus);
-      if modulus.is_one() {
-        return;
-      }
-      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
-      if lhs.is_zero() || rhs.is_zero() {
-        return;
-      }
-      if modulus.len() == 1 {
-        if let [low, ..] = out as &mut [Limb] {
-          *low = mul_mod_one_limb_val(lhs, rhs, modulus.limb(0));
-        }
-        return;
-      }
-      mul_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     /// Exact limbs of working space that `add_sub_mod_in` uses for `lhs`, `rhs` and the nonzero
@@ -21558,18 +21421,6 @@ macro_rules! limb_layer {
       }
     }
 
-    /// `add_sub_short_into` in an array of the storage.
-    pub(crate) const fn add_sub_mod_short<const N: usize, const SIGNED: bool, const SUB: bool>(
-      lhs: MagSlice<'_, SIGNED>,
-      rhs: MagSlice<'_, SIGNED>,
-      modulus: MagSlice<'_, SIGNED>,
-    ) -> [Limb; N] {
-      let mut out = [0; N];
-      let out_mn = out.split_at_mut(modulus.len()).0;
-      add_sub_short_into::<SIGNED, SUB>(out_mn, lhs, rhs, modulus);
-      out
-    }
-
     /// `lhs + rhs`, or `lhs - rhs` where `SUB`, modulo `modulus`, into `out`, of as many limbs,
     /// when `add_mod_need` is positive, computed in `work` of at least that many limbs.
     pub(crate) const fn add_sub_into<const SIGNED: bool, const SUB: bool>(
@@ -21666,14 +21517,19 @@ macro_rules! limb_layer {
       /// Writes `lhs + rhs` modulo `modulus` into the zeroed `out`.
       fn add_mod_into_at;
 
+      /// Writes `lhs + rhs` modulo `modulus` into `out` (already zeroed when `ZEROED` holds),
+      /// returning `false` if `modulus` is zero.
+      fn add_mod_row_into;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
-          return None;
+          return false;
         }
         let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
         if add_mod_need(lhs, rhs, modulus, THRESHOLDS) == 0 {
-          return Some(add_sub_mod_short::<N, false, false>(lhs, rhs, modulus));
+          add_sub_short_into::<false, false>(out.split_at_mut(modulus.len()).0, lhs, rhs, modulus);
+          return true;
         }
       }
       write(
@@ -21696,33 +21552,6 @@ macro_rules! limb_layer {
       single: add_sub_mod_single_arrays::<N, false, false>(lhs, rhs, modulus),
     }
 
-    /// Writes `lhs + rhs` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
-    /// holds).
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn add_mod_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      modulus: &[Limb; N],
-      place: Work,
-    ) {
-      if !ZEROED {
-        clear(out);
-      }
-      let modulus = mag_slice(modulus);
-      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
-      if add_mod_need(lhs, rhs, modulus, THRESHOLDS) == 0 {
-        add_sub_short_into::<false, false>(out.split_at_mut(modulus.len()).0, lhs, rhs, modulus);
-        return;
-      }
-      add_mod_into_at(out, (lhs, rhs, modulus), place);
-    }
-
     $crate::int::limb_layer::work_shells! {
       in self;
 
@@ -21735,14 +21564,19 @@ macro_rules! limb_layer {
       /// Writes `lhs - rhs` modulo `modulus` into the zeroed `out`.
       fn sub_mod_into_at;
 
+      /// Writes `lhs - rhs` modulo `modulus` into `out` (already zeroed when `ZEROED` holds),
+      /// returning `false` if `modulus` is zero.
+      fn sub_mod_row_into;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
-          return None;
+          return false;
         }
         let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
         if add_mod_need(lhs, rhs, modulus, THRESHOLDS) == 0 {
-          return Some(add_sub_mod_short::<N, false, true>(lhs, rhs, modulus));
+          add_sub_short_into::<false, true>(out.split_at_mut(modulus.len()).0, lhs, rhs, modulus);
+          return true;
         }
       }
       write(
@@ -21763,33 +21597,6 @@ macro_rules! limb_layer {
       bound: add_mod_bound,
       arrays: add_mod_arrays => 4, 5;
       single: add_sub_mod_single_arrays::<N, false, true>(lhs, rhs, modulus),
-    }
-
-    /// Writes `lhs - rhs` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
-    /// holds).
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn sub_mod_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      modulus: &[Limb; N],
-      place: Work,
-    ) {
-      if !ZEROED {
-        clear(out);
-      }
-      let modulus = mag_slice(modulus);
-      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
-      if add_mod_need(lhs, rhs, modulus, THRESHOLDS) == 0 {
-        add_sub_short_into::<false, true>(out.split_at_mut(modulus.len()).0, lhs, rhs, modulus);
-        return;
-      }
-      sub_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     /// Closed-form bound on `neg_mod`'s working space for any operands of a storage of `n` limbs:
@@ -21840,6 +21647,7 @@ macro_rules! limb_layer {
 
     /// `-value` modulo the nonzero `modulus`, computed in the array that it returns and, where
     /// `rem_takes_work` holds, in `work` of at least `residue_need(value, modulus, t)` limbs.
+    #[cfg(test)]
     pub(crate) const fn neg_mod_in<const N: usize, const SIGNED: bool>(
       value: MagSlice<'_, SIGNED>,
       modulus: MagSlice<'_, SIGNED>,
@@ -21877,14 +21685,25 @@ macro_rules! limb_layer {
       /// Writes `-value` modulo `modulus` into the zeroed `out`.
       fn neg_mod_into_at;
 
+      /// Writes `-value` modulo `modulus` into `out` (already zeroed when `ZEROED` holds),
+      /// returning `false` if `modulus` is zero.
+      fn neg_mod_row_into;
+
       entry<const N: usize>(value: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
-          return None;
+          return false;
         }
         let value = mag_slice(value);
         if !rem_takes_work(value, modulus) {
-          return Some(neg_mod_in(value, modulus, &mut [], THRESHOLDS));
+          neg_mod_into(
+            out.split_at_mut(modulus.len()).0,
+            value,
+            modulus,
+            &mut [],
+            THRESHOLDS,
+          );
+          return true;
         }
       }
       write(value: MagSlice<'_, false>, modulus: MagSlice<'_, false>) {
@@ -21894,38 +21713,6 @@ macro_rules! limb_layer {
       bound: neg_mod_bound,
       arrays: neg_mod_arrays => 3, 4;
       single: neg_mod_single_arrays(value, modulus),
-    }
-
-    /// Writes `-value` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
-    /// holds).
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn neg_mod_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      value: &[Limb; N],
-      modulus: &[Limb; N],
-      place: Work,
-    ) {
-      if !ZEROED {
-        clear(out);
-      }
-      let modulus = mag_slice(modulus);
-      let value = mag_slice(value);
-      if !rem_takes_work(value, modulus) {
-        neg_mod_into(
-          out.split_at_mut(modulus.len()).0,
-          value,
-          modulus,
-          &mut [],
-          THRESHOLDS,
-        );
-        return;
-      }
-      neg_mod_into_at(out, (value, modulus), place);
     }
 
     /// The inverse of `v`, or of `-v` where `negative`, modulo `m` (`m >= 2`) in `u128`, without
@@ -23469,32 +23256,46 @@ macro_rules! limb_layer {
       /// Writes `base^exp` modulo `modulus` into the zeroed `out`.
       fn pow_mod_into_at;
 
+      /// Writes `base^exp` modulo `modulus` into `out` (already zeroed when `ZEROED` holds),
+      /// returning `false` if `modulus` is zero.
+      fn pow_mod_row_into;
+
       place: pow_place,
       entry<const N: usize>(base: &[Limb; N], exp: &[Limb; N], modulus: &[Limb; N]) {
         let (base_raw, mod_raw) = (base, modulus);
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
-          return None;
+          return false;
         }
         if modulus.is_one() {
-          return Some([0; N]);
+          return true;
         }
         let exp = mag_slice(exp);
         if exp.is_zero() {
-          return Some(one());
+          if let [low, ..] = out as &mut [Limb] {
+            *low = 1;
+          }
+          return true;
         }
         let base = mag_slice(base);
         if base.is_zero() {
-          return Some([0; N]);
+          return true;
         }
         if base.is_one() {
-          return Some(one());
+          if let [low, ..] = out as &mut [Limb] {
+            *low = 1;
+          }
+          return true;
         }
         if exp.is_one() && !rem_takes_work(base, modulus) {
-          let mut out = [0; N];
-          let out_mn = out.split_at_mut(modulus.len()).0;
-          residue_into(out_mn, base, modulus, &mut [], THRESHOLDS);
-          return Some(out);
+          residue_into(
+            out.split_at_mut(modulus.len()).0,
+            base,
+            modulus,
+            &mut [],
+            THRESHOLDS,
+          );
+          return true;
         }
         #[cfg(not(target_pointer_width = "16"))]
         if const { N > 0 && N * LIMB_BYTES <= 128 }
@@ -23503,7 +23304,8 @@ macro_rules! limb_layer {
           && modulus.limb(0) & 1 == 1
           && exp.bit_length() >= FIXED_POWER_MIN_BITS
         {
-          return Some(power_fixed(base_raw, exp, mod_raw));
+          *out = power_fixed(base_raw, exp, mod_raw);
+          return true;
         }
         #[cfg(target_pointer_width = "16")]
         let _ = (base_raw, mod_raw, pow_place);
@@ -23534,73 +23336,6 @@ macro_rules! limb_layer {
       single: pow_mod_single_arrays(base, exp, modulus),
       table: cap,
       heap: { let cap = const { heap_table_limbs($crate::TABLE_BUDGET) }; },
-    }
-
-    /// Writes `base^exp` modulo the nonzero `modulus` into `out` (already zeroed when `ZEROED`
-    /// holds).
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn pow_mod_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      base: &[Limb; N],
-      exp: &[Limb; N],
-      modulus: &[Limb; N],
-      place: Work,
-    ) {
-      if !ZEROED {
-        clear(out);
-      }
-      let (base_raw, mod_raw) = (base, modulus);
-      let modulus = mag_slice(modulus);
-      if modulus.is_one() {
-        return;
-      }
-      let exp = mag_slice(exp);
-      if exp.is_zero() {
-        if let [low, ..] = out as &mut [Limb] {
-          *low = 1;
-        }
-        return;
-      }
-      let base = mag_slice(base);
-      if base.is_zero() {
-        return;
-      }
-      if base.is_one() {
-        if let [low, ..] = out as &mut [Limb] {
-          *low = 1;
-        }
-        return;
-      }
-      if exp.is_one() && !rem_takes_work(base, modulus) {
-        residue_into(
-          out.split_at_mut(modulus.len()).0,
-          base,
-          modulus,
-          &mut [],
-          THRESHOLDS,
-        );
-        return;
-      }
-      #[cfg(not(target_pointer_width = "16"))]
-      if const { N > 0 && N * LIMB_BYTES <= 128 }
-        && uses_fixed_power::<N>(place)
-        && modulus.len() == N
-        && modulus.limb(0) & 1 == 1
-        && exp.bit_length() >= FIXED_POWER_MIN_BITS
-      {
-        *out = power_fixed(base_raw, exp, mod_raw);
-        return;
-      }
-      #[cfg(target_pointer_width = "16")]
-      let _ = (base_raw, mod_raw);
-      let t_bits = slice_trailing_zeros(modulus.limbs);
-      let cap = const { table_arrays(N).saturating_mul(N) };
-      pow_mod_into_at(out, (base, exp, modulus, t_bits, cap), place);
     }
 
     /// Zero-extends or truncates `value` to `M` limbs.
@@ -23861,37 +23596,39 @@ macro_rules! limb_layer {
       }
     }
 
-    /// Writes the integer of `rounded` (a 64-bit significand) into `out`, in two's complement if
-    /// `signed`, overwriting every limb. Requires the value to be in the range of `B * N` bits.
-    #[cfg(any(
-      all(test, not(any(karat_test_integers, karat_test_floats))),
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
+    /// Writes the integer of `rounded` (a 64-bit significand) into `out` (already zeroed when
+    /// `ZEROED` holds), in two's complement if `signed`. Requires the value to be in the range of
+    /// `B * N` bits.
     #[inline]
-    pub(crate) const fn place_u64_into<const N: usize>(
+    pub(crate) const fn place_u64_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
       rounded: Rounded,
       signed: bool,
     ) {
       if rounded.significand == 0 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         return;
       }
       let whole = rounded.shift / Limb::BITS;
       if whole as u64 >= N as u64 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         debug_assert!(false, "the integer passes the limbs");
         return;
       }
-      let start = whole as usize;
-      let offset = rounded.shift % Limb::BITS;
-      let neg = signed && rounded.negative;
-      // For arrays up to 1024 bits, zero-fill, place the 64-bit significand directly (at most two
-      // limbs when `Limb` is 64 or 128 bits), then negate in place if signed and negative.
+      // For arrays up to 1024 bits, zero-fill when needed, place the 64-bit significand directly
+      // (at most two limbs when `Limb` is 64 or 128 bits), then negate in place if signed and
+      // negative.
       if const { N <= (1024 / Limb::BITS) as usize } {
-        clear(out);
+        let start = whole as usize;
+        let offset = rounded.shift % Limb::BITS;
+        let neg = signed && rounded.negative;
+        if !ZEROED {
+          clear(out);
+        }
         if const { Limb::BITS >= 64 } {
           let sig = rounded.significand as Limb;
           out[start] = sig << offset;
@@ -23920,179 +23657,48 @@ macro_rules! limb_layer {
         }
         return;
       }
-      let mut i = 0;
-      while i < start {
-        out[i] = 0;
-        i += 1;
-      }
-      let mut carry = true;
-      if const { Limb::BITS >= 64 } {
-        let sig = rounded.significand as Limb;
-        let low = sig << offset;
-        if neg {
-          let (negated, overflow) = (!low).overflowing_add(carry as Limb);
-          out[i] = negated;
-          carry = overflow;
-        } else {
-          out[i] = low;
-        }
-        i += 1;
-        if offset != 0 {
-          let high = sig >> (Limb::BITS - offset);
-          if i < N {
-            if neg {
-              let (negated, overflow) = (!high).overflowing_add(carry as Limb);
-              out[i] = negated;
-              carry = overflow;
-            } else {
-              out[i] = high;
-            }
-            i += 1;
-          } else {
-            debug_assert!(high == 0, "the integer passes the limbs");
-          }
-        }
-      } else {
-        let mut rest = rounded.significand;
-        let mut off = offset;
-        while rest != 0 && i < N {
-          let word = (rest as Limb) << off;
-          if neg {
-            let (negated, overflow) = (!word).overflowing_add(carry as Limb);
-            out[i] = negated;
-            carry = overflow;
-          } else {
-            out[i] = word;
-          }
-          rest >>= Limb::BITS - off;
-          off = 0;
-          i += 1;
-        }
-        debug_assert!(rest == 0, "the integer passes the limbs");
-      }
-      let tail = if neg && !carry { Limb::MAX } else { 0 };
-      while i < N {
-        out[i] = tail;
-        i += 1;
-      }
+      place_wide_into::<N, ZEROED>(
+        out,
+        Rounded {
+          negative: rounded.negative,
+          significand: rounded.significand as u128,
+          shift: rounded.shift,
+        },
+        signed,
+      );
     }
 
-    /// The integer of `rounded` (a 64-bit significand), in two's complement if `signed`. Requires
-    /// the value to be in the range of `B * N` bits.
+    /// Writes the integer of `rounded` into `out` (already zeroed when `ZEROED` holds), in two's
+    /// complement if `signed`. Requires the value to be in the range of `B * N` bits.
     #[inline]
-    const fn place_u64<const N: usize>(rounded: Rounded, signed: bool) -> [Limb; N] {
-      let mut out = [0; N];
-      if rounded.significand != 0 {
-        let whole = rounded.shift / Limb::BITS;
-        if whole as u64 >= N as u64 {
-          debug_assert!(false, "the integer passes the limbs");
-        } else {
-          let start = whole as usize;
-          let offset = rounded.shift % Limb::BITS;
-          let neg = signed && rounded.negative;
-          if !neg || const { N <= (1024 / Limb::BITS) as usize } {
-            if const { Limb::BITS >= 64 } {
-              let sig = rounded.significand as Limb;
-              out[start] = sig << offset;
-              if offset != 0 {
-                let high = sig >> (Limb::BITS - offset);
-                if start + 1 < N {
-                  out[start + 1] = high;
-                } else {
-                  debug_assert!(high == 0, "the integer passes the limbs");
-                }
-              }
-            } else {
-              let mut i = start;
-              let mut rest = rounded.significand;
-              let mut off = offset;
-              while rest != 0 && i < N {
-                out[i] = (rest as Limb) << off;
-                rest >>= Limb::BITS - off;
-                off = 0;
-                i += 1;
-              }
-              debug_assert!(rest == 0, "the integer passes the limbs");
-            }
-            if neg {
-              neg_assign(&mut out);
-            }
-          } else {
-            let mut i = start;
-            let mut carry = true;
-            if const { Limb::BITS >= 64 } {
-              let sig = rounded.significand as Limb;
-              let (negated, overflow) = (!(sig << offset)).overflowing_add(carry as Limb);
-              out[i] = negated;
-              carry = overflow;
-              i += 1;
-              if offset != 0 {
-                let high = sig >> (Limb::BITS - offset);
-                if i < N {
-                  let (negated, overflow) = (!high).overflowing_add(carry as Limb);
-                  out[i] = negated;
-                  carry = overflow;
-                  i += 1;
-                } else {
-                  debug_assert!(high == 0, "the integer passes the limbs");
-                }
-              }
-            } else {
-              let mut rest = rounded.significand;
-              let mut off = offset;
-              while rest != 0 && i < N {
-                let word = (rest as Limb) << off;
-                let (negated, overflow) = (!word).overflowing_add(carry as Limb);
-                out[i] = negated;
-                carry = overflow;
-                rest >>= Limb::BITS - off;
-                off = 0;
-                i += 1;
-              }
-              debug_assert!(rest == 0, "the integer passes the limbs");
-            }
-            if !carry {
-              while i < N {
-                out[i] = Limb::MAX;
-                i += 1;
-              }
-            }
-          }
-        }
-      }
-      out
-    }
-
-    /// Writes the integer of `rounded` into `out`, in two's complement if `signed`, overwriting
-    /// every limb. Requires the value to be in the range of `B * N` bits.
-    #[cfg(any(
-      all(test, not(any(karat_test_integers, karat_test_floats))),
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) const fn place_wide_into<const N: usize>(
+    pub(crate) const fn place_wide_into<const N: usize, const ZEROED: bool>(
       out: &mut [Limb; N],
       rounded: Rounded<u128>,
       signed: bool,
     ) {
       if rounded.significand == 0 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         return;
       }
       let whole = rounded.shift / Limb::BITS;
       if whole as u64 >= N as u64 {
-        clear(out);
+        if !ZEROED {
+          clear(out);
+        }
         debug_assert!(false, "the integer passes the limbs");
         return;
       }
       let start = whole as usize;
-      let mut i = 0;
-      while i < start {
-        out[i] = 0;
-        i += 1;
+      if !ZEROED {
+        let mut i = 0;
+        while i < start {
+          out[i] = 0;
+          i += 1;
+        }
       }
+      let mut i = start;
       let neg = signed && rounded.negative;
       let mut carry = true;
       let mut rest = rounded.significand;
@@ -24115,10 +23721,16 @@ macro_rules! limb_layer {
         i += 1;
       }
       debug_assert!(rest == 0, "the integer passes the limbs");
-      let tail = if neg && !carry { Limb::MAX } else { 0 };
-      while i < N {
-        out[i] = tail;
-        i += 1;
+      if neg && !carry {
+        while i < N {
+          out[i] = Limb::MAX;
+          i += 1;
+        }
+      } else if !ZEROED {
+        while i < N {
+          out[i] = 0;
+          i += 1;
+        }
       }
     }
 
@@ -24131,7 +23743,11 @@ macro_rules! limb_layer {
       bits: u32,
     ) -> Result<[Limb; N], FromFloatError> {
       match float::check_range(rounded, bits, false) {
-        Ok(()) => Ok(place_u64(rounded, false)),
+        Ok(()) => {
+          let mut out = [0; N];
+          place_u64_into::<N, true>(&mut out, rounded, false);
+          Ok(out)
+        }
         Err(error) => Err(error),
       }
     }
@@ -24144,76 +23760,13 @@ macro_rules! limb_layer {
       bits: u32,
     ) -> Result<[Limb; N], FromFloatError> {
       match float::check_range(rounded, bits, true) {
-        Ok(()) => Ok(place_u64(rounded, true)),
+        Ok(()) => {
+          let mut out = [0; N];
+          place_u64_into::<N, true>(&mut out, rounded, true);
+          Ok(out)
+        }
         Err(error) => Err(error),
       }
-    }
-
-    /// The integer of `rounded`. Requires it to be zero or positive, and below `2^(B * N)`.
-    #[inline]
-    pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
-      let mut limbs = [0; N];
-      if rounded.significand != 0 {
-        let whole = rounded.shift / Limb::BITS;
-        if whole as u64 >= N as u64 {
-          debug_assert!(false, "the integer passes the limbs");
-        } else {
-          let mut rest = rounded.significand;
-          let mut offset = rounded.shift % Limb::BITS;
-          let mut i = whole as usize;
-          while rest != 0 && i < N {
-            limbs[i] = (rest as Limb) << offset;
-            // The limb took the low `B - offset` bits, which can be all 128.
-            rest = match rest.checked_shr(Limb::BITS - offset) {
-              Some(rest) => rest,
-              None => 0,
-            };
-            offset = 0;
-            i += 1;
-          }
-          debug_assert!(rest == 0, "the integer passes the limbs");
-        }
-      }
-      limbs
-    }
-
-    /// The negative two's complement integer of `rounded`. Requires `rounded.negative` and the
-    /// value to be in the range of `B * N` bits.
-    #[inline]
-    pub(crate) const fn place_wide_negative<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
-      let mut out = [0; N];
-      if rounded.significand != 0 {
-        let whole = rounded.shift / Limb::BITS;
-        if whole as u64 >= N as u64 {
-          debug_assert!(false, "the integer passes the limbs");
-        } else {
-          let mut i = whole as usize;
-          let mut carry = true;
-          let mut rest = rounded.significand;
-          let mut offset = rounded.shift % Limb::BITS;
-          while rest != 0 && i < N {
-            let word = (rest as Limb) << offset;
-            let (negated, overflow) = (!word).overflowing_add(carry as Limb);
-            out[i] = negated;
-            carry = overflow;
-            // The limb took the low `B - offset` bits, which can be all 128.
-            rest = match rest.checked_shr(Limb::BITS - offset) {
-              Some(rest) => rest,
-              None => 0,
-            };
-            offset = 0;
-            i += 1;
-          }
-          debug_assert!(rest == 0, "the integer passes the limbs");
-          if !carry {
-            while i < N {
-              out[i] = Limb::MAX;
-              i += 1;
-            }
-          }
-        }
-      }
-      out
     }
 
     /// Writes the low `out.len()` bytes of `value` to `out`, least significant first, or most
@@ -25364,14 +24917,24 @@ macro_rules! limb_layer {
       /// Writes `lhs + rhs` modulo `|modulus|` into the zeroed `out`.
       fn add_mod_into_at;
 
+      /// Writes `lhs + rhs` modulo `|modulus|` into `out` (already zeroed when `ZEROED` holds),
+      /// returning `false` if `modulus` is zero.
+      fn signed_add_mod_row_into;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
-          return None;
+          return false;
         }
         let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
         if $unsigned::add_mod_need(lhs, rhs, modulus, $unsigned::THRESHOLDS) == 0 {
-          return Some($unsigned::add_sub_mod_short::<N, true, false>(lhs, rhs, modulus));
+          $unsigned::add_sub_short_into::<true, false>(
+            out.split_at_mut(modulus.len()).0,
+            lhs,
+            rhs,
+            modulus,
+          );
+          return true;
         }
       }
       write(
@@ -25394,38 +24957,6 @@ macro_rules! limb_layer {
       single: $unsigned::add_sub_mod_single_arrays::<N, true, false>(lhs, rhs, modulus),
     }
 
-    /// Writes `lhs + rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
-    /// holds).
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn signed_add_mod_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      modulus: &[Limb; N],
-      place: Work,
-    ) {
-      if !ZEROED {
-        $unsigned::clear(out);
-      }
-      let modulus = mag_slice(modulus);
-      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
-      if $unsigned::add_mod_need(lhs, rhs, modulus, $unsigned::THRESHOLDS) == 0 {
-        $unsigned::add_sub_short_into::<true, false>(
-          out.split_at_mut(modulus.len()).0,
-          lhs,
-          rhs,
-          modulus,
-        );
-        return;
-      }
-      add_mod_into_at(out, (lhs, rhs, modulus), place);
-    }
-
     $crate::int::limb_layer::work_shells! {
       in $unsigned;
 
@@ -25438,14 +24969,24 @@ macro_rules! limb_layer {
       /// Writes `lhs - rhs` modulo `|modulus|` into the zeroed `out`.
       fn sub_mod_into_at;
 
+      /// Writes `lhs - rhs` modulo `|modulus|` into `out` (already zeroed when `ZEROED` holds),
+      /// returning `false` if `modulus` is zero.
+      fn signed_sub_mod_row_into;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
-          return None;
+          return false;
         }
         let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
         if $unsigned::add_mod_need(lhs, rhs, modulus, $unsigned::THRESHOLDS) == 0 {
-          return Some($unsigned::add_sub_mod_short::<N, true, true>(lhs, rhs, modulus));
+          $unsigned::add_sub_short_into::<true, true>(
+            out.split_at_mut(modulus.len()).0,
+            lhs,
+            rhs,
+            modulus,
+          );
+          return true;
         }
       }
       write(
@@ -25468,38 +25009,6 @@ macro_rules! limb_layer {
       single: $unsigned::add_sub_mod_single_arrays::<N, true, true>(lhs, rhs, modulus),
     }
 
-    /// Writes `lhs - rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
-    /// holds).
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn signed_sub_mod_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      modulus: &[Limb; N],
-      place: Work,
-    ) {
-      if !ZEROED {
-        $unsigned::clear(out);
-      }
-      let modulus = mag_slice(modulus);
-      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
-      if $unsigned::add_mod_need(lhs, rhs, modulus, $unsigned::THRESHOLDS) == 0 {
-        $unsigned::add_sub_short_into::<true, true>(
-          out.split_at_mut(modulus.len()).0,
-          lhs,
-          rhs,
-          modulus,
-        );
-        return;
-      }
-      sub_mod_into_at(out, (lhs, rhs, modulus), place);
-    }
-
     $crate::int::limb_layer::work_shells! {
       in $unsigned;
 
@@ -25512,15 +25021,25 @@ macro_rules! limb_layer {
       /// Writes `-value` modulo `|modulus|` into the zeroed `out`.
       fn neg_mod_into_at;
 
+      /// Writes `-value` modulo `|modulus|` into `out` (already zeroed when `ZEROED` holds),
+      /// returning `false` if `modulus` is zero.
+      fn signed_neg_mod_row_into;
+
       entry<const N: usize>(value: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
-          return None;
+          return false;
         }
         let value = mag_slice(value);
         if !$unsigned::rem_takes_work(value, modulus) {
-          let t = $unsigned::THRESHOLDS;
-          return Some($unsigned::neg_mod_in(value, modulus, &mut [], t));
+          $unsigned::neg_mod_into(
+            out.split_at_mut(modulus.len()).0,
+            value,
+            modulus,
+            &mut [],
+            $unsigned::THRESHOLDS,
+          );
+          return true;
         }
       }
       write(
@@ -25541,37 +25060,6 @@ macro_rules! limb_layer {
       single: $unsigned::neg_mod_single_arrays(value, modulus),
     }
 
-    /// Writes `-value` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED` holds).
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn signed_neg_mod_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      value: &[Limb; N],
-      modulus: &[Limb; N],
-      place: Work,
-    ) {
-      if !ZEROED {
-        $unsigned::clear(out);
-      }
-      let modulus = mag_slice(modulus);
-      let value = mag_slice(value);
-      if !$unsigned::rem_takes_work(value, modulus) {
-        $unsigned::neg_mod_into(
-          out.split_at_mut(modulus.len()).0,
-          value,
-          modulus,
-          &mut [],
-          $unsigned::THRESHOLDS,
-        );
-        return;
-      }
-      neg_mod_into_at(out, (value, modulus), place);
-    }
-
     $crate::int::limb_layer::work_shells! {
       in $unsigned;
 
@@ -25584,20 +25072,27 @@ macro_rules! limb_layer {
       /// Writes `lhs * rhs` modulo `|modulus|` into the zeroed `out`.
       fn mul_mod_into_at;
 
+      /// Writes `lhs * rhs` modulo `|modulus|` into `out` (already zeroed when `ZEROED` holds),
+      /// returning `false` if `modulus` is zero.
+      fn signed_mul_mod_row_into;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
-          return None;
+          return false;
         }
         if modulus.is_one() {
-          return Some([0; N]);
+          return true;
         }
         let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
         if lhs.is_zero() || rhs.is_zero() {
-          return Some([0; N]);
+          return true;
         }
         if modulus.len() == 1 {
-          return Some($unsigned::mul_mod_one_limb(lhs, rhs, modulus.limb(0)));
+          if let [low, ..] = out as &mut [Limb] {
+            *low = $unsigned::mul_mod_one_limb_val(lhs, rhs, modulus.limb(0));
+          }
+          return true;
         }
       }
       write(
@@ -25618,41 +25113,6 @@ macro_rules! limb_layer {
       bound: $unsigned::mul_mod_bound,
       arrays: $unsigned::mul_mod_arrays => 2, 4, 5, 7;
       single: $unsigned::mul_mod_single_arrays(lhs, rhs, modulus),
-    }
-
-    /// Writes `lhs * rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
-    /// holds).
-    #[cfg(any(
-      feature = "std",
-      feature = "alloc",
-      all(feature = "triomphe", target_has_atomic = "ptr")
-    ))]
-    #[inline]
-    pub(crate) fn signed_mul_mod_row_into<const N: usize, const ZEROED: bool>(
-      out: &mut [Limb; N],
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      modulus: &[Limb; N],
-      place: Work,
-    ) {
-      if !ZEROED {
-        $unsigned::clear(out);
-      }
-      let modulus = mag_slice(modulus);
-      if modulus.is_one() {
-        return;
-      }
-      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
-      if lhs.is_zero() || rhs.is_zero() {
-        return;
-      }
-      if modulus.len() == 1 {
-        if let [low, ..] = out as &mut [Limb] {
-          *low = $unsigned::mul_mod_one_limb_val(lhs, rhs, modulus.limb(0));
-        }
-        return;
-      }
-      mul_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -26848,15 +26308,9 @@ macro_rules! limb_layer {
     /// Requires it to be in the range of `B * N` bits.
     #[inline]
     pub(crate) const fn place_wide<const N: usize>(rounded: Rounded<u128>) -> [Limb; N] {
-      if !rounded.negative || const { N <= (1024 / Limb::BITS) as usize } {
-        let mut out = $unsigned::place_wide(rounded);
-        if rounded.negative && rounded.significand != 0 {
-          $unsigned::neg_assign(&mut out);
-        }
-        out
-      } else {
-        $unsigned::place_wide_negative(rounded)
-      }
+      let mut out = [0; N];
+      $unsigned::place_wide_into::<N, true>(&mut out, rounded, true);
+      out
     }
 
     /// The integer in `bytes`, least significant byte first, or most significant first if
@@ -26980,6 +26434,15 @@ macro_rules! limb_layer {
 
 pub(crate) use division_rows;
 pub(crate) use limb_layer;
+#[cfg(all(
+  not(target_pointer_width = "16"),
+  any(
+    feature = "std",
+    feature = "alloc",
+    all(feature = "triomphe", target_has_atomic = "ptr")
+  )
+))]
+pub(crate) use region_array_arms;
 pub(crate) use work_shells;
 
 #[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]

@@ -1126,7 +1126,7 @@ fn modular_dirty_destinations() {
           assert!(inv_ring_ready(m, bits));
           let expected = inv_ring_bits(m, bits).unwrap();
           let mut out = dirty::<N>(first, second);
-          inv_ring_row_into::<N, false>(&mut out, m, bits, place);
+          assert!(inv_ring_row_into::<N, false>(&mut out, m, bits, place));
           assert_eq!(*out, expected);
         }
 
@@ -1151,52 +1151,64 @@ fn modular_dirty_destinations() {
         let inv64 = inv_ring_bits(&[mm[0]], 64).unwrap()[0].wrapping_neg();
         assert!(montgomery_ready(&mm, inv64, bits));
         let mut out = dirty::<N>(first, second);
-        mul_redc_row_into::<N, false>(&mut out, &ma, &mb, &mm, (inv64, bits), place);
+        assert!(mul_redc_row_into::<N, false>(
+          &mut out, &ma, &mb, &mm, inv64, bits, place
+        ));
         assert_eq!(*out, mul_redc_bits(&ma, &mb, &mm, inv64, bits).unwrap());
 
         let mut out = dirty::<N>(first, second);
-        square_redc_row_into::<N, false>(&mut out, &ma, &mm, (inv64, bits), place);
+        assert!(square_redc_row_into::<N, false>(
+          &mut out, &ma, &mm, inv64, bits, place
+        ));
         assert_eq!(*out, square_redc_bits(&ma, &mm, inv64, bits).unwrap());
 
         for m in [&mod_full_odd, &mod_full_even, &mod_short_odd, &mod_one] {
           let mut out = dirty::<N>(first, second);
-          add_mod_row_into::<N, false>(&mut out, &a, &b, m, place);
+          assert!(add_mod_row_into::<N, false>(&mut out, &a, &b, m, place));
           assert_eq!(*out, add_mod(&a, &b, m).unwrap());
 
           let mut out = dirty::<N>(first, second);
-          sub_mod_row_into::<N, false>(&mut out, &a, &b, m, place);
+          assert!(sub_mod_row_into::<N, false>(&mut out, &a, &b, m, place));
           assert_eq!(*out, sub_mod(&a, &b, m).unwrap());
 
           let mut out = dirty::<N>(first, second);
-          neg_mod_row_into::<N, false>(&mut out, &a, m, place);
+          assert!(neg_mod_row_into::<N, false>(&mut out, &a, m, place));
           assert_eq!(*out, neg_mod(&a, m).unwrap());
 
           let mut out = dirty::<N>(first, second);
-          mul_mod_row_into::<N, false>(&mut out, &a, &b, m, place);
+          assert!(mul_mod_row_into::<N, false>(&mut out, &a, &b, m, place));
           assert_eq!(*out, mul_mod(&a, &b, m).unwrap());
 
           for e in [&exp_zero, &exp_one, &exp_pos] {
             let mut out = dirty::<N>(first, second);
-            pow_mod_row_into::<N, false>(&mut out, &a, e, m, place);
+            assert!(pow_mod_row_into::<N, false>(&mut out, &a, e, m, place));
             assert_eq!(*out, pow_mod(&a, e, m).unwrap());
           }
         }
 
         for m in [&mod_full_odd, &mod_neg_odd, &mod_short_odd, &mod_one] {
           let mut out = dirty::<N>(first, second);
-          sb64::signed_add_mod_row_into::<N, false>(&mut out, &a_neg, &b_neg, m, place);
+          assert!(sb64::signed_add_mod_row_into::<N, false>(
+            &mut out, &a_neg, &b_neg, m, place
+          ));
           assert_eq!(*out, sb64::add_mod(&a_neg, &b_neg, m).unwrap());
 
           let mut out = dirty::<N>(first, second);
-          sb64::signed_sub_mod_row_into::<N, false>(&mut out, &a_neg, &b_neg, m, place);
+          assert!(sb64::signed_sub_mod_row_into::<N, false>(
+            &mut out, &a_neg, &b_neg, m, place
+          ));
           assert_eq!(*out, sb64::sub_mod(&a_neg, &b_neg, m).unwrap());
 
           let mut out = dirty::<N>(first, second);
-          sb64::signed_neg_mod_row_into::<N, false>(&mut out, &a_neg, m, place);
+          assert!(sb64::signed_neg_mod_row_into::<N, false>(
+            &mut out, &a_neg, m, place
+          ));
           assert_eq!(*out, sb64::neg_mod(&a_neg, m).unwrap());
 
           let mut out = dirty::<N>(first, second);
-          sb64::signed_mul_mod_row_into::<N, false>(&mut out, &a_neg, &b_neg, m, place);
+          assert!(sb64::signed_mul_mod_row_into::<N, false>(
+            &mut out, &a_neg, &b_neg, m, place
+          ));
           assert_eq!(*out, sb64::mul_mod(&a_neg, &b_neg, m).unwrap());
 
           for e in [&exp_zero, &exp_one, &exp_pos] {
