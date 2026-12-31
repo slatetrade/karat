@@ -295,8 +295,12 @@ fn decimals(module: &Bound<'_, PyModule>) -> PyResult<()> {
       "dyn_growing",
       |py, x| (x.to_string(), x.scale()).into_py_any(py),
       |raw| {
-        let text = raw.extract::<String>()?;
-        DynGrowing::parse(&text).map_err(|_| bad_sample())
+        let (text, scale) = raw.extract::<(String, i32)>()?;
+        let v = DynGrowing::parse(&text).map_err(|_| bad_sample())?;
+        if v.scale() != scale {
+          return Err(bad_sample());
+        }
+        Ok(v)
       },
     )?;
   }

@@ -460,7 +460,7 @@ def dynamic_decimals():
         with long_construction():
             long_val = D(long_text)
         same(k.read_dyn_growing(long_val), (long_text, 50))
-        writes(k.write_dyn_growing, long_val, long_text)
+        writes(k.write_dyn_growing, long_val, (long_text, 50))
         fails(NONFINITE, k.read_dyn_growing, D("NaN"))
         fails(DYN_SCALE, k.read_dyn_growing, D("1E+2147483649"))
 
