@@ -10,6 +10,11 @@
 //! - [`Scaled`]: the same, with any number of zeros after the `F` fraction digits,
 //!   `(\.[0-9]{1,F}0*)?`, plus `"x-rust-type": "karat::Scaled"` and `"x-karat-digits"`. The only
 //!   text that passes and does not read has more than 65535 fraction digits.
+//! - [`DynamicDecimal`](crate::DynamicDecimal) (including `GrowingDecimal`): `"type": "string"`
+//!   with a description and pattern matching every canonical `serde` (`Display`) string including
+//!   exponent notation (`^-?[0-9]+(\.[0-9]+)?(e-?[0-9]+)?$` for signed and growing rows, without
+//!   `-?` for unsigned rows), plus `"x-rust-type"` and `"x-karat-digits"`. Signed, unsigned, and
+//!   growing schemas carry distinct names and IDs.
 //! - [`FixedBits`], [`FixedBytes`], and [`FixedHash`]: `"type": "string"` matching `"^0x$"` at
 //!   zero bits or `"^0x[0-9a-fA-F]*$"`, whose first digits are bounded for a width that is no
 //!   multiple of 8, with exact `minLength` and `maxLength`.
@@ -28,6 +33,8 @@
 //! - [`RoundingMode`]: `"type": "string"` enum matching karat's lowercase `serde` variant names.
 
 extern crate alloc;
+
+mod dynamic;
 
 use self::alloc::{borrow::Cow, format};
 use ::schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};

@@ -18,7 +18,12 @@ use typenum::{And, Diff, Max, Maximum, Sum};
   feature = "rand"
 ))]
 pub(crate) use dynamic::FixedRow;
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rand"))]
+#[cfg(any(
+  feature = "borsh",
+  feature = "parity-scale-codec",
+  feature = "rand",
+  all(feature = "schemars", target_has_atomic = "ptr")
+))]
 pub(crate) use dynamic::Sealed as DynamicSealed;
 pub use dynamic::{
   ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,

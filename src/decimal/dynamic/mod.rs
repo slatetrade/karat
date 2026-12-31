@@ -16,7 +16,12 @@ pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
   feature = "rand"
 ))]
 pub(crate) use traits::sealed::FixedRow;
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rand"))]
+#[cfg(any(
+  feature = "borsh",
+  feature = "parity-scale-codec",
+  feature = "rand",
+  all(feature = "schemars", target_has_atomic = "ptr")
+))]
 pub(crate) use traits::sealed::Sealed;
 pub use traits::{ConstVariableScale, VariableScale};
 
