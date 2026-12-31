@@ -8,10 +8,9 @@ use core::{
   num::ParseIntError,
 };
 
+pub(crate) use arithmetic::overflow;
 #[cfg(feature = "num-traits")]
-pub(crate) use arithmetic::{
-  domain, overflow, signed_inline_one, signed_one, unsigned_inline_one, unsigned_one,
-};
+pub(crate) use arithmetic::{domain, signed_one, unsigned_one};
 pub use bits::FieldOf;
 pub(crate) use bytes::byte_count;
 pub use bytes::{ByteArray, FromByteArray, IntegerByteOrder, IntegerBytes};
@@ -19,11 +18,16 @@ pub use cast::{BoundedCastFrom, CheckedCastFrom, TruncateFrom, WidenFrom};
 #[cfg(feature = "num-bigint")]
 pub(crate) use convert::{neg_overflow, pos_overflow};
 pub use digits::UnsignedDigits;
+pub use dynamic::DecimalInteger;
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub(crate) use dynamic::{build_expanded_growing_integer, magnitude_words_growing};
+pub(crate) use dynamic::{build_expanded_integer, build_integer, magnitude_words};
 pub use error::{FromFloatError, ParseBitsError, TryNewError};
 pub use fixed_bits::FixedBits;
 pub use float::IntegerFloat;
 pub(crate) use float::strict_float;
 pub use literal::IntegerLiteral;
+pub use monty::{ConstMonty, Monty, MontyModulus, MontyOps, MontyParams};
 pub(crate) use nonzero::Parts;
 #[cfg(feature = "num-traits")]
 pub(crate) use text::check_radix;
@@ -35,10 +39,6 @@ pub use traits::{
   UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WrappingOps,
 };
 pub use wrappers::{Saturating, Wrapping};
-#[cfg(feature = "num-traits")]
-pub(crate) use wrappers::{
-  saturating_int_pow, saturating_uint_pow, wrapping_int_pow, wrapping_uint_pow,
-};
 
 use typenum::{IsGreater, IsNotEqual, NonZero, True, U1};
 
@@ -55,7 +55,7 @@ mod error;
 #[macro_use]
 mod tables;
 #[macro_use]
-mod arithmetic;
+pub(crate) mod arithmetic;
 #[macro_use]
 mod bits;
 #[macro_use]
@@ -71,6 +71,7 @@ mod nonzero;
 mod cast;
 mod compare;
 mod convert;
+mod dynamic;
 mod fixed_bits;
 #[cfg(any(
   feature = "std",
@@ -79,6 +80,7 @@ mod fixed_bits;
 ))]
 mod heap;
 mod literal;
+mod monty;
 mod natives;
 #[cfg(feature = "serde")]
 mod serde;
@@ -184,13 +186,17 @@ mod wrappers;
 /// inherent for every storage.
 ///
 /// The limbs live in the allocation, and each result where its operation puts it. In a `Box`, an
-/// operator on two references allocates its result, and an operator with an owned operand stores
-/// its result in the allocation of that operand, the left one of two, so `a + b` reuses the
-/// allocation of `a` and frees that of `b`. A method builds only the integers that it returns,
+/// operator on two references allocates its result, and an operator with an owned operand changes
+/// that operand's allocation in place (the left one of two), so `a + b` updates `a` in place and
+/// frees `b`, and a panic leaves the operand unchanged. A method builds only the integers that it returns,
 /// none when it returns `None` or an error and none before an overflow or domain panic, and — when
 /// `std` or `alloc` is enabled — at most one temporary block of working space when its bound
 /// exceeds [`WORK_STACK`](crate::WORK_STACK), which it frees before returning (see
-/// [Working space](crate#working-space)); one that takes its integer by value, as the casts between
+/// [Working space](crate#working-space)); above `min(512, WORK_STACK)` bytes, checked, strict and
+/// borrowed `+`, `-`, `*`, `-x` and `pow`, exact division, the next multiple, `checked_lcm`,
+/// `inv_mod`, negative-exponent `pow_mod` and integer parsers decide range before allocating or
+/// compute in working space rather than staging an extra array on the stack. One that takes its
+/// integer by value, as the casts between
 /// the signs and [`from_be`](crate::IntegerByteOrder::from_be) do, stores its result in that
 /// allocation. The casts, such as `checked_cast` and `widen`, are the exception: they build their
 /// target from the words of the source, so a cast into a heap storage allocates its target, also
@@ -207,19 +213,43 @@ mod wrappers;
 /// [`WORK_STACK`](crate::WORK_STACK) with `std` or `alloc`); [`ModularOps::pow_mod`] of three
 /// integers in a `Box` builds one allocation, its result, and — when `std` or `alloc` is enabled —
 /// at most one temporary block of working space where the storage's bound exceeds
-/// [`WORK_STACK`](crate::WORK_STACK). `Sum` and `Product` of values store their result
-/// in the allocation of the first item, and of no item a new allocation, and those of references
-/// allocate it; [`Wrapping`] and [`Saturating`] keep the same allocation counts for every operator
-/// and fold, and take no more working space. A compound assignment, as in `total += &a`,
-/// [`set_bit`](crate::IntegerBits::set_bit) and `clone_from` store in the allocation of their
-/// target, `clone` allocates, and the casts between the signs keep the allocation. `From` moves a
+/// [`WORK_STACK`](crate::WORK_STACK). `Sum` and `Product` keep one accumulator over all items:
+/// for owned boxes they accumulate in the allocation of the first item (and allocate once for no
+/// item), and for references they build the result once, with products sharing at most one block
+/// of working space across all items; [`Wrapping`] and [`Saturating`] keep the same allocation
+/// counts for every operator and fold, and take no more working space. A compound assignment, as in `total += &a`, changes
+/// its target in place without staging an extra full-width array on the stack (and leaves the
+/// target unchanged on a panic); [`set_bit`](crate::IntegerBits::set_bit) and `clone_from` store
+/// in the allocation of their target, `clone` allocates, and the casts between the signs keep the
+/// allocation. `From` moves a
 /// `Box<[L; N]>` out of an integer, and into one whose width fills the array, without a copy, and
 /// [`ArrayInteger`] lends, copies and reads the limbs. The casts convert between an inline and a
 /// heap storage of any widths and signs, and the functions of the cast traits take a borrowed
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
-/// Results cross the stack by value. Integer input and decimal output can move their working
-/// space to the heap.
+/// The boxed result builder handles bounds, bit operations, shifts, rotations, byte swaps,
+/// midpoints, absolute differences, roots, the next power of two, mixed sums, wrapping, overflowing
+/// or saturating sums, differences, products and powers, quotients and remainders, greatest common
+/// divisor, extended greatest common divisor, modular sums, differences, negations, products,
+/// powers and inverses, ring inverses and Montgomery reductions, word constructors, byte and limb
+/// readers, conversions from floats and integer casts. It can stage one array of up to
+/// `min(512, WORK_STACK)` bytes inline, including padding. A carrying product stages at most one
+/// array; a paired division or an extended greatest common divisor of a small width can stage two
+/// or three arrays, together within the same bytes, and wider `extended_gcd` allocates its three
+/// results directly without holding three wide arrays on the stack. Above `min(512, WORK_STACK)`
+/// bytes, checked, strict and
+/// borrowed `+`, `-`, `*`, `-x` and `pow`, exact division, the next multiple, `checked_lcm`,
+/// `inv_mod`, negative-exponent `pow_mod` and integer parsers decide range before allocating or
+/// compute within working space rather than holding an extra array on the stack. Operators that
+/// keep an owned box, and compound assignments, update the box in place (computing overlapping
+/// products, divisions, remainders and consuming powers inside working space before copying back),
+/// leaving the target unchanged on a panic. `Sum` and `Product` keep one accumulator over all
+/// items, and products at most one working-space block across all steps. Larger results of
+/// the methods with known success are written in their allocation. This choice leaves the
+/// allocation count unchanged. See [`FixedBytes` and
+/// `FixedHash`](crate::FixedBytes#heap-storages) for the byte operations with the same limit.
+/// Other results can cross the stack by value. Integer input and decimal output can move their
+/// working space to the heap.
 /// The [stack table](crate#stack) gives measured examples at each width. Multiplication,
 /// division, remainder, exponentiation, [`isqrt`](Self::isqrt), [`nth_root`](Self::nth_root),
 /// [`ilog`](Self::ilog), [`ilog10`](Self::ilog10), greatest common divisor, least common multiple,
@@ -277,9 +307,8 @@ mod wrappers;
 /// other owners of the old one keep their value. An integer in an `Arc` or a `triomphe::Arc` is
 /// `Send` and `Sync`, and one in an `Rc` is neither. A large value that many owners read, such as a
 /// modulus, is read into a computation in another storage through a borrowed cast source, as in
-/// `u256::widen_from(&modulus)`, or through [`ArrayInteger::as_limbs`], without a clone. The zero
-/// of a `triomphe::Arc` is built as an array and moved into its allocation, so an unoptimized build
-/// has the array on the stack; the other heap storages build their zero in its allocation.
+/// `u256::widen_from(&modulus)`, or through [`ArrayInteger::as_limbs`], without a clone. The
+/// initial fill of a `triomphe::Arc` can put an array on the stack in an unoptimized build.
 ///
 /// ```
 /// # #[cfg(any(feature = "std", feature = "alloc"))]
@@ -2221,8 +2250,8 @@ macro_rules! array_integers {
 
       /// Wraps `repr`, the storage that a row computes from the storages of its operands.
       #[inline]
-      const fn of(repr: [$limb; N]) -> Self {
-        Self::wrap(repr)
+      const fn of(repr: &[$limb; N]) -> Self {
+        Self::wrap(*repr)
       }
 
       /// Wraps `repr`, the signed storage that a mixed-sign row computes.
@@ -2239,14 +2268,14 @@ macro_rules! array_integers {
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
-      const fn store(&mut self, repr: [$limb; N]) {
-        self.repr = repr;
+      const fn store(&mut self, repr: &[$limb; N]) {
+        self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &[$limb; N]) -> bool {
-        int::unsigned::$lower::is_zero(repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
@@ -2556,8 +2585,8 @@ macro_rules! array_integers {
 
       /// Wraps `repr`, the storage that a row computes from the storages of its operands.
       #[inline]
-      const fn of(repr: [$limb; N]) -> Self {
-        Self::wrap(repr)
+      const fn of(repr: &[$limb; N]) -> Self {
+        Self::wrap(*repr)
       }
 
       /// Wraps `repr`, the unsigned storage that a mixed-sign row computes.
@@ -2574,14 +2603,14 @@ macro_rules! array_integers {
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
-      const fn store(&mut self, repr: [$limb; N]) {
-        self.repr = repr;
+      const fn store(&mut self, repr: &[$limb; N]) {
+        self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &[$limb; N]) -> bool {
-        int::signed::$upper::is_zero(repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
@@ -3039,8 +3068,8 @@ macro_rules! native_integers {
 
       /// Wraps `repr`, the storage that a row computes from the storages of its operands.
       #[inline]
-      const fn of(repr: $uint) -> Self {
-        Self::wrap(repr)
+      const fn of(repr: &$uint) -> Self {
+        Self::wrap(*repr)
       }
 
       /// Wraps `repr`, the signed storage that a mixed-sign row computes.
@@ -3057,14 +3086,14 @@ macro_rules! native_integers {
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
-      const fn store(&mut self, repr: $uint) {
-        self.repr = repr;
+      const fn store(&mut self, repr: &$uint) {
+        self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &$uint) -> bool {
-        int::$uint::is_zero(*repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if
@@ -3384,8 +3413,8 @@ macro_rules! native_integers {
 
       /// Wraps `repr`, the storage that a row computes from the storages of its operands.
       #[inline]
-      const fn of(repr: $int) -> Self {
-        Self::wrap(repr)
+      const fn of(repr: &$int) -> Self {
+        Self::wrap(*repr)
       }
 
       /// Wraps `repr`, the unsigned storage that a mixed-sign row computes.
@@ -3402,14 +3431,14 @@ macro_rules! native_integers {
 
       /// Stores `repr`, the storage that a row computes from the storage of the value.
       #[inline]
-      const fn store(&mut self, repr: $int) {
-        self.repr = repr;
+      const fn store(&mut self, repr: &$int) {
+        self.repr = *repr;
       }
 
-      /// Returns `true` if `repr`, a storage that a row computes, holds zero.
+      /// The zero remainder of an overflowing division.
       #[inline]
-      const fn holds_zero(repr: &$int) -> bool {
-        int::$int::is_zero(*repr)
+      const fn zero_result() -> Self {
+        Self::ZERO
       }
 
       /// Extracts `Self::BITS` bits of `source` starting at `start`, or panics if

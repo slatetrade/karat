@@ -26,8 +26,8 @@ impl TryNewError {
 /// [`Float`] that report why the float has no value in the target type:
 /// [`round_from_f64`](crate::Uint::round_from_f64), which rounds the float with a mode, the
 /// decimals' [`round_from_float`](crate::Decimal::round_from_float),
-/// [`from_f64_shortest`](crate::Decimal::from_f64_shortest) and
-/// [`from_float_shortest`](crate::Decimal::from_float_shortest), which read its exact value or its
+/// [`shortest_from_f64`](crate::Decimal::shortest_from_f64) and
+/// [`shortest_from_float`](crate::Decimal::shortest_from_float), which read its exact value or its
 /// shortest text, the integers' [`exact_from_f64`](crate::Uint::exact_from_f64), which takes only
 /// an integer, `exact_from_f32`, `exact_from_f64` and `exact_from_f128` of [`Float`], which take
 /// only a value that the format holds, and their forms for an `f32`, an `f128` and any float, and
@@ -49,12 +49,12 @@ pub enum FromFloatError {
   /// The float is an infinity, positive or negative; for a [`Float`](crate::Float), only where the
   /// format has none.
   Infinite,
-  /// The value is above `MAX`: the rounded value for `round_from_f64` and `from_f64_shortest`, and
+  /// The value is above `MAX`: the rounded value for `round_from_f64` and `shortest_from_f64`, and
   /// the value of the float itself for `exact_from_f64`, so that `255.5` is above the range of 8
   /// unsigned bits.
   PosOverflow,
   /// The value is below `MIN`, as a negative value is for an unsigned integer: the rounded value
-  /// for `round_from_f64` and `from_f64_shortest`, so that a negative value that rounds to zero
+  /// for `round_from_f64` and `shortest_from_f64`, so that a negative value that rounds to zero
   /// converts, and the value of the float itself for `exact_from_f64`, so that `-0.5` is below the
   /// range of an unsigned one.
   NegOverflow,
