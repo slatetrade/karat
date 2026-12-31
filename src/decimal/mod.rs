@@ -10,6 +10,9 @@ use core::{
 
 use typenum::{And, Diff, Max, Maximum, Sum};
 
+#[cfg(feature = "postgres-types")]
+#[allow(unused_imports)]
+pub(crate) use dynamic::FixedRow;
 #[cfg(feature = "async-graphql")]
 pub(crate) use dynamic::is_growing;
 pub use dynamic::{

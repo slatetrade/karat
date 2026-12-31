@@ -8,6 +8,9 @@ pub use grow::{Growing, GrowingDecimal};
 pub use parse::DecimalLimits;
 #[cfg(feature = "zeroize")]
 pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
+#[cfg(feature = "postgres-types")]
+#[allow(unused_imports)]
+pub(crate) use traits::sealed::FixedRow;
 pub use traits::{ConstVariableScale, VariableScale};
 
 /// Returns `true` when `T` uses the dynamically growing `Growing` storage.

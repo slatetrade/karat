@@ -573,7 +573,7 @@ without `std` or `alloc`, and no optional dependency feature enables `std` or `a
 
 Of the optional decimal features, `DynamicDecimal` intentionally omits `sqlx-sqlite`,
 `diesel-sqlite`, and `sqlx-any` (SQLite has no decimal type; store `to_string()` and read back with
-`parse`), `StandardUniform` of `rand` (bounded generators live in `karat::sample`), and `Zero` /
+`parse`), `StandardUniform` of `rand` (use ranges with `SampleUniform` instead), and `Zero` /
 `Bounded` of `num-traits`. `GrowingDecimal` additionally omits the fixed-layout traits `rkyv`,
 `bytemuck`, and `zerocopy`.
 
