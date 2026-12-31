@@ -209,8 +209,10 @@ miri_groups=(
   "3 extra @borsh::dynamic dynamic_fixed_golden_bytes dynamic_fixed_refusals dynamic_heap_and_growing_round_trips dynamic_growing_golden_bytes dynamic_growing_refusals"
   "3 extra @borsh::floats bytes_and_errors"
   "3 extra @rand heap_storages_rand"
+  "3 extra @rand::dynamic dynamic_single_value_and_errors dynamic_full_spans_and_wide_storages dynamic_cross_storage_determinism dynamic_heap_and_growing_ranges"
   "3 extra @rand::floats one_seed_gives_these_samples"
   "3 extra @schemars heap_storages_schemars triomphe_storages_schemars"
+  "3 extra @schemars::dynamic dynamic_decimal_schemas dynamic_heap_and_growing_schemas"
   "3 extra @schemars::floats schemas_of_floats"
   "3 extra @web3_codecs eip55_codec::eip55_all_storages base58_codec::wide_widths_and_all_storages"
 
