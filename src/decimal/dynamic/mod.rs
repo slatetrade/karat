@@ -12,10 +12,11 @@ pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
   feature = "postgres-types",
   feature = "borsh",
   feature = "parity-scale-codec",
-  feature = "rkyv"
+  feature = "rkyv",
+  feature = "rand"
 ))]
 pub(crate) use traits::sealed::FixedRow;
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rand"))]
 pub(crate) use traits::sealed::Sealed;
 pub use traits::{ConstVariableScale, VariableScale};
 

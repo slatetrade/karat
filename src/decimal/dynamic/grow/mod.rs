@@ -268,7 +268,7 @@ impl Growing {
   }
 
   /// Allocates `n` zeroed `u64` words wrapped in a guarded [`WorkBuf`].
-  #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+  #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rand"))]
   #[inline]
   pub(crate) fn alloc_words(n: usize) -> Result<WorkBuf<u64>, DynamicDecimalError> {
     space(n)
@@ -324,6 +324,47 @@ impl Growing {
       word[..chunk.len()].copy_from_slice(chunk);
       *slot = u64::from_le_bytes(word);
     }
+  }
+
+  /// Adds two unsigned little-endian `u64` word slices into a guarded [`WorkBuf`].
+  #[cfg(feature = "rand")]
+  #[inline]
+  pub(crate) fn add_words(
+    a: &[u64],
+    b: &[u64],
+  ) -> Result<(WorkBuf<u64>, usize), DynamicDecimalError> {
+    add::add_mag(a, b)
+  }
+
+  /// Subtracts `smaller` from `larger` (`larger >= smaller`) into a guarded [`WorkBuf`].
+  #[cfg(feature = "rand")]
+  #[inline]
+  pub(crate) fn sub_words(
+    larger: &[u64],
+    smaller: &[u64],
+  ) -> Result<(WorkBuf<u64>, usize), DynamicDecimalError> {
+    add::sub_mag(larger, smaller)
+  }
+
+  /// Compares two trimmed unsigned little-endian `u64` slices.
+  #[cfg(feature = "rand")]
+  #[inline]
+  pub(crate) fn cmp_words(a: &[u64], b: &[u64]) -> core::cmp::Ordering {
+    words::cmp_mag(a, b)
+  }
+
+  /// Bit length of a trimmed unsigned little-endian `u64` slice (`0` for empty).
+  #[cfg(feature = "rand")]
+  #[inline]
+  pub(crate) fn words_bit_len(words: &[u64]) -> u64 {
+    words::bit_length(words)
+  }
+
+  /// Trimmed length of a little-endian `u64` slice without high zero words.
+  #[cfg(feature = "rand")]
+  #[inline]
+  pub(crate) fn words_trimmed_len(words: &[u64]) -> usize {
+    words::trimmed_len(words)
   }
 }
 
@@ -458,7 +499,7 @@ where
   }
 
   /// Builds a growing decimal from already-validated `(coefficient, scale)` parts.
-  #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+  #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rand"))]
   #[inline]
   pub(crate) fn from_validated_growing(coefficient: Growing, scale: i32) -> Self {
     Self::from_valid_parts(coefficient, scale)

@@ -15,7 +15,12 @@ use crate::{
 };
 
 /// Writes little-endian `u32` limbs into `dst` (`dst.len() == 4 * N`).
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+#[cfg(any(
+  feature = "borsh",
+  feature = "parity-scale-codec",
+  feature = "rkyv",
+  feature = "rand"
+))]
 #[inline]
 pub(super) fn write_limbs_u32<const N: usize>(limbs: &[u32; N], dst: &mut [u8]) {
   for (part, &limb) in dst.chunks_exact_mut(4).zip(limbs.iter()) {
@@ -24,7 +29,12 @@ pub(super) fn write_limbs_u32<const N: usize>(limbs: &[u32; N], dst: &mut [u8]) 
 }
 
 /// Writes little-endian `u64` limbs into `dst` (`dst.len() == 8 * N`).
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+#[cfg(any(
+  feature = "borsh",
+  feature = "parity-scale-codec",
+  feature = "rkyv",
+  feature = "rand"
+))]
 #[inline]
 pub(super) fn write_limbs_u64<const N: usize>(limbs: &[u64; N], dst: &mut [u8]) {
   for (part, &limb) in dst.chunks_exact_mut(8).zip(limbs.iter()) {
@@ -33,14 +43,24 @@ pub(super) fn write_limbs_u64<const N: usize>(limbs: &[u64; N], dst: &mut [u8]) 
 }
 
 /// Reads `N` little-endian `u32` limbs from the first `4 * N` bytes of `bytes`.
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+#[cfg(any(
+  feature = "borsh",
+  feature = "parity-scale-codec",
+  feature = "rkyv",
+  feature = "rand"
+))]
 #[inline]
 pub(super) fn read_limbs_u32<const N: usize>(bytes: &[u8]) -> [u32; N] {
   core::array::from_fn(|i| u32::from_le_bytes(core::array::from_fn(|j| bytes[4 * i + j])))
 }
 
 /// Reads `N` little-endian `u64` limbs from the first `8 * N` bytes of `bytes`.
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+#[cfg(any(
+  feature = "borsh",
+  feature = "parity-scale-codec",
+  feature = "rkyv",
+  feature = "rand"
+))]
 #[inline]
 pub(super) fn read_limbs_u64<const N: usize>(bytes: &[u8]) -> [u64; N] {
   core::array::from_fn(|i| u64::from_le_bytes(core::array::from_fn(|j| bytes[8 * i + j])))
@@ -937,19 +957,57 @@ macro_rules! impl_native_dynamic {
       ) -> Result<Self, ::parity_scale_codec::Error> {
         crate::scale::dynamic::decode_fixed(input)
       }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn rand_span(
+        low: &Self,
+        high: &Self,
+        inclusive: bool,
+      ) -> Result<(Self, $repr, u32), ::rand::distr::uniform::Error> {
+        crate::rand::dynamic::span_fixed(low, high, inclusive)
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn rand_sample<RngT: ::rand::Rng + ?Sized>(
+        low: &Self,
+        span: &$repr,
+        span_bits: u32,
+        rng: &mut RngT,
+      ) -> Self {
+        crate::rand::dynamic::sample_fixed(low, span, span_bits, rng)
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn rand_sample_single<RngT: ::rand::Rng + ?Sized>(
+        low: &Self,
+        high: &Self,
+        inclusive: bool,
+        rng: &mut RngT,
+      ) -> Result<Self, ::rand::distr::uniform::Error> {
+        crate::rand::dynamic::sample_single_fixed(low, high, inclusive, rng)
+      }
     }
 
     #[cfg(any(
       feature = "postgres-types",
       feature = "borsh",
       feature = "parity-scale-codec",
-      feature = "rkyv"
+      feature = "rkyv",
+      feature = "rand"
     ))]
     impl<D> sealed::FixedRow for DynamicDecimal<D, $repr>
     where
       (D, U0): Layout<$repr>,
     {
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+      #[cfg(any(
+        feature = "borsh",
+        feature = "parity-scale-codec",
+        feature = "rkyv",
+        feature = "rand"
+      ))]
       const COEFF_BYTES: usize = core::mem::size_of::<$repr>();
 
       #[cfg(feature = "parity-scale-codec")]
@@ -958,7 +1016,12 @@ macro_rules! impl_native_dynamic {
       #[cfg(feature = "rkyv")]
       type ArchiveLen = typenum::U<{ core::mem::size_of::<$repr>() + 4 }>;
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+      #[cfg(any(
+        feature = "borsh",
+        feature = "parity-scale-codec",
+        feature = "rkyv",
+        feature = "rand"
+      ))]
       #[inline]
       fn write_coeff_le(&self, dst: &mut [u8]) {
         dst.copy_from_slice(&self.coefficient.to_le_bytes());
@@ -975,11 +1038,28 @@ macro_rules! impl_native_dynamic {
         finish_u128(negative, magnitude, 0, Self::SIGNED, Self::MAX_MAG).map(|_| ())
       }
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+      #[cfg(any(
+        feature = "borsh",
+        feature = "parity-scale-codec",
+        feature = "rkyv",
+        feature = "rand"
+      ))]
       #[inline]
       fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
         let raw = <$repr>::from_le_bytes(core::array::from_fn(|i| bytes[i]));
         Self::from_valid_parts(raw, scale)
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn raw_repr_from_le(bytes: &[u8]) -> $repr {
+        <$repr>::from_le_bytes(core::array::from_fn(|i| bytes[i]))
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn raw_repr_to_le(repr: &$repr, dst: &mut [u8]) {
+        dst.copy_from_slice(&repr.to_le_bytes());
       }
 
       #[cfg(feature = "rkyv")]
@@ -1239,20 +1319,58 @@ macro_rules! impl_array_dynamic {
       ) -> Result<Self, ::parity_scale_codec::Error> {
         crate::scale::dynamic::decode_fixed(input)
       }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn rand_span(
+        low: &Self,
+        high: &Self,
+        inclusive: bool,
+      ) -> Result<(Self, $int<B, [$limb; N]>, u32), ::rand::distr::uniform::Error> {
+        crate::rand::dynamic::span_fixed(low, high, inclusive)
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn rand_sample<RngT: ::rand::Rng + ?Sized>(
+        low: &Self,
+        span: &$int<B, [$limb; N]>,
+        span_bits: u32,
+        rng: &mut RngT,
+      ) -> Self {
+        crate::rand::dynamic::sample_fixed(low, span, span_bits, rng)
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn rand_sample_single<RngT: ::rand::Rng + ?Sized>(
+        low: &Self,
+        high: &Self,
+        inclusive: bool,
+        rng: &mut RngT,
+      ) -> Result<Self, ::rand::distr::uniform::Error> {
+        crate::rand::dynamic::sample_single_fixed(low, high, inclusive, rng)
+      }
     }
 
     #[cfg(any(
       feature = "postgres-types",
       feature = "borsh",
       feature = "parity-scale-codec",
-      feature = "rkyv"
+      feature = "rkyv",
+      feature = "rand"
     ))]
     impl<D, B, const N: usize> sealed::FixedRow for DynamicDecimal<D, $int<B, [$limb; N]>>
     where
       B: FillsRepr<[$limb; N]>,
       D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>,
     {
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+      #[cfg(any(
+        feature = "borsh",
+        feature = "parity-scale-codec",
+        feature = "rkyv",
+        feature = "rand"
+      ))]
       const COEFF_BYTES: usize = core::mem::size_of::<[$limb; N]>();
 
       #[cfg(feature = "parity-scale-codec")]
@@ -1261,7 +1379,12 @@ macro_rules! impl_array_dynamic {
       #[cfg(feature = "rkyv")]
       type ArchiveLen = <D as RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>>::WireLen;
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+      #[cfg(any(
+        feature = "borsh",
+        feature = "parity-scale-codec",
+        feature = "rkyv",
+        feature = "rand"
+      ))]
       #[inline]
       fn write_coeff_le(&self, dst: &mut [u8]) {
         impl_array_dynamic!(@write_limbs $limb, self.coefficient.as_limbs(), dst);
@@ -1284,11 +1407,29 @@ macro_rules! impl_array_dynamic {
         }
       }
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+      #[cfg(any(
+        feature = "borsh",
+        feature = "parity-scale-codec",
+        feature = "rkyv",
+        feature = "rand"
+      ))]
       #[inline]
       fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
         let limbs = impl_array_dynamic!(@read_limbs $limb, bytes);
         Self::from_valid_parts($int::<B, [$limb; N]>::from_limbs(limbs), scale)
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn raw_repr_from_le(bytes: &[u8]) -> $int<B, [$limb; N]> {
+        let limbs = impl_array_dynamic!(@read_limbs $limb, bytes);
+        $int::<B, [$limb; N]>::from_limbs(limbs)
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn raw_repr_to_le(repr: &$int<B, [$limb; N]>, dst: &mut [u8]) {
+        impl_array_dynamic!(@write_limbs $limb, repr.as_limbs(), dst);
       }
 
       #[cfg(feature = "rkyv")]

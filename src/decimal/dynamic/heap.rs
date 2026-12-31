@@ -12,7 +12,12 @@ use std::{boxed::Box, rc::Rc};
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
 
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+#[cfg(any(
+  feature = "borsh",
+  feature = "parity-scale-codec",
+  feature = "rkyv",
+  feature = "rand"
+))]
 use super::storage::{read_limbs_u32, read_limbs_u64, write_limbs_u32, write_limbs_u64};
 use super::{
   DynamicDecimal, DynamicDecimalError, VariableScale,
@@ -209,20 +214,58 @@ macro_rules! impl_heap_dynamic {
       ) -> Result<Self, ::parity_scale_codec::Error> {
         crate::scale::dynamic::decode_fixed(input)
       }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn rand_span(
+        low: &Self,
+        high: &Self,
+        inclusive: bool,
+      ) -> Result<(Self, $int<B, $pointer<[$limb; N]>>, u32), ::rand::distr::uniform::Error> {
+        crate::rand::dynamic::span_fixed(low, high, inclusive)
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn rand_sample<RngT: ::rand::Rng + ?Sized>(
+        low: &Self,
+        span: &$int<B, $pointer<[$limb; N]>>,
+        span_bits: u32,
+        rng: &mut RngT,
+      ) -> Self {
+        crate::rand::dynamic::sample_fixed(low, span, span_bits, rng)
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn rand_sample_single<RngT: ::rand::Rng + ?Sized>(
+        low: &Self,
+        high: &Self,
+        inclusive: bool,
+        rng: &mut RngT,
+      ) -> Result<Self, ::rand::distr::uniform::Error> {
+        crate::rand::dynamic::sample_single_fixed(low, high, inclusive, rng)
+      }
     }
 
     #[cfg(any(
       feature = "postgres-types",
       feature = "borsh",
       feature = "parity-scale-codec",
-      feature = "rkyv"
+      feature = "rkyv",
+      feature = "rand"
     ))]
     impl<D, B, const N: usize> sealed::FixedRow for DynamicDecimal<D, $int<B, $pointer<[$limb; N]>>>
     where
       B: FillsRepr<[$limb; N]>,
       D: RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>,
     {
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+      #[cfg(any(
+        feature = "borsh",
+        feature = "parity-scale-codec",
+        feature = "rkyv",
+        feature = "rand"
+      ))]
       const COEFF_BYTES: usize = core::mem::size_of::<[$limb; N]>();
 
       #[cfg(feature = "parity-scale-codec")]
@@ -231,7 +274,12 @@ macro_rules! impl_heap_dynamic {
       #[cfg(feature = "rkyv")]
       type ArchiveLen = <D as RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>>::WireLen;
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+      #[cfg(any(
+        feature = "borsh",
+        feature = "parity-scale-codec",
+        feature = "rkyv",
+        feature = "rand"
+      ))]
       #[inline]
       fn write_coeff_le(&self, dst: &mut [u8]) {
         let limbs = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(&self.coefficient);
@@ -255,7 +303,12 @@ macro_rules! impl_heap_dynamic {
         }
       }
 
-      #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+      #[cfg(any(
+        feature = "borsh",
+        feature = "parity-scale-codec",
+        feature = "rkyv",
+        feature = "rand"
+      ))]
       #[inline]
       fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
         let limbs = impl_heap_dynamic!(@read_limbs $limb, bytes);
@@ -263,6 +316,20 @@ macro_rules! impl_heap_dynamic {
           <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
           scale,
         )
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn raw_repr_from_le(bytes: &[u8]) -> $int<B, $pointer<[$limb; N]>> {
+        let limbs = impl_heap_dynamic!(@read_limbs $limb, bytes);
+        <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs)
+      }
+
+      #[cfg(feature = "rand")]
+      #[inline]
+      fn raw_repr_to_le(repr: &$int<B, $pointer<[$limb; N]>>, dst: &mut [u8]) {
+        let limbs = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(repr);
+        impl_heap_dynamic!(@write_limbs $limb, limbs, dst);
       }
 
       #[cfg(feature = "rkyv")]

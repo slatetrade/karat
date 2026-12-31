@@ -17,10 +17,14 @@
 //!   `f32`: the multiples of `2^-n` in the interval, each with the same probability, for the
 //!   precision `n` of the format, or fewer bits where it has no number so small.
 //! - [`SampleUniform`] and [`UniformSampler`] (backing `rand::distr::Uniform` and
-//!   `RngExt::random_range`) are implemented for [`Uint`], [`Int`], and [`Decimal`] using
-//!   bit-masked rejection sampling without a bias over the exact span `high - low` (handling
-//!   full-width `MIN..=MAX` spans without overflow, single-value ranges with zero RNG draws, and
-//!   returning [`Error::EmptyRange`] on empty intervals).
+//!   `RngExt::random_range`) are implemented for [`Uint`], [`Int`], [`Decimal`], and
+//!   [`DynamicDecimal`](crate::DynamicDecimal) (including `GrowingDecimal`) using bit-masked
+//!   rejection sampling without a bias over the exact span `high - low` (handling full-width
+//!   `MIN..=MAX` spans without overflow, single-value ranges with zero RNG draws, and returning
+//!   [`Error::EmptyRange`] on empty intervals). For [`DynamicDecimal`](crate::DynamicDecimal),
+//!   bounds are brought to the finer of their two scales exactly (returning [`Error::NonFinite`]
+//!   when no common scale fits in `D` digits), and [`StandardUniform`] is intentionally omitted
+//!   because no useful uniform distribution exists across all `i32` scales — use ranges instead.
 //! - [`SampleUniform`] and [`UniformSampler`] for [`Wrapping`], [`Saturating`], and [`Rounded`]
 //!   delegate to the inner type's sampler. For a native integer that is `rand`'s own algorithm,
 //!   with its tiny bias and its use of the generator; the "without a bias" promise is for this
@@ -60,8 +64,10 @@ use crate::{
   width::{IntCore, UintCore},
 };
 
+pub(crate) mod dynamic;
 mod float;
 
+pub use dynamic::UniformDynamicDecimal;
 pub use float::UniformFloat;
 
 /// Draws `k` uniformly distributed random bits into an inline `Uint` storage (`0 <= k <= Bits`),

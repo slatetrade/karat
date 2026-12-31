@@ -14,10 +14,11 @@ use typenum::{And, Diff, Max, Maximum, Sum};
   feature = "postgres-types",
   feature = "borsh",
   feature = "parity-scale-codec",
-  feature = "rkyv"
+  feature = "rkyv",
+  feature = "rand"
 ))]
 pub(crate) use dynamic::FixedRow;
-#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rand"))]
 pub(crate) use dynamic::Sealed as DynamicSealed;
 pub use dynamic::{
   ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,

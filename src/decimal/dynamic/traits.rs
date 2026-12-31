@@ -54,6 +54,39 @@ pub(super) mod sealed {
     ) -> Result<Self, ::parity_scale_codec::Error>
     where
       Self: Sized;
+
+    /// Aligns `low` and `high` to `max(low.scale(), high.scale())` and returns `(aligned_low,
+    /// raw_span, span_bits)` for unbiased uniform sampling.
+    #[cfg(feature = "rand")]
+    fn rand_span(
+      low: &Self,
+      high: &Self,
+      inclusive: bool,
+    ) -> Result<(Self, Self::Repr, u32), ::rand::distr::uniform::Error>
+    where
+      Self: super::VariableScale;
+
+    /// Draws one uniform sample from a precomputed `(low, span, span_bits)` range.
+    #[cfg(feature = "rand")]
+    fn rand_sample<RngT: ::rand::Rng + ?Sized>(
+      low: &Self,
+      span: &Self::Repr,
+      span_bits: u32,
+      rng: &mut RngT,
+    ) -> Self
+    where
+      Self: super::VariableScale;
+
+    /// Draws one uniform sample directly from `low..high` or `low..=high`.
+    #[cfg(feature = "rand")]
+    fn rand_sample_single<RngT: ::rand::Rng + ?Sized>(
+      low: &Self,
+      high: &Self,
+      inclusive: bool,
+      rng: &mut RngT,
+    ) -> Result<Self, ::rand::distr::uniform::Error>
+    where
+      Self: super::VariableScale;
   }
 
   /// Marks validated fixed-width [`DynamicDecimal`](crate::DynamicDecimal) rows (inline and heap,
@@ -62,11 +95,17 @@ pub(super) mod sealed {
     feature = "postgres-types",
     feature = "borsh",
     feature = "parity-scale-codec",
-    feature = "rkyv"
+    feature = "rkyv",
+    feature = "rand"
   ))]
   pub trait FixedRow: Sealed {
     /// Exact byte width of the full-width little-endian two's-complement coefficient (`<= 128`).
-    #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+    #[cfg(any(
+      feature = "borsh",
+      feature = "parity-scale-codec",
+      feature = "rkyv",
+      feature = "rand"
+    ))]
     const COEFF_BYTES: usize;
 
     /// Bytes of the heap block holding the coefficient, including reference counts, or `None` if
@@ -80,7 +119,12 @@ pub(super) mod sealed {
 
     /// Writes the full-width little-endian two's-complement coefficient into `dst`
     /// (`dst.len() == Self::COEFF_BYTES`).
-    #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+    #[cfg(any(
+      feature = "borsh",
+      feature = "parity-scale-codec",
+      feature = "rkyv",
+      feature = "rand"
+    ))]
     fn write_coeff_le(&self, dst: &mut [u8]);
 
     /// Validates a full-width little-endian two's-complement coefficient against `10^DIGITS - 1`
@@ -89,10 +133,28 @@ pub(super) mod sealed {
     fn validate_coeff_le(bytes: &[u8]) -> Result<(), super::DynamicDecimalError>;
 
     /// Builds `Self` from an already-validated `COEFF_BYTES` little-endian coefficient and `scale`.
-    #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+    #[cfg(any(
+      feature = "borsh",
+      feature = "parity-scale-codec",
+      feature = "rkyv",
+      feature = "rand"
+    ))]
     fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self
     where
       Self: Sized;
+
+    /// Constructs raw coefficient storage `Self::Repr` from arbitrary `COEFF_BYTES` little-endian
+    /// bits (used to store unsigned range spans exceeding `10^DIGITS - 1`).
+    #[cfg(feature = "rand")]
+    fn raw_repr_from_le(bytes: &[u8]) -> Self::Repr
+    where
+      Self: super::VariableScale;
+
+    /// Writes the raw `COEFF_BYTES` little-endian bits of `repr` into `dst`.
+    #[cfg(feature = "rand")]
+    fn raw_repr_to_le(repr: &Self::Repr, dst: &mut [u8])
+    where
+      Self: super::VariableScale;
 
     /// Compares two validated archive byte slices (`COEFF_BYTES + 4` bytes) by exact numeric value
     /// without allocating.

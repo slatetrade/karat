@@ -684,6 +684,38 @@ where
   ) -> Result<Self, ::parity_scale_codec::Error> {
     crate::scale::dynamic::decode_growing(input)
   }
+
+  #[cfg(feature = "rand")]
+  #[inline]
+  fn rand_span(
+    low: &Self,
+    high: &Self,
+    inclusive: bool,
+  ) -> Result<(Self, Growing, u32), ::rand::distr::uniform::Error> {
+    crate::rand::dynamic::span_growing(low, high, inclusive)
+  }
+
+  #[cfg(feature = "rand")]
+  #[inline]
+  fn rand_sample<RngT: ::rand::Rng + ?Sized>(
+    low: &Self,
+    span: &Growing,
+    span_bits: u32,
+    rng: &mut RngT,
+  ) -> Self {
+    crate::rand::dynamic::sample_growing(low, span, span_bits, rng)
+  }
+
+  #[cfg(feature = "rand")]
+  #[inline]
+  fn rand_sample_single<RngT: ::rand::Rng + ?Sized>(
+    low: &Self,
+    high: &Self,
+    inclusive: bool,
+    rng: &mut RngT,
+  ) -> Result<Self, ::rand::distr::uniform::Error> {
+    crate::rand::dynamic::sample_single_growing(low, high, inclusive, rng)
+  }
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
