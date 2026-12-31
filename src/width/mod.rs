@@ -2926,860 +2926,13 @@ pub trait InlineUintRepr: UintReprMut + Copy + InlineUintConsts {}
 /// are `Copy`. This trait is sealed and cannot be implemented outside this crate.
 pub trait InlineIntRepr: IntReprMut + Copy + InlineIntConsts {}
 
-/// Implements [`UintRepr`], [`IntRepr`], [`UintReprMut`], [`IntReprMut`], [`InlineUintRepr`],
-/// [`InlineIntRepr`], [`NonZeroUintRepr`] and [`NonZeroIntRepr`] for the arrays of each limb type,
-/// and their width relations, written `limb: BitsLog2, lower, upper`, where `BitsLog2` is the
-/// base-2 logarithm of the number of bits of a limb, so that `[limb; N]` holds `N << BitsLog2`
-/// bits, and `lower` and `upper` are the modules of its limb layers.
-// Each limb type has width impls of its own. One impl over every array, bounded by a trait of the
-// limb types, would compute with the logarithm of that trait, which for an array of a type that is
-// not a limb reaches the recursive `Shl` impls of `typenum` and overflows the trait solver, instead
-// of failing with the diagnostic of the storage traits. The logarithm is written out, because rustc
-// does not match a where-clause that names it through the limb type against its normalized form.
-macro_rules! array_storage {
-  (@lend u64) => {
-    #[inline(always)]
-    fn with_product_words<T>(&self, len: usize, _: Token, f: impl FnOnce(&[u64]) -> T) -> T {
-      f(&self[..len])
-    }
-  };
-  (@lend $other:ident) => {};
-  // The default array result has u64 limbs. When the inputs have another
-  // common limb size, pack them once only if the two word buffers fit.
-  (@small u64, $n:ident, $a:ident, $b:ident, $lhs:ident, $rhs:ident, $w:ident, $sign:literal) => {
-    if const {
-      $n <= 32 && $a::PRODUCT_LIMB_BITS != 0
-        && $a::PRODUCT_LIMB_BITS == $b::PRODUCT_LIMB_BITS
-        && ($a::PRODUCT_LIMB_BITS == 64 || crate::WORK_STACK >= 256)
-    } && $w.0 <= 1024 && $w.1 <= 1024 {
-      return $lhs.with_product_words($w.0.div_ceil(64) as usize, Token::new(), |x| {
-        $rhs.with_product_words($w.1.div_ceil(64) as usize, Token::new(), |y| {
-          unsigned::b64::short_product::<$n>(x, y, $sign)
-        })
-      });
-    }
-  };
-  (@small $other:ident, $($args:tt)*) => {};
-
-  ($($limb:ident: $bits_log2:ident, $lower:ident, $upper:ident);+ $(;)?) => {$(
-    // The bound below 2^32 is a comparison of types, because `typenum`'s `U32` and `U64` wrap: for
-    // `64 * 2^58` bits, both are zero.
-    impl<B, const N: usize> BitsOf<[$limb; N]> for B
-    where
-      B: IsLessOrEqual<Shleft<U<N>, $bits_log2>> + IsLess<U4294967296>,
-      Const<N>: ToUInt,
-      U<N>: Shl<$bits_log2>,
-      LeEq<B, Shleft<U<N>, $bits_log2>>: BitsFit,
-      Le<B, U4294967296>: BitsBelow2Pow32,
-    {
-    }
-
-    // `typenum`'s alias for `IsEqual::Output` is named `Eq`, as the trait of `core` is.
-    impl<B, const N: usize> BitsFill<[$limb; N]> for B
-    where
-      B: IsEqual<Shleft<U<N>, $bits_log2>>,
-      Const<N>: ToUInt,
-      U<N>: Shl<$bits_log2>,
-      <B as IsEqual<Shleft<U<N>, $bits_log2>>>::Output: ReprFilled,
-    {
-    }
-
-    impl<const N: usize> UintRepr for [$limb; N] {
-      type Signed = Self;
-      type NonZero = Self;
-    }
-
-    impl<const N: usize> UintCore for [$limb; N] {
-      const PRODUCT_LIMB_BITS: u32 = $limb::BITS;
-      array_storage!(@lend $limb);
-
-      type DigitState = Self;
-
-      #[inline]
-      fn read_ruint(
-        digits: &[u8], radix: u32, bits: u32, nonzero: bool, token: Token,
-      ) -> Result<Self, ParseIntError> {
-        let value = unsigned::$lower::read_ruint_at(digits, radix, bits, token.place())?;
-        if nonzero && unsigned::$lower::is_zero(&value) {
-          return Err(crate::int::parse_errors::ZERO);
-        }
-        Ok(value)
-      }
-
-      #[inline]
-      fn read_hex_digits(digits: &[u8], bits: u32, _: Token) -> Result<Self, ParseIntError> {
-        unsigned::$lower::hex_input_digits(digits, bits)
-      }
-
-      #[inline]
-      fn digit_state(&self, _: Token) -> Self {
-        *self
-      }
-
-      #[inline]
-      fn digit_word(state: &Self, index: usize, _: Token) -> u64 {
-        unsigned::$lower::word(state, index)
-      }
-
-      #[inline]
-      fn take_chunk(state: &mut Self, words: usize, divisor: u64, _: Token) -> (usize, u64) {
-        unsigned::$lower::div_rem_chunk_assign(state, words, divisor)
-      }
-
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      fn base_tree(&self, base: u32, digits: &mut [u64], token: Token) -> Option<usize> {
-        unsigned::$lower::base_tree(self, base, digits, token.place())
-      }
-
-      type Complement = Self;
-      type NonZeroStorage = Self;
-      type Inline = Self;
-
-      #[inline(always)]
-      fn inline(&self, _: Token) -> &Self {
-        self
-      }
-
-      #[inline(always)]
-      fn from_inline(value: &Self, _: Token) -> Self {
-        *value
-      }
-
-      #[inline]
-      fn build<T>(fill: impl FnOnce(&mut Self) -> T, _: Token) -> (Self, T) {
-        let mut value = [0; N];
-        let result = fill(&mut value);
-        (value, result)
-      }
-
-      #[inline(always)]
-      fn set_inline(&mut self, value: &Self, _: Token) {
-        *self = *value;
-      }
-
-      #[inline(always)]
-      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
-        Some(self)
-      }
-
-      #[inline(always)]
-      fn update_nonzero<T>(
-        nonzero: &mut Self,
-        body: impl FnOnce(&mut Self) -> T,
-        _: Token,
-      ) -> Option<T> {
-        Some(body(nonzero))
-      }
-
-      #[inline]
-      #[track_caller]
-      fn forward_add_assign(&mut self, rhs: &Self, bits: u32, _: Token) {
-        unsigned::$lower::forward_add_sub_assign::<N, false, false, false>(self, rhs, bits);
-      }
-
-      #[inline]
-      #[track_caller]
-      fn forward_sub_assign(&mut self, rhs: &Self, bits: u32, _: Token) {
-        unsigned::$lower::forward_add_sub_assign::<N, true, false, false>(self, rhs, bits);
-      }
-
-      #[inline]
-      #[track_caller]
-      fn forward_rsub_assign(&mut self, lhs: &Self, bits: u32, _: Token) {
-        unsigned::$lower::forward_add_sub_assign::<N, true, true, false>(self, lhs, bits);
-      }
-
-      #[inline]
-      fn wrapping_add_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
-        unsigned::$lower::wrapping_add_sub_assign::<N, false, false, false>(self, rhs, bits);
-      }
-
-      #[inline]
-      fn wrapping_sub_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
-        unsigned::$lower::wrapping_add_sub_assign::<N, true, false, false>(self, rhs, bits);
-      }
-
-      #[inline]
-      fn wrapping_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, _: Token) {
-        unsigned::$lower::wrapping_add_sub_assign::<N, true, true, false>(self, lhs, bits);
-      }
-
-      #[inline]
-      fn wrapping_neg_assign_bits(&mut self, bits: u32, _: Token) {
-        unsigned::$lower::wrapping_neg_assign::<N, false>(self, bits);
-      }
-
-      #[inline]
-      fn saturating_add_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
-        unsigned::$lower::saturating_add_sub_assign::<N, false, false, false>(self, rhs, bits);
-      }
-
-      #[inline]
-      fn saturating_sub_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
-        unsigned::$lower::saturating_add_sub_assign::<N, true, false, false>(self, rhs, bits);
-      }
-
-      #[inline]
-      fn saturating_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, _: Token) {
-        unsigned::$lower::saturating_add_sub_assign::<N, true, true, false>(self, lhs, bits);
-      }
-
-      #[inline]
-      #[track_caller]
-      fn mul_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
-        unsigned::$lower::mul_assign_at::<N, false>(self, rhs, bits, mode, token.place());
-      }
-
-      #[inline]
-      #[track_caller]
-      fn sum_owned_bits<I: Iterator<Item = Self>>(
-        mut iter: I,
-        bits: u32,
-        mode: int::AssignMode,
-        _: Token,
-      ) -> Self {
-        let Some(mut acc) = iter.next() else {
-          return [0; N];
-        };
-        for value in iter {
-          unsigned::$lower::sum_assign_step::<N, false>(&mut acc, &value, bits, mode);
-        }
-        acc
-      }
-
-      #[inline]
-      #[track_caller]
-      fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
-        mut iter: I,
-        bits: u32,
-        mode: int::AssignMode,
-        _: Token,
-      ) -> Self
-      where
-        Self: 'a,
-      {
-        let Some(first) = iter.next() else {
-          return [0; N];
-        };
-        let mut acc = *first;
-        for value in iter {
-          unsigned::$lower::sum_assign_step::<N, false>(&mut acc, value, bits, mode);
-        }
-        acc
-      }
-
-      #[inline]
-      #[track_caller]
-      fn product_owned_bits<I: Iterator<Item = Self>>(
-        iter: I,
-        bits: u32,
-        mode: int::AssignMode,
-        token: Token,
-      ) -> Self {
-        unsigned::$lower::product_fold_into_at::<N, false, _, _>(iter, bits, mode, token.place())
-      }
-
-      #[inline]
-      #[track_caller]
-      fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
-        iter: I,
-        bits: u32,
-        mode: int::AssignMode,
-        token: Token,
-      ) -> Self
-      where
-        Self: 'a,
-      {
-        unsigned::$lower::product_fold_into_at::<N, false, _, _>(iter, bits, mode, token.place())
-      }
-
-      #[inline]
-      #[track_caller]
-      fn div_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
-        unsigned::$lower::div_rem_assign_at::<N, false, false, false>(
-          self,
-          rhs,
-          bits,
-          mode,
-          token.place(),
-        );
-      }
-
-      #[inline]
-      #[track_caller]
-      fn rdiv_assign_bits(&mut self, lhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
-        unsigned::$lower::div_rem_assign_at::<N, false, false, true>(
-          self,
-          lhs,
-          bits,
-          mode,
-          token.place(),
-        );
-      }
-
-      #[inline]
-      #[track_caller]
-      fn rem_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
-        unsigned::$lower::div_rem_assign_at::<N, false, true, false>(
-          self,
-          rhs,
-          bits,
-          mode,
-          token.place(),
-        );
-      }
-
-      #[inline]
-      #[track_caller]
-      fn rrem_assign_bits(&mut self, lhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
-        unsigned::$lower::div_rem_assign_at::<N, false, true, true>(
-          self,
-          lhs,
-          bits,
-          mode,
-          token.place(),
-        );
-      }
-
-      #[cfg(feature = "num-traits")]
-      #[inline]
-      #[track_caller]
-      fn pow_assign_bits(&mut self, exp: u32, bits: u32, mode: int::AssignMode, token: Token) {
-        unsigned::$lower::pow_assign_at::<N, false>(self, exp, bits, mode, token.place());
-      }
-
-      #[inline]
-      fn and_assign(&mut self, rhs: &Self, _: Token) {
-        unsigned::$lower::bitand_assign(self, rhs);
-      }
-
-      #[inline]
-      fn or_assign(&mut self, rhs: &Self, _: Token) {
-        unsigned::$lower::bitor_assign(self, rhs);
-      }
-
-      #[inline]
-      fn xor_assign(&mut self, rhs: &Self, _: Token) {
-        unsigned::$lower::bitxor_assign(self, rhs);
-      }
-
-      #[inline]
-      fn not_assign_bits(&mut self, bits: u32, _: Token) {
-        unsigned::$lower::not_assign(self, bits, false);
-      }
-
-      #[inline]
-      fn shift_left_assign_bits(&mut self, amount: u32, bits: u32, _: Token) {
-        unsigned::$lower::shift_assign::<N, true>(self, amount, bits, false);
-      }
-
-      #[inline]
-      fn shift_right_assign_bits(&mut self, amount: u32, bits: u32, _: Token) {
-        unsigned::$lower::shift_assign::<N, false>(self, amount, bits, false);
-      }
-
-      #[inline]
-      fn wrapping_shl_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
-        unsigned::$lower::wrapping_shift_assign::<N, true>(self, rhs, bits, false);
-      }
-
-      #[inline]
-      fn wrapping_shr_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
-        unsigned::$lower::wrapping_shift_assign::<N, false>(self, rhs, bits, false);
-      }
-
-      #[inline]
-      fn unbounded_shl_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
-        unsigned::$lower::unbounded_shift_assign::<N, true>(self, rhs, bits, false);
-      }
-
-      #[inline]
-      fn unbounded_shr_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
-        unsigned::$lower::unbounded_shift_assign::<N, false>(self, rhs, bits, false);
-      }
-
-      #[inline]
-      fn swap_bytes_assign_bits(&mut self, bits: u32, _: Token) {
-        unsigned::$lower::reverse_assign::<N, true>(self, bits, false);
-      }
-
-      #[inline]
-      fn zero(_: Token) -> Self {
-        [0; N]
-      }
-
-      #[inline]
-      fn one_value(_: Token) -> Self {
-        unsigned::$lower::one()
-      }
-
-      #[inline]
-      fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
-        unsigned::$lower::bound_of_bits(bits, false, max)
-      }
-
-      #[inline]
-      fn compare(&self, other: &Self, _: Token) -> Ordering {
-        unsigned::$lower::cmp(self, other)
-      }
-
-      #[inline]
-      fn compare_u128(&self, rhs: u128, _: Token) -> Ordering {
-        unsigned::$lower::compare_u128(self, rhs)
-      }
-
-      #[inline]
-      fn compare_i128(&self, rhs: i128, _: Token) -> Ordering {
-        unsigned::$lower::compare_i128(self, rhs)
-      }
-
-      #[inline]
-      fn hash_limbs<H: Hasher>(&self, bits: u32, state: &mut H, _: Token) {
-        hash_words(self, bits, 0, state);
-      }
-
-      #[inline]
-      fn fmt_decimal(&self, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
-        unsigned::$lower::fmt_magnitude::<N, false>(
-          self, unsigned::$lower::mag_slice(self), f, None, token.place(),
-        )
-      }
-
-      #[inline]
-      fn fmt_pow2(
-        &self,
-        shift: u32,
-        upper: bool,
-        f: &mut fmt::Formatter<'_>,
-        _: Token,
-      ) -> fmt::Result {
-        format::write_pow2(self, None, shift, upper, f)
-      }
-
-      #[inline]
-      fn fmt_exp(&self, upper: bool, f: &mut fmt::Formatter<'_>, token: Token) -> fmt::Result {
-        let marker = if upper { b'E' } else { b'e' };
-        unsigned::$lower::fmt_magnitude::<N, false>(
-          self, unsigned::$lower::mag_slice(self), f, Some(marker), token.place(),
-        )
-      }
-
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      fn radix_bytes(&self, radix: u32, kind: int::output::OutputKind, token: Token) -> std::vec::Vec<u8> {
-        unsigned::$lower::radix_bytes::<N, false>(unsigned::$lower::mag_slice(self), radix, kind, token.place())
-      }
-
-      #[inline]
-      fn from_str_radix_bits(
-        src: &[u8],
-        radix: u32,
-        bits: u32,
-        token: Token,
-      ) -> Result<Self, ParseIntError> {
-        unsigned::$lower::from_str_radix_bits_at(src, radix, bits, false, token.place())
-      }
-
-      #[inline]
-      fn write_bytes(&self, out: &mut [u8], big_endian: bool, _: Token) {
-        unsigned::$lower::write_bytes(self, out, big_endian);
-      }
-
-      #[inline]
-      fn checked_read_bytes(
-        bytes: &[u8],
-        big_endian: bool,
-        bits: u32,
-        _: Token,
-      ) -> Option<Self> {
-        unsigned::$lower::checked_read_bytes(bytes, big_endian, bits)
-      }
-
-      #[inline]
-      fn checked_read_digits(
-        digits: &[u8],
-        big_endian: bool,
-        radix: u32,
-        bits: u32,
-        token: Token,
-      ) -> Option<Self> {
-        unsigned::$lower::checked_read_digits_at(digits, big_endian, radix, bits, token.place())
-      }
-
-      #[inline]
-      fn read_base<I: Iterator<Item = u64>>(
-        digits: I,
-        base: u64,
-        be: bool,
-        bits: u32,
-        token: Token,
-      ) -> Option<Self> {
-        unsigned::$lower::read_base(digits, base, be, bits, token.place())
-      }
-
-      #[inline]
-      fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, _: Token) -> T {
-        let raw: [[u8; size_of::<$limb>()]; N] =
-          core::array::from_fn(|i| self[N - 1 - i].to_be_bytes());
-        let raw = raw.as_flattened();
-        read(&raw[raw.len() - byte_count(bits)..])
-      }
-
-      #[cfg(any(feature = "num-bigint", feature = "parity-scale-codec"))]
-      #[inline]
-      fn with_byte_buffer<T>(bits: u32, use_buf: impl FnOnce(&mut [u8]) -> T, _: Token) -> T {
-        let mut buf = [[0u8; size_of::<$limb>()]; N];
-        use_buf(&mut buf.as_flattened_mut()[..byte_count(bits)])
-      }
-
-      #[inline]
-      fn try_from_be_bytes_with<E>(
-        bits: u32,
-        fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
-        _: Token,
-      ) -> Result<Self, E> {
-        let mut raw = [[0u8; size_of::<$limb>()]; N];
-        let bytes = raw.as_flattened_mut();
-        let offset = bytes.len() - byte_count(bits);
-        fill(&mut bytes[offset..])?;
-        Ok(core::array::from_fn(|i| <$limb>::from_be_bytes(raw[N - 1 - i])))
-      }
-
-      #[inline]
-      fn checked_mul_add_u64(&self, factor: u64, addend: u64, bits: u32, _: Token) -> Option<Self> {
-        unsigned::$lower::append_chunk(self, factor, addend, bits, false)
-      }
-
-      #[inline]
-      fn checked_from_chunks(
-        seed: u64,
-        chunks: impl Iterator<Item = (u64, u64)>,
-        bits: u32,
-        _: Token,
-      ) -> Option<Self> {
-        let mut value = [0; N];
-        let limit = int::input::Limit::new(bits, false, false);
-        let mut used = unsigned::$lower::append_chunk_assign(&mut value, 0, 1, seed, limit)?;
-        for (scale, chunk) in chunks {
-          used = unsigned::$lower::append_chunk_assign(&mut value, used, scale, chunk, limit)?;
-        }
-        Some(value)
-      }
-
-      #[inline]
-      fn div_rem_u64(&self, divisor: u64, _: Token) -> (Self, u64) {
-        unsigned::$lower::div_rem_chunk(self, divisor)
-      }
-
-      #[inline]
-      fn wrapping_read_bytes(bytes: &[u8], big_endian: bool, bits: u32, _: Token) -> Self {
-        unsigned::$lower::wrapping_read_bytes(bytes, big_endian, bits)
-      }
-
-      #[inline]
-      fn saturating_read_bytes(bytes: &[u8], big_endian: bool, bits: u32, _: Token) -> Self {
-        unsigned::$lower::saturating_read_bytes(bytes, big_endian, bits)
-      }
-
-      #[inline]
-      fn from_field_bits(source: u128, start: u32, bits: u32, _: Token) -> Self {
-        unsigned::$lower::extract_bits(source, start, bits)
-      }
-
-      #[inline]
-      fn byte_at(&self, index: usize, _: Token) -> u8 {
-        unsigned::$lower::byte_at(self, index)
-      }
-
-      #[inline]
-      fn swap_bytes_bits(&self, bits: u32, _: Token) -> Self {
-        unsigned::$lower::swap_bytes_bits(self, bits)
-      }
-
-      #[inline]
-      fn is_zero(&self, _: Token) -> bool {
-        unsigned::$lower::is_zero(self)
-      }
-
-      #[inline]
-      fn fits_bits(&self, bits: u32, _: Token) -> bool {
-        unsigned::$lower::fits_bits(self, bits)
-      }
-
-      #[inline]
-      fn overflowing_add_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
-        unsigned::$lower::overflowing_add_bits(self, rhs, bits)
-      }
-
-      #[inline]
-      fn overflowing_sub_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
-        unsigned::$lower::overflowing_sub_bits(self, rhs, bits)
-      }
-
-      #[inline]
-      fn saturating_add_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
-        let mut out = [0; N];
-        unsigned::$lower::saturating_into::<N, false, false>(&mut out, self, rhs, bits);
-        out
-      }
-
-      #[inline]
-      fn saturating_sub_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
-        let mut out = [0; N];
-        unsigned::$lower::saturating_into::<N, true, false>(&mut out, self, rhs, bits);
-        out
-      }
-
-      #[inline]
-      fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
-        unsigned::$lower::overflowing_mul_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-        unsigned::$lower::checked_mul_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn overflowing_neg_bits(&self, bits: u32, _: Token) -> (Self, bool) {
-        unsigned::$lower::overflowing_neg_bits(self, bits)
-      }
-
-      #[inline]
-      fn carrying_add_bits(&self, rhs: &Self, carry: bool, bits: u32, _: Token) -> (Self, bool) {
-        unsigned::$lower::carrying_add_bits(self, rhs, carry, bits)
-      }
-
-      #[inline]
-      fn borrowing_sub_bits(&self, rhs: &Self, borrow: bool, bits: u32, _: Token) -> (Self, bool) {
-        unsigned::$lower::borrowing_sub_bits(self, rhs, borrow, bits)
-      }
-
-      #[inline]
-      fn add_signed_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, Ordering) {
-        unsigned::$lower::add_signed_bits(self, rhs, bits)
-      }
-
-      #[inline]
-      fn sub_signed_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, Ordering) {
-        unsigned::$lower::sub_signed_bits(self, rhs, bits)
-      }
-
-      #[inline]
-      fn checked_signed_diff_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        unsigned::$lower::checked_signed_diff_bits(self, rhs, bits)
-      }
-
-      #[inline]
-      fn carrying_mul_bits(&self, rhs: &Self, carry: &Self, bits: u32, token: Token) -> (Self, Self) {
-        unsigned::$lower::carrying_mul_bits_at(self, rhs, carry, bits, token.place())
-      }
-
-      #[inline]
-      fn carrying_mul_add_bits(
-        &self,
-        rhs: &Self,
-        carry: &Self,
-        add: &Self,
-        bits: u32,
-        token: Token,
-      ) -> (Self, Self) {
-        unsigned::$lower::carrying_mul_add_bits_at(self, rhs, carry, add, bits, token.place())
-      }
-
-      #[inline]
-      fn is_one(&self, _: Token) -> bool {
-        unsigned::$lower::is_one(self)
-      }
-
-      #[inline]
-      fn quotient_bits(
-        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
-      ) -> Result<Self, DivError> {
-        unsigned::$lower::quotient_bits_at::<N, false>(self, rhs, bits, mode, token.place())
-      }
-
-      #[inline]
-      fn remainder_bits(
-        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
-      ) -> Result<Self, DivError> {
-        unsigned::$lower::remainder_bits_at::<N, false>(self, rhs, bits, mode, token.place())
-      }
-
-      #[cfg(any(test, feature = "num-traits"))]
-      #[inline]
-      fn quotient_remainder_bits(
-        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
-      ) -> Result<(Self, Self), DivError> {
-        unsigned::$lower::quotient_remainder_bits_at::<N, false>(
-          self, rhs, bits, mode, token.place(),
-        )
-      }
-
-      #[inline]
-      fn exact_division_bits(
-        &self, rhs: &Self, bits: u32, token: Token,
-      ) -> Result<Option<Self>, DivError> {
-        unsigned::$lower::exact_division_bits_at::<N, false>(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      #[track_caller]
-      fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, token: Token) -> Option<Self> {
-        unsigned::$lower::multiple_bits_at::<N, false>(self, rhs, bits, checked, token.place())
-      }
-
-      #[inline]
-      fn overflowing_pow_bits(&self, exp: u32, bits: u32, token: Token) -> (Self, bool) {
-        unsigned::$lower::overflowing_pow_bits_at(self, exp, bits, token.place())
-      }
-
-      #[inline]
-      fn checked_pow_bits(&self, exp: u32, bits: u32, token: Token) -> Option<Self> {
-        unsigned::$lower::checked_pow_bits_at(self, exp, bits, token.place())
-      }
-
-      #[inline]
-      fn checked_isqrt(&self, token: Token) -> Option<Self> {
-        unsigned::$lower::checked_isqrt_at(self, token.place())
-      }
-
-      #[inline]
-      fn checked_nth_root(&self, n: u32, token: Token) -> Option<Self> {
-        unsigned::$lower::checked_nth_root_at(self, n, token.place())
-      }
-
-      #[inline]
-      fn checked_ilog(&self, base: &Self, token: Token) -> Option<u32> {
-        unsigned::$lower::checked_ilog_at(self, base, token.place())
-      }
-
-      #[inline]
-      fn checked_ilog2(&self, _: Token) -> Option<u32> {
-        unsigned::$lower::checked_ilog2(self)
-      }
-
-      #[inline]
-      fn checked_ilog10(&self, token: Token) -> Option<u32> {
-        unsigned::$lower::checked_ilog10_at(self, token.place())
-      }
-
-      #[inline]
-      fn midpoint(&self, rhs: &Self, _: Token) -> Self {
-        unsigned::$lower::midpoint(self, rhs)
-      }
-
-      #[inline]
-      fn abs_diff(&self, rhs: &Self, _: Token) -> Self {
-        unsigned::$lower::abs_diff(self, rhs)
-      }
-
-      #[inline]
-      fn gcd(&self, rhs: &Self, token: Token) -> Self {
-        unsigned::$lower::gcd_at(self, rhs, token.place())
-      }
-
-      #[inline]
-      fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-        unsigned::$lower::checked_lcm_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn extended_gcd(&self, rhs: &Self, token: Token) -> (Self, Self, Self) {
-        unsigned::$lower::extended_gcd_at(self, rhs, token.place())
-      }
-
-      #[inline]
-      fn is_multiple_of(&self, rhs: &Self, token: Token) -> bool {
-        unsigned::$lower::is_multiple_of_at(self, rhs, token.place())
-      }
-
-      #[inline]
-      fn next_power_of_two_bits(&self, bits: u32, _: Token) -> (Self, bool) {
-        unsigned::$lower::next_power_of_two_bits(self, bits)
-      }
-
-      #[inline]
-      fn inv_ring_bits(&self, bits: u32, token: Token) -> Option<Self> {
-        unsigned::$lower::inv_ring_bits_at(self, bits, token.place())
-      }
-
-      #[inline]
-      fn mul_redc_bits(
-        &self,
-        rhs: &Self,
-        modulus: &Self,
-        inv: u64,
-        bits: u32,
-        token: Token,
-      ) -> Option<Self> {
-        unsigned::$lower::mul_redc_bits_at(self, rhs, modulus, inv, bits, token.place())
-      }
-
-      #[inline]
-      fn square_redc_bits(
-        &self,
-        modulus: &Self,
-        inv: u64,
-        bits: u32,
-        token: Token,
-      ) -> Option<Self> {
-        unsigned::$lower::square_redc_bits_at(self, modulus, inv, bits, token.place())
-      }
-
-      #[inline]
-      fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        unsigned::$lower::add_mod_at(self, rhs, modulus, token.place())
-      }
-
-      #[inline]
-      fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        unsigned::$lower::sub_mod_at(self, rhs, modulus, token.place())
-      }
-
-      #[inline]
-      fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        unsigned::$lower::mul_mod_at(self, rhs, modulus, token.place())
-      }
-
-      #[inline]
-      fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
-        unsigned::$lower::neg_mod_at(self, modulus, token.place())
-      }
-
-      #[inline]
-      fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        unsigned::$lower::pow_mod_at(self, exp, modulus, token.place())
-      }
-
-      #[inline]
-      fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
-        unsigned::$lower::inv_mod_at(self, modulus, token.place())
-      }
-
-      #[inline]
-      fn and(&self, rhs: &Self, _: Token) -> Self {
-        unsigned::$lower::and(self, rhs)
-      }
-
-      #[inline]
-      fn or(&self, rhs: &Self, _: Token) -> Self {
-        unsigned::$lower::or(self, rhs)
-      }
-
-      #[inline]
-      fn xor(&self, rhs: &Self, _: Token) -> Self {
-        unsigned::$lower::xor(self, rhs)
-      }
-
-      #[inline]
-      fn not_bits(&self, bits: u32, _: Token) -> Self {
-        unsigned::$lower::not_bits(self, bits)
-      }
-
-      #[inline]
-      fn count_ones_bits(&self, bits: u32, _: Token) -> u32 {
-        unsigned::$lower::count_ones_bits(self, bits)
-      }
+/// Shared rows of [`UintCore`] and [`IntCore`] for an array storage `[$limb; N]`. `$lower` is the
+/// unsigned limb layer used for sign-independent operations and signed-parameterized kernels;
+/// `$sign_mod::$layer` is the sign-specific layer (`unsigned::$lower` or `signed::$upper`);
+/// `$signed` is `false` for `UintCore` and `true` for `IntCore`.
+macro_rules! array_rows {
+  ($limb:ident, $lower:ident, $sign_mod:ident :: $layer:ident, $signed:literal) => {
+    const PRODUCT_LIMB_BITS: u32 = $limb::BITS;
 
     array_storage!(@lend $limb);
 
@@ -4614,195 +3767,352 @@ macro_rules! array_storage {
     {
     }
 
+    // `typenum`'s alias for `IsEqual::Output` is named `Eq`, as the trait of `core` is.
+    impl<B, const N: usize> BitsFill<[$limb; N]> for B
+    where
+      B: IsEqual<Shleft<U<N>, $bits_log2>>,
+      Const<N>: ToUInt,
+      U<N>: Shl<$bits_log2>,
+      <B as IsEqual<Shleft<U<N>, $bits_log2>>>::Output: ReprFilled,
+    {
+    }
+
+    impl<const N: usize> UintRepr for [$limb; N] {
+      type Signed = Self;
+      type NonZero = Self;
+    }
+
+    impl<const N: usize> UintCore for [$limb; N] {
+      array_rows!($limb, $lower, unsigned::$lower, false);
+
+      type DigitState = Self;
+
       #[inline]
-      fn checked_ilog(&self, base: &Self, token: Token) -> Option<u32> {
-        signed::$upper::checked_ilog_at(self, base, token.place())
+      fn read_ruint(
+        digits: &[u8], radix: u32, bits: u32, nonzero: bool, token: Token,
+      ) -> Result<Self, ParseIntError> {
+        let value = unsigned::$lower::read_ruint_at(digits, radix, bits, token.place())?;
+        if nonzero && unsigned::$lower::is_zero(&value) {
+          return Err(crate::int::parse_errors::ZERO);
+        }
+        Ok(value)
       }
 
       #[inline]
-      fn checked_ilog2(&self, _: Token) -> Option<u32> {
-        signed::$upper::checked_ilog2(self)
+      fn read_hex_digits(digits: &[u8], bits: u32, _: Token) -> Result<Self, ParseIntError> {
+        unsigned::$lower::hex_input_digits(digits, bits)
       }
 
       #[inline]
-      fn checked_ilog10(&self, token: Token) -> Option<u32> {
-        signed::$upper::checked_ilog10_at(self, token.place())
+      fn digit_state(&self, _: Token) -> Self {
+        *self
       }
 
       #[inline]
-      fn midpoint(&self, rhs: &Self, _: Token) -> Self {
-        signed::$upper::midpoint(self, rhs)
+      fn digit_word(state: &Self, index: usize, _: Token) -> u64 {
+        unsigned::$lower::word(state, index)
       }
 
       #[inline]
-      fn abs_diff(&self, rhs: &Self, _: Token) -> Self {
-        signed::$upper::abs_diff(self, rhs)
+      fn take_chunk(state: &mut Self, words: usize, divisor: u64, _: Token) -> (usize, u64) {
+        unsigned::$lower::div_rem_chunk_assign(state, words, divisor)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      fn base_tree(&self, base: u32, digits: &mut [u64], token: Token) -> Option<usize> {
+        unsigned::$lower::base_tree(self, base, digits, token.place())
+      }
+
+      type Complement = Self;
+
+      #[inline]
+      fn hash_limbs<H: Hasher>(&self, bits: u32, state: &mut H, _: Token) {
+        hash_words(self, bits, 0, state);
       }
 
       #[inline]
-      fn gcd(&self, rhs: &Self, token: Token) -> Self {
-        signed::$upper::gcd_at(self, rhs, token.place())
+      fn fmt_pow2(
+        &self,
+        shift: u32,
+        upper: bool,
+        f: &mut fmt::Formatter<'_>,
+        _: Token,
+      ) -> fmt::Result {
+        format::write_pow2(self, None, shift, upper, f)
       }
 
       #[inline]
-      fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-        signed::$upper::checked_lcm_bits_at(self, rhs, bits, token.place())
+      fn checked_read_digits(
+        digits: &[u8],
+        big_endian: bool,
+        radix: u32,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        unsigned::$lower::checked_read_digits_at(digits, big_endian, radix, bits, token.place())
       }
 
       #[inline]
-      fn extended_gcd(&self, rhs: &Self, token: Token) -> (Self, Self, Self) {
-        signed::$upper::extended_gcd_at(self, rhs, token.place())
+      fn read_base<I: Iterator<Item = u64>>(
+        digits: I,
+        base: u64,
+        be: bool,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        unsigned::$lower::read_base(digits, base, be, bits, token.place())
       }
 
       #[inline]
-      fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        signed::$upper::add_mod_at(self, rhs, modulus, token.place())
+      fn with_be_bytes<T>(&self, bits: u32, read: impl FnOnce(&[u8]) -> T, _: Token) -> T {
+        let raw: [[u8; size_of::<$limb>()]; N] =
+          core::array::from_fn(|i| self[N - 1 - i].to_be_bytes());
+        let raw = raw.as_flattened();
+        read(&raw[raw.len() - byte_count(bits)..])
+      }
+
+      #[cfg(any(feature = "num-bigint", feature = "parity-scale-codec"))]
+      #[inline]
+      fn with_byte_buffer<T>(bits: u32, use_buf: impl FnOnce(&mut [u8]) -> T, _: Token) -> T {
+        let mut buf = [[0u8; size_of::<$limb>()]; N];
+        use_buf(&mut buf.as_flattened_mut()[..byte_count(bits)])
       }
 
       #[inline]
-      fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        signed::$upper::sub_mod_at(self, rhs, modulus, token.place())
+      fn try_from_be_bytes_with<E>(
+        bits: u32,
+        fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
+        _: Token,
+      ) -> Result<Self, E> {
+        let mut raw = [[0u8; size_of::<$limb>()]; N];
+        let bytes = raw.as_flattened_mut();
+        let offset = bytes.len() - byte_count(bits);
+        fill(&mut bytes[offset..])?;
+        Ok(core::array::from_fn(|i| <$limb>::from_be_bytes(raw[N - 1 - i])))
       }
 
       #[inline]
-      fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        signed::$upper::mul_mod_at(self, rhs, modulus, token.place())
+      fn checked_mul_add_u64(&self, factor: u64, addend: u64, bits: u32, _: Token) -> Option<Self> {
+        unsigned::$lower::append_chunk(self, factor, addend, bits, false)
       }
 
       #[inline]
-      fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
-        signed::$upper::neg_mod_at(self, modulus, token.place())
+      fn checked_from_chunks(
+        seed: u64,
+        chunks: impl Iterator<Item = (u64, u64)>,
+        bits: u32,
+        _: Token,
+      ) -> Option<Self> {
+        let mut value = [0; N];
+        let limit = int::input::Limit::new(bits, false, false);
+        let mut used = unsigned::$lower::append_chunk_assign(&mut value, 0, 1, seed, limit)?;
+        for (scale, chunk) in chunks {
+          used = unsigned::$lower::append_chunk_assign(&mut value, used, scale, chunk, limit)?;
+        }
+        Some(value)
+      }
+
+      #[inline]
+      fn div_rem_u64(&self, divisor: u64, _: Token) -> (Self, u64) {
+        unsigned::$lower::div_rem_chunk(self, divisor)
+      }
+
+      #[inline]
+      fn add_signed_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, Ordering) {
+        unsigned::$lower::add_signed_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn sub_signed_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, Ordering) {
+        unsigned::$lower::sub_signed_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn checked_signed_diff_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
+        unsigned::$lower::checked_signed_diff_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn carrying_mul_bits(&self, rhs: &Self, carry: &Self, bits: u32, token: Token) -> (Self, Self) {
+        unsigned::$lower::carrying_mul_bits_at(self, rhs, carry, bits, token.place())
+      }
+
+      #[inline]
+      fn carrying_mul_add_bits(
+        &self,
+        rhs: &Self,
+        carry: &Self,
+        add: &Self,
+        bits: u32,
+        token: Token,
+      ) -> (Self, Self) {
+        unsigned::$lower::carrying_mul_add_bits_at(self, rhs, carry, add, bits, token.place())
+      }
+
+      #[inline]
+      fn is_multiple_of(&self, rhs: &Self, token: Token) -> bool {
+        unsigned::$lower::is_multiple_of_at(self, rhs, token.place())
+      }
+
+      #[inline]
+      fn next_power_of_two_bits(&self, bits: u32, _: Token) -> (Self, bool) {
+        unsigned::$lower::next_power_of_two_bits(self, bits)
+      }
+
+      #[inline]
+      fn inv_ring_bits(&self, bits: u32, token: Token) -> Option<Self> {
+        unsigned::$lower::inv_ring_bits_at(self, bits, token.place())
+      }
+
+      #[inline]
+      fn mul_redc_bits(
+        &self,
+        rhs: &Self,
+        modulus: &Self,
+        inv: u64,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        unsigned::$lower::mul_redc_bits_at(self, rhs, modulus, inv, bits, token.place())
+      }
+
+      #[inline]
+      fn square_redc_bits(
+        &self,
+        modulus: &Self,
+        inv: u64,
+        bits: u32,
+        token: Token,
+      ) -> Option<Self> {
+        unsigned::$lower::square_redc_bits_at(self, modulus, inv, bits, token.place())
+      }
+
+      #[inline]
+      fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Self> {
+        unsigned::$lower::pow_mod_at(self, exp, modulus, token.place())
+      }
+
+      #[inline]
+      fn cast_signed_bits(self, bits: u32, _: Token) -> Self {
+        unsigned::$lower::cast_signed_bits(&self, bits)
+      }
+
+      #[inline]
+      fn saturating_cast_signed_bits(self, bits: u32, _: Token) -> Self {
+        unsigned::$lower::saturating_cast_signed_bits(&self, bits)
+      }
+
+      #[inline]
+      fn lend_nonzero<B>(nonzero: &Uint<B, Self>, _: Token) -> View<'_, Uint<B, Self>> {
+        View::Lent(nonzero)
+      }
+    }
+
+    impl<const N: usize> IntRepr for [$limb; N] {
+      type Unsigned = Self;
+      type NonZero = Self;
+    }
+
+    impl<const N: usize> IntCore for [$limb; N] {
+      array_rows!($limb, $lower, signed::$upper, true);
+
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
+        unsigned::$lower::negative_hex_at(digits, bits, token.place())
+      }
+
+      type Magnitude = Self;
+
+      #[inline]
+      #[track_caller]
+      fn forward_neg_assign(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::forward_neg_assign::<N, true>(self, bits);
+      }
+
+      #[inline]
+      fn saturating_neg_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_neg_assign(self, bits);
+      }
+
+      #[inline]
+      fn hash_limbs<H: Hasher>(&self, bits: u32, state: &mut H, _: Token) {
+        // The limbs above the sign bit hold its copies, so the lowest limbs hold the two's
+        // complement of the value, and the limbs beyond a storage narrower than the words read as
+        // further copies.
+        let fill = if signed::$upper::is_negative(self) { $limb::MAX } else { 0 };
+        hash_words(self, bits, fill, state);
+      }
+
+      #[inline]
+      fn fmt_pow2(
+        &self,
+        bits: u32,
+        shift: u32,
+        upper: bool,
+        f: &mut fmt::Formatter<'_>,
+        _: Token,
+      ) -> fmt::Result {
+        let width = signed::$upper::is_negative(self).then_some(bits);
+        format::write_pow2(self, width, shift, upper, f)
+      }
+
+      #[inline]
+      fn is_negative(&self, _: Token) -> bool {
+        signed::$upper::is_negative(self)
+      }
+
+      #[inline]
+      fn is_positive(&self, _: Token) -> bool {
+        signed::$upper::is_positive(self)
+      }
+
+      #[inline]
+      fn add_unsigned_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
+        signed::$upper::add_unsigned_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn sub_unsigned_bits(&self, rhs: &Self, bits: u32, _: Token) -> (Self, bool) {
+        signed::$upper::sub_unsigned_bits(self, rhs, bits)
+      }
+
+      #[inline]
+      fn carrying_mul_bits(
+        &self,
+        rhs: &Self,
+        carry: &Self,
+        bits: u32,
+        token: Token,
+      ) -> (Self::Magnitude, Self) {
+        signed::$upper::carrying_mul_bits_at(self, rhs, carry, bits, token.place())
+      }
+
+      #[inline]
+      fn carrying_mul_add_bits(
+        &self,
+        rhs: &Self,
+        carry: &Self,
+        add: &Self,
+        bits: u32,
+        token: Token,
+      ) -> (Self::Magnitude, Self) {
+        signed::$upper::carrying_mul_add_bits_at(self, rhs, carry, add, bits, token.place())
+      }
+
+      #[inline]
+      fn signum(&self, _: Token) -> Self {
+        signed::$upper::signum(self)
+      }
+
+      #[inline]
+      fn unsigned_abs(&self, _: Token) -> Self {
+        signed::$upper::unsigned_abs(self)
       }
 
       #[inline]
       fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Option<Self>> {
         signed::$upper::pow_mod_at(self, exp, modulus, token.place())
-      }
-
-      #[inline]
-      fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
-        signed::$upper::inv_mod_at(self, modulus, token.place())
-      }
-
-      // The limbs combine as unsigned ones do, and so do the copies of the signs.
-      #[inline]
-      fn and(&self, rhs: &Self, _: Token) -> Self {
-        unsigned::$lower::and(self, rhs)
-      }
-
-      #[inline]
-      fn or(&self, rhs: &Self, _: Token) -> Self {
-        unsigned::$lower::or(self, rhs)
-      }
-
-      #[inline]
-      fn xor(&self, rhs: &Self, _: Token) -> Self {
-        unsigned::$lower::xor(self, rhs)
-      }
-
-      #[inline]
-      fn not_bits(&self, bits: u32, _: Token) -> Self {
-        signed::$upper::not_bits(self, bits)
-      }
-
-      #[inline]
-      fn count_ones_bits(&self, bits: u32, _: Token) -> u32 {
-        signed::$upper::count_ones_bits(self, bits)
-      }
-
-      #[inline]
-      fn leading_zeros_bits(&self, bits: u32, _: Token) -> u32 {
-        signed::$upper::leading_zeros_bits(self, bits)
-      }
-
-      #[inline]
-      fn trailing_zeros_bits(&self, bits: u32, _: Token) -> u32 {
-        signed::$upper::trailing_zeros_bits(self, bits)
-      }
-
-      #[inline]
-      fn leading_ones_bits(&self, bits: u32, _: Token) -> u32 {
-        signed::$upper::leading_ones_bits(self, bits)
-      }
-
-      #[inline]
-      fn trailing_ones_bits(&self, bits: u32, _: Token) -> u32 {
-        signed::$upper::trailing_ones_bits(self, bits)
-      }
-
-      #[inline]
-      fn highest_one_bits(&self, bits: u32, _: Token) -> Option<u32> {
-        signed::$upper::highest_one_bits(self, bits)
-      }
-
-      #[inline]
-      fn lowest_one(&self, _: Token) -> Option<u32> {
-        signed::$upper::lowest_one(self)
-      }
-
-      #[inline]
-      fn isolate_highest_one_bits(&self, bits: u32, _: Token) -> Self {
-        signed::$upper::isolate_highest_one_bits(self, bits)
-      }
-
-      #[inline]
-      fn isolate_lowest_one_bits(&self, bits: u32, _: Token) -> Self {
-        signed::$upper::isolate_lowest_one_bits(self, bits)
-      }
-
-      #[inline]
-      fn reverse_bits_bits(&self, bits: u32, _: Token) -> Self {
-        signed::$upper::reverse_bits_bits(self, bits)
-      }
-
-      #[inline]
-      fn rotate_left_bits(&self, n: u32, bits: u32, _: Token) -> Self {
-        signed::$upper::rotate_left_bits(self, n, bits)
-      }
-
-      #[inline]
-      fn rotate_right_bits(&self, n: u32, bits: u32, _: Token) -> Self {
-        signed::$upper::rotate_right_bits(self, n, bits)
-      }
-
-      #[inline]
-      fn overflowing_shl_bits(&self, rhs: u32, bits: u32, _: Token) -> (Self, bool) {
-        signed::$upper::overflowing_shl_bits(self, rhs, bits)
-      }
-
-      #[inline]
-      fn overflowing_shr_bits(&self, rhs: u32, bits: u32, _: Token) -> (Self, bool) {
-        signed::$upper::overflowing_shr_bits(self, rhs, bits)
-      }
-
-      #[inline]
-      fn unbounded_shl_bits(&self, rhs: u32, bits: u32, _: Token) -> Self {
-        signed::$upper::unbounded_shl_bits(self, rhs, bits)
-      }
-
-      #[inline]
-      fn unbounded_shr_bits(&self, rhs: u32, bits: u32, _: Token) -> Self {
-        signed::$upper::unbounded_shr_bits(self, rhs, bits)
-      }
-
-      #[inline]
-      fn shl_exact_bits(&self, rhs: u32, bits: u32, _: Token) -> Option<Self> {
-        signed::$upper::shl_exact_bits(self, rhs, bits)
-      }
-
-      #[inline]
-      fn shr_exact_bits(&self, rhs: u32, bits: u32, _: Token) -> Option<Self> {
-        signed::$upper::shr_exact_bits(self, rhs, bits)
-      }
-
-      #[inline]
-      fn bit(&self, index: u32, bits: u32, _: Token) -> bool {
-        signed::$upper::bit(self, index, bits)
-      }
-
-      #[inline]
-      fn with_bit(&self, index: u32, set: bool, bits: u32, _: Token) -> Option<Self> {
-        signed::$upper::with_bit(self, index, set, bits)
       }
 
       #[inline]
@@ -4816,108 +4126,8 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn to_nonzero(self, _: Token) -> Option<Self> {
-        if signed::$upper::is_zero(&self) {
-          None
-        } else {
-          Some(self)
-        }
-      }
-
-      #[inline]
-      fn from_nonzero(nonzero: Self, _: Token) -> Self {
-        nonzero
-      }
-
-      #[inline]
-      fn with_nonzero<T>(nonzero: &Self, f: impl FnOnce(&Self) -> T, _: Token) -> T {
-        f(nonzero)
-      }
-
-      #[inline]
       fn lend_nonzero<B>(nonzero: &Int<B, Self>, _: Token) -> View<'_, Int<B, Self>> {
         View::Lent(nonzero)
-      }
-
-      #[inline]
-      fn known_nonzero(self, _: Token) -> Self {
-        debug_assert!(!signed::$upper::is_zero(&self), "a non-zero result is zero");
-        self
-      }
-
-      #[inline]
-      fn word(&self, index: usize, _: Token) -> u64 {
-        signed::$upper::word(self, index)
-      }
-
-      #[inline]
-      fn from_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
-        if bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64 {
-          return limbs_of_words(word, |low| low as $limb);
-        }
-        let mut out = limbs_of_words(word, |low| low as $limb);
-        unsigned::$lower::extend_assign(&mut out, bits, true);
-        out
-      }
-
-      #[inline]
-      fn float_bits(&self, format: FloatFormat, _: Token) -> u64 {
-        signed::$upper::float_bits(self, format)
-      }
-
-      #[inline]
-      fn from_float(
-        parts: FloatParts,
-        mode: RoundingMode,
-        bits: u32,
-        _: Token,
-      ) -> Result<Self, FromFloatError> {
-        signed::$upper::place_magnitude(int::float::round_magnitude(parts, mode), bits)
-      }
-
-      #[inline]
-      fn leading(&self, _: Token) -> Leading {
-        signed::$upper::leading(self)
-      }
-
-      #[inline]
-      fn place_wide(rounded: Rounded<u128>, _: Token) -> Self {
-        signed::$upper::place_wide(rounded)
-      }
-
-      #[inline]
-      fn checked_read_limbs(
-        limbs: &[<Self as ReprLimb>::Limb],
-        bits: u32,
-        _: Token,
-      ) -> Option<Self> {
-        signed::$upper::checked_read_limbs(limbs, bits)
-      }
-
-      #[inline]
-      fn wrapping_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, _: Token) -> Self {
-        signed::$upper::wrapping_read_limbs(limbs, bits)
-      }
-
-      #[inline]
-      fn saturating_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, _: Token) -> Self {
-        signed::$upper::saturating_read_limbs(limbs, bits)
-      }
-
-      #[inline]
-      fn from_words_filled(
-        word: impl Fn(usize) -> u64,
-        count: usize,
-        fill_ones: bool,
-        bits: u32,
-        _: Token,
-      ) -> Self {
-        if bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64 {
-          return limbs_of_words_filled(word, count, fill_ones, |low| low as $limb);
-        }
-        let mut out = limbs_of_words_filled(word, count, fill_ones, |low| low as $limb);
-        unsigned::$lower::extend_assign(&mut out, bits, true);
-        out
       }
     }
 
