@@ -1379,9 +1379,17 @@
 //! [`FixedBytes`], [`FixedHash`], [`Decimal`], [`Wrapping`], [`Saturating`], and [`Rounded`]: each
 //! value of the type has the same probability, for a decimal each one from `MIN` to `MAX`. The
 //! samplers of the module `karat::rand` (`UniformUint`, `UniformInt`, `UniformDecimal`,
-//! `UniformWrapping`, `UniformSaturating`, and `UniformRounded`) sample a range of the integers,
-//! the decimals and their wrappers, also without a bias, for `Uniform` and `random_range`. An empty
-//! range is an error of `Uniform` and a panic of `random_range`, as for the native integers.
+//! `UniformDynamicDecimal`, `UniformWrapping`, `UniformSaturating`, and `UniformRounded`) sample a
+//! range of the integers, the decimals (including [`DynamicDecimal`] and `GrowingDecimal`) and
+//! their wrappers, also without a bias, for `Uniform` and `random_range`. An empty range is an
+//! error of `Uniform` and a panic of `random_range`, as for the native integers.
+//!
+//! For [`DynamicDecimal`] and `GrowingDecimal`, a range brings both bounds to `max(low.scale(),
+//! high.scale())` exactly, samples every multiple of that unit uniformly without a bias, and
+//! returns the result at that scale; bounds that have no common scale within `D` digits return
+//! `Error::NonFinite`. `StandardUniform` is intentionally omitted for [`DynamicDecimal`] and
+//! `GrowingDecimal` because a run-time `i32` scale has no useful distribution over every value —
+//! use explicit ranges instead.
 //!
 //! A [`Float`] is sampled as `rand` samples an `f32`, in every format and storage.
 //! `StandardUniform` gives one of the multiples of `2^-n` from 0 to `1 - 2^-n`, each with the same
@@ -1534,7 +1542,13 @@
 //! nonzero types also reject zero. [`FixedBytes`] and [`FixedHash`] use that many big-endian
 //! bytes. Zero bits take no bytes. [`Decimal`] uses its full inline coefficient width,
 //! little-endian, and checks the digit bound. [`Scaled<Decimal>`](Scaled) adds a little-endian
-//! `u16`. [`RoundingMode`] takes one byte, 0 through 7 in declaration order.
+//! `u16`. Fixed-width [`DynamicDecimal`] writes its full-width little-endian two's-complement
+//! coefficient followed by `scale: i32` little-endian, checks the digit bound on validation,
+//! exposes `CheckedValue::scale()`, and compares and hashes by numeric value in agreement with the
+//! native `Ord` and `Hash` (so `1.5` and `1.50` compare equal and hash identically).
+//! `GrowingDecimal` is intentionally omitted because an `ArchivedValue` has a fixed width and
+//! holds no pointer; archive its text or its `borsh` bytes instead. [`RoundingMode`] takes one
+//! byte, 0 through 7 in declaration order.
 //!
 //! [`Float`] preserves the exact encoding, including NaN payloads and all x87 encodings,
 //! in `ceil(BITS / 8)` little-endian bytes with zero high bits. Borsh rejects NaNs and normalizes
@@ -1555,14 +1569,19 @@
 //!
 //! # Optional `parity-scale-codec` integration
 //!
-//! SCALE (`parity-scale-codec` 3, `no_std` with `alloc`) uses the fixed Borsh layout below.
+//! SCALE (`parity-scale-codec` 3, `no_std` with `alloc`) uses the Borsh layout below.
 //! Integers of 8, 16, 32, 64 and 128 bits match the native SCALE integers. [`FixedBits`] is
 //! little-endian, [`FixedBytes`] and [`FixedHash`] big-endian. A [`Scaled`] decimal appends its
-//! two-byte little-endian scale. [`Float`] is excluded because `Encode` cannot reject a NaN.
+//! two-byte little-endian scale, fixed-width [`DynamicDecimal`] appends its four-byte
+//! little-endian `i32` scale, and `GrowingDecimal` uses the canonical variable-length Borsh byte
+//! encoding (reading in chunks of at most 4 KiB and validating before allocating). [`Float`] is
+//! excluded because `Encode` cannot reject a NaN.
 //! There is no `Compact` implementation. Convert an unsigned value of at most 128 bits to a
 //! native unsigned integer first for compact encoding.
 //!
-//! Every storage supports `Encode`, `Decode`, `DecodeWithMemTracking` and `MaxEncodedLen`.
+//! Every fixed storage supports `Encode`, `Decode`, `DecodeWithMemTracking` and `MaxEncodedLen`;
+//! `GrowingDecimal` implements `Encode`, `Decode` and `DecodeWithMemTracking` without
+//! `MaxEncodedLen`.
 //! Karat implements `EncodeLike<Self>` only, even when two storages give identical bytes.
 //! The reader checks padding, sign extension, nonzero values and decimal bounds before
 //! allocating the result. A boxed value counts toward the depth limit even if the box holds
@@ -1584,9 +1603,9 @@
 //!
 //! `ndarray` 0.17 links `alloc` in `no_std`. The feature does nothing without atomic pointers.
 //! Arrays can hold any `Clone` element. `ScalarOperand` lets [`Uint`], [`Int`], [`Decimal`],
-//! [`Scaled`], [`Rounded`], [`Wrapping`], [`Saturating`] and [`Float`] appear on the right of
-//! an elementwise operator. The element must support that operator. For decimal multiplication
-//! choose a rounding policy with [`Rounded`].
+//! [`Scaled`], [`DynamicDecimal`] (including `GrowingDecimal`), [`Rounded`], [`Wrapping`],
+//! [`Saturating`] and [`Float`] appear on the right of an elementwise operator. The element must
+//! support that operator. For decimal multiplication choose a rounding policy with [`Rounded`].
 //!
 //! ```
 //! # #[cfg(all(feature = "ndarray", target_has_atomic = "ptr"))]
@@ -1623,10 +1642,11 @@
 //! that holds the type, from 8 to 128 bits. The host can apply hints such as `{:#x}`.
 //! [`Wrapping`] and [`Saturating`] pass the formatter to the inner value.
 //!
-//! Wider integers, [`Decimal`], [`Scaled`], [`Rounded`], [`FixedBytes`], [`FixedHash`],
-//! [`FixedBits`], [`Float`], [`RoundingMode`] and the errors available without other features
-//! send their `Display` text through `Display2Format`. These values are formatted on the device,
-//! so host hints have no effect. Hashes retain the full `0x`-prefixed text.
+//! Wider integers, [`Decimal`], [`Scaled`], [`DynamicDecimal`] (including `GrowingDecimal`),
+//! [`Rounded`], [`FixedBytes`], [`FixedHash`], [`FixedBits`], [`Float`], [`RoundingMode`] and the
+//! errors available without other features (including [`DynamicDecimalError`]) send their
+//! `Display` text through `Display2Format`. These values are formatted on the device, so host
+//! hints have no effect. Hashes retain the full `0x`-prefixed text.
 //!
 //! ```text
 //! use defmt::{Format, Formatter};
@@ -1654,6 +1674,14 @@
 //!     rejecting zero on non-zero types.
 //!   - [`Decimal`] encodes as the canonical little-endian coefficient of `R::Inline` and validates
 //!     `|c| <= 10^(Integral + Fraction) - 1`; [`Scaled`] appends `scale: u16` in little-endian.
+//!   - Fixed-width [`DynamicDecimal`] encodes as the full-width little-endian two's-complement
+//!     coefficient followed by `scale: i32` little-endian (constant size) and validates
+//!     `|c| <= 10^DIGITS - 1`. `GrowingDecimal` encodes canonically as `sign: u8` (`0` or `1`),
+//!     `len: u32` little-endian byte length of the minimal little-endian magnitude (with a non-zero
+//!     last byte, and zero encoded as `sign = 0, len = 0`), the magnitude bytes, and `scale: i32`
+//!     little-endian; decoding refuses invalid signs, sign `1` on zero, trailing zero bytes,
+//!     lengths above what `DIGITS` requires before allocating, and out-of-range magnitudes as
+//!     `InvalidData`, reading magnitudes in chunks of at most 4 KiB.
 //!   - [`Float`] encodes as the `ceil(BITS / 8)` little-endian bytes of its encoding, as `borsh`
 //!     writes an `f32`. A NaN is refused in both directions, as that of an `f32` is, so a value has
 //!     one encoding: a pseudo-denormal of [`f80`] is written as the normal number of its value, and
@@ -1670,6 +1698,10 @@
 //!     `"x-karat-digits"`, and distinct signed/unsigned schema names and IDs. The pattern of a
 //!     `Scaled` does not count the zeros at the end: a text of more than 65535 fraction digits
 //!     passes it and does not read.
+//!   - [`DynamicDecimal`] and `GrowingDecimal` emit `"type": "string"` with a description, a
+//!     pattern matching every canonical `serde` (`Display`) string including exponent notation,
+//!     `"x-rust-type"`, `"x-karat-digits"`, and distinct schema names (`DynamicDecimal_{D}`,
+//!     `UnsignedDynamicDecimal_{D}`, `GrowingDecimal_{D}`) and IDs.
 //!   - [`FixedBits`], [`FixedBytes`], and [`FixedHash`] emit `"type": "string"` matching `"^0x$"`
 //!     at zero bits or `"^0x[0-9a-fA-F]*$"`, with the first digits bounded for a width that is no
 //!     multiple of 8, and exact `minLength` / `maxLength`.

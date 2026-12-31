@@ -535,19 +535,19 @@ uniform bits otherwise, and shrinks toward zero, few significant bits and one.
 | `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal`, `Rounded`, `Float`, `RoundingMode`, `FixedBytes` and `FixedHash` |
 | `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, and of `Float`, `f32` and `f64` these with their inverses and the hyperbolic functions, each rounded once from the exact result, in `no_std` without a dependency |
 | `num-traits` | No | The traits of `num-traits` 0.2 for the integers, their `Wrapping` and `Saturating` wrappers, the decimals (including `DynamicDecimal` exact ops and `One`), and the floats; turns on no tier |
-| `rand` | No | Uniform sampling with `rand` 0.10: over every value of an integer or a decimal and over ranges of them, without a bias, and of floats from 0 to 1 and over ranges; turns on no tier |
+| `rand` | No | Uniform sampling with `rand` 0.10: over every value of an integer or a fixed decimal and over ranges of them (plus ranges of `DynamicDecimal` and `GrowingDecimal`, without `StandardUniform`), without a bias, and of floats from 0 to 1 and over ranges; turns on no tier |
 | `eip55` | No | EIP-55 mixed-case checksum encoding and strict or lenient parsing of the 160-bit `FixedHash` |
 | `bs58` | No | Base58 encoding and exact-width parsing of `FixedBytes` and `FixedHash`, without the version and checksum of Base58Check |
-| `borsh` | No | `BorshSerialize` and `BorshDeserialize` of `borsh` 1 in fixed-size encodings, in `no_std` with `alloc` |
-| `rkyv` | No | Fixed-width archives (`ArchivedValue`) in `no_std`. After structural validation, use `checked()` to validate and borrow a value or `try_to_native()` to validate and copy it |
+| `borsh` | No | `BorshSerialize` and `BorshDeserialize` of `borsh` 1 in fixed-size encodings (including fixed-width `DynamicDecimal`) plus canonical variable-length `GrowingDecimal`, in `no_std` with `alloc` |
+| `rkyv` | No | Fixed-width archives (`ArchivedValue`, including fixed-width `DynamicDecimal`; `GrowingDecimal` is omitted) in `no_std`. After structural validation, use `checked()` to validate and borrow a value or `try_to_native()` to validate and copy it |
 | `alloy-rlp` | No | Canonical Ethereum unsigned scalars and fixed byte strings, bits and hashes, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `subtle` | No | Equality for integers, bytes, bits and hashes without allocation. `Uint` also supports ordering. Selection requires `Copy` and excludes signed integers. Arithmetic, parsing and formatting remain variable-time |
 | `num-bigint` | No | Exact integer conversions with `BigUint` and `BigInt` 0.5, in `no_std` with `alloc` |
-| `parity-scale-codec` | No | Fixed-width SCALE with the same bytes as Borsh, excluding floats, in `no_std` with `alloc` |
-| `ndarray` | No | Scalar right operands for array operators, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere). Enable `num-traits` too for `sum` and `dot` |
-| `defmt` | No | `defmt::Format` on bare metal (`target_os = "none"`, no-op elsewhere). Integers through 128 bits use native formats. Wider integers, decimals, floats, bits, bytes, hashes, modes and errors send their `Display` text |
+| `parity-scale-codec` | No | Fixed-width SCALE (plus variable-length `GrowingDecimal` without `MaxEncodedLen`) with the same bytes as Borsh, excluding floats, in `no_std` with `alloc` |
+| `ndarray` | No | Scalar right operands for array operators (including `DynamicDecimal` and `GrowingDecimal`), in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere). Enable `num-traits` too for `sum` and `dot` |
+| `defmt` | No | `defmt::Format` on bare metal (`target_os = "none"`, no-op elsewhere). Integers through 128 bits use native formats. Wider integers, decimals (including `DynamicDecimal` and `GrowingDecimal`), floats, bits, bytes, hashes, modes and errors send their `Display` text |
 | `pyo3` | No | Exact Python conversions for integers, decimals, bytes, hashes and floats. Links `std`. The extension chooses its ABI |
-| `schemars` | No | `JsonSchema` of `schemars` 1 for the forms that `serde` writes (excluding `DynamicDecimal`), in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
+| `schemars` | No | `JsonSchema` of `schemars` 1 for the forms that `serde` writes (including `DynamicDecimal` and `GrowingDecimal`), in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `postgres-types` | No | PostgreSQL through `postgres` and `tokio-postgres`: decimals (including fixed-width `DynamicDecimal`) as `NUMERIC`, integers, floats of at most 16 bits, bytes, hashes, and the forms of `karat::db`; turns on no tier (requires a `std` target) |
 | `sqlx` | No | What is the same in every driver of `sqlx` 0.9: bytes, hashes, bits, and the forms of `karat::db` as bytes and as text; turns on no tier (requires a `std` target) |
 | `sqlx-postgres` | No | `sqlx`, and PostgreSQL through it: decimals as `NUMERIC`, integers, floats of at most 16 bits, and the coefficients of `karat::db` |

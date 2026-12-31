@@ -92,12 +92,17 @@ primitive library.
 
 - Independent `std` and `alloc` tiers (no optional dependency feature enables either tier),
   `small-stack`, `maths`, `triomphe`, `portable-atomic`, `eip55`, and `bs58`.
-- Serialization, schemas, and wire codecs: `serde`, `borsh`, `rkyv` (`ArchivedValue`),
-  `parity-scale-codec`, `alloy-rlp`, `schemars`, `bytemuck`, `zerocopy`, `async-graphql`, and
-  `wasm`.
-- Numerics, sampling, and security: `num-traits`, `num-bigint`, `rand`, `arbitrary`, `proptest`,
-  `quickcheck`, `subtle`, `zeroize` (including wiping internal scratch and `Growing` buffers),
-  `ndarray`, `alloy-primitives`, `rust-decimal`, and `bigdecimal`.
+- Serialization, schemas, and wire codecs: `serde`, `borsh` (fixed storages and canonical
+  variable-length `GrowingDecimal`), `rkyv` (`ArchivedValue`, including fixed-width
+  `DynamicDecimal`), `parity-scale-codec` (matching Borsh, with `MaxEncodedLen` on fixed
+  storages), `alloy-rlp`, `schemars` (including `DynamicDecimal` and `GrowingDecimal`),
+  `bytemuck`, `zerocopy`, `async-graphql`, and `wasm`.
+- Numerics, sampling, and security: `num-traits`, `num-bigint`, `rand` (including
+  `UniformDynamicDecimal` ranges for `DynamicDecimal` and `GrowingDecimal`), `arbitrary`,
+  `proptest`, `quickcheck`, `subtle`, `zeroize` (including wiping internal scratch and `Growing`
+  buffers), `ndarray` (including `DynamicDecimal` and `GrowingDecimal` `ScalarOperand`),
+  `alloy-primitives`, `rust-decimal`, and `bigdecimal`.
 - Databases and interop: `karat::db::{OrderedBytes, CanonicalText, Coefficient}`, `postgres-types`,
   `sqlx` (`sqlx-postgres`, `sqlx-mysql`, `sqlx-sqlite`, `sqlx-any`), `diesel` (`diesel-postgres`,
-  `diesel-mysql`, `diesel-mariadb`, `diesel-sqlite`), `defmt`, and `pyo3`.
+  `diesel-mysql`, `diesel-mariadb`, `diesel-sqlite`), `defmt` (including `DynamicDecimal`,
+  `GrowingDecimal`, and `DynamicDecimalError`), and `pyo3`.
