@@ -72,7 +72,25 @@ def sources():
 
 def read_groups():
     groups = {}
+    unsafe_groups = {}
+    reading_unsafe = False
     for row in sys.stdin:
+        if row.strip() == "---":
+            if reading_unsafe:
+                sys.exit("Duplicate unsafe group separator")
+            reading_unsafe = True
+            continue
+        if reading_unsafe:
+            parts = row.split()
+            if len(parts) != 2:
+                sys.exit(f"Invalid unsafe Miri group: {row}")
+            group, module = parts
+            if not re.fullmatch("[1-9][0-9]*", group):
+                sys.exit(f"Invalid unsafe Miri group number: {row}")
+            if module in unsafe_groups:
+                sys.exit(f"{module} belongs to two unsafe groups: {unsafe_groups[module]} and {group}")
+            unsafe_groups[module] = group
+            continue
         shard, suite, module, *filters = row.split()
         if module in groups:
             sys.exit(f"{module} belongs to two groups: {groups[module]} and {row.strip()}")
@@ -95,7 +113,17 @@ def read_groups():
         sys.exit(f"Missing Miri groups: {missing}\nUnknown Miri groups: {stale}")
     for module in groups:
         part_of(module)
-    return groups
+
+    for module in unsafe_groups:
+        if module not in groups:
+            sys.exit(f"Unknown unsafe Miri module: {module}")
+        shard, suite, _ = groups[module]
+        if suite == "native" or shard == "split":
+            sys.exit(f"Unsafe Miri module {module} is not a runnable Miri row")
+    unsafe_shards = sorted({int(n) for n in unsafe_groups.values()})
+    if not unsafe_shards or unsafe_shards != list(range(1, len(unsafe_shards) + 1)):
+        sys.exit(f"Expected consecutive unsafe groups from 1, got {unsafe_shards}")
+    return groups, unsafe_groups, unsafe_shards
 
 
 def owner(groups, binary, test):
@@ -170,24 +198,7 @@ def run_batch(command, names, env=None):
             sys.exit(f"Expected {len(names)} tests, got {total}")
 
 
-def run_shard(groups, target, shard, count):
-    binaries = defaultdict(list)
-    for module, (number, suite, _) in groups.items():
-        if suite == "native" or (suite != "common" and target != HOST):
-            continue
-        # The oracle's num-bigint and proptest allocations exhaust i686. Its crate-level cfg
-        # omits the entire binary under 32-bit Miri. It runs on the four 64-bit targets.
-        if module == "@oracle" and target == "i686-unknown-linux-gnu":
-            continue
-        if number not in (shard, "split"):
-            continue
-        binary = module.partition("::")[0] if module.startswith("@") else ""
-        # Include the allocation counts for the 307-digit inline layout, Box, Rc and both Arcs,
-        # and the mode-free Rounded functions, alongside the ordinary tests in these binaries.
-        if target == HOST and binary in ("@allocations", "@rounded"):
-            suite = "maths"
-        binaries[suite, binary].append(module)
-
+def run_binaries(groups, target, binaries, shard=None, count=None):
     cargo = ["cargo", "miri", "test", "--target", target]
     harness = ["--", "--color", "never", "--format", "pretty", "--test-threads=1"]
     for (suite, binary), modules in binaries.items():
@@ -232,8 +243,43 @@ def run_shard(groups, target, shard, count):
             )
 
 
+def run_shard(groups, target, shard, count):
+    binaries = defaultdict(list)
+    for module, (number, suite, _) in groups.items():
+        if suite == "native" or (suite != "common" and target != HOST):
+            continue
+        # The oracle's num-bigint and proptest allocations exhaust i686. Its crate-level cfg
+        # omits the entire binary under 32-bit Miri. It runs on the four 64-bit targets.
+        if module == "@oracle" and target == "i686-unknown-linux-gnu":
+            continue
+        if number not in (shard, "split"):
+            continue
+        binary = module.partition("::")[0] if module.startswith("@") else ""
+        # Include the allocation counts for the 307-digit inline layout, Box, Rc and both Arcs,
+        # and the mode-free Rounded functions, alongside the ordinary tests in these binaries.
+        if target == HOST and binary in ("@allocations", "@rounded"):
+            suite = "maths"
+        binaries[suite, binary].append(module)
+    run_binaries(groups, target, binaries, shard, count)
+
+
+def run_unsafe(groups, unsafe_groups, target, group):
+    binaries = defaultdict(list)
+    for module, number in unsafe_groups.items():
+        if number != group:
+            continue
+        _, suite, _ = groups[module]
+        if suite != "common" and target != HOST:
+            continue
+        binary = module.partition("::")[0] if module.startswith("@") else ""
+        if target == HOST and binary in ("@allocations", "@rounded"):
+            suite = "maths"
+        binaries[suite, binary].append(module)
+    run_binaries(groups, target, binaries)
+
+
 def main():
-    groups = read_groups()
+    groups, unsafe_groups, unsafe_shards = read_groups()
     if sys.argv[1] == "--compare":
         compare(groups, Path(sys.argv[2]))
         return
@@ -249,6 +295,16 @@ def main():
     for number, suite, _ in groups.values():
         if suite != "native" and number != "split" and int(number) not in shards:
             sys.exit(f"No common shard {number} for {suite}")
+    if sys.argv[1] == "--check-unsafe":
+        if len(sys.argv) == 3 and sys.argv[2] not in map(str, unsafe_shards):
+            sys.exit(f"Expected an unsafe group in {unsafe_shards}, got {sys.argv[2]}")
+        print(json.dumps(unsafe_shards))
+        return
+    if sys.argv[1] == "--unsafe":
+        if len(sys.argv) != 4 or sys.argv[3] not in map(str, unsafe_shards):
+            sys.exit(f"Expected an unsafe group in {unsafe_shards}, got {sys.argv[3:]}")
+        run_unsafe(groups, unsafe_groups, sys.argv[2], sys.argv[3])
+        return
     if len(sys.argv) == 3 and sys.argv[2] not in map(str, shards):
         sys.exit(f"Expected a shard in {shards}, got {sys.argv[2]}")
     if sys.argv[1] == "--check":
