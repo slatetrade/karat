@@ -4236,34 +4236,40 @@ macro_rules! limb_layer {
       rn.saturating_add(kernel)
     }
 
-    /// Computes an open product in `work` and passes it to `publish`. Requires nonzero operands.
     #[cfg(any(
       feature = "std",
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
-    #[track_caller]
-    fn open_product_in<const N: usize, const SIGNED: bool, R>(
-      body: OpenProductBody<'_, N, SIGNED>,
+    struct WorkProduct {
+      len: usize,
+      overflow: bool,
+      needs_finish: bool,
+      negative: bool,
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    fn product_in_work<const N: usize, const SIGNED: bool>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      a: MagSlice<'_, true>,
+      b: MagSlice<'_, true>,
+      bits: u32,
       work: &mut [Limb],
-      publish: impl FnOnce(&[Limb], bool, bool) -> R,
-    ) -> Option<R> {
-      let OpenProductBody {
-        lhs,
-        rhs,
-        a,
-        b,
-        bits,
-        checked,
-      } = body;
+    ) -> WorkProduct {
       debug_assert!(
         !a.is_zero() && !b.is_zero(),
-        "open_product_in requires nonzero operands"
+        "product_in_work requires nonzero operands"
       );
       let (la, lb) = (a.len(), b.len());
-      let rn = smaller(N, la + lb);
+      let len = smaller(N, la + lb);
       let negative = a.neg != b.neg;
-      let (prod, rest) = work.split_at_mut(rn);
+      let (prod, rest) = work.split_at_mut(len);
       let carried = if smaller(la, lb) < THRESHOLDS.karatsuba {
         magnitude_rows_slice(prod, a, b)
       } else if la + lb <= N {
@@ -4293,8 +4299,8 @@ macro_rules! limb_layer {
       } else {
         debug_assert!(!carried);
         let over = if SIGNED {
-          let len = slice_significant(prod);
-          let trimmed = prod.split_at(len).0;
+          let sig = slice_significant(prod);
+          let trimmed = prod.split_at(sig).0;
           let p_bits = slice_bits(trimmed);
           if negative {
             p_bits > bits
@@ -4307,13 +4313,46 @@ macro_rules! limb_layer {
         };
         (over, negative || over)
       };
-      if overflow {
+      WorkProduct {
+        len,
+        overflow,
+        needs_finish,
+        negative,
+      }
+    }
+
+    /// Computes an open product in `work` and passes it to `publish`. Requires nonzero operands.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[track_caller]
+    fn open_product_in<const N: usize, const SIGNED: bool, R>(
+      body: OpenProductBody<'_, N, SIGNED>,
+      work: &mut [Limb],
+      publish: impl FnOnce(&[Limb], bool, bool) -> R,
+    ) -> Option<R> {
+      let OpenProductBody {
+        lhs,
+        rhs,
+        a,
+        b,
+        bits,
+        checked,
+      } = body;
+      let res = product_in_work::<N, SIGNED>(lhs, rhs, a, b, bits, work);
+      if res.overflow {
         if checked {
           return None;
         }
         $crate::integer::arithmetic::overflow::forward_mul();
       }
-      Some(publish(prod, needs_finish, negative))
+      Some(publish(
+        work.split_at(res.len).0,
+        res.needs_finish,
+        res.negative,
+      ))
     }
 
     #[cfg(any(
@@ -4438,80 +4477,28 @@ macro_rules! limb_layer {
       mode: $crate::int::AssignMode,
       work: &mut [Limb],
     ) {
-      let (overflow, rn, needs_finish, negative) = {
+      let res = {
         let a = operand_view(&*acc, SIGNED);
         let b = operand_view(rhs, SIGNED);
-        debug_assert!(
-          !a.is_zero() && !b.is_zero(),
-          "mul_assign_in_work requires nonzero operands"
-        );
-        let (la, lb) = (a.len(), b.len());
-        let rn = smaller(N, la + lb);
-        let negative = a.neg != b.neg;
-        let (prod, rest) = work.split_at_mut(rn);
-        let carried = if smaller(la, lb) < THRESHOLDS.karatsuba {
-          magnitude_rows_slice(prod, a, b)
-        } else if la + lb <= N {
-          let (ac, rest) = rest.split_at_mut(product_copy_len(a, false, N));
-          let (bc, scratch) = rest.split_at_mut(product_copy_len(b, false, N));
-          let ap = product_operand(&*acc, a, ac);
-          let bp = product_operand(rhs, b, bc);
-          multiply(
-            prod,
-            ap.split_at(la).0,
-            bp.split_at(lb).0,
-            scratch,
-            THRESHOLDS,
-          );
-          false
-        } else {
-          let Some(prod_arr) = prod.first_chunk_mut::<N>() else {
-            unreachable!();
-          };
-          direct_mul_in(prod_arr, None, (&*acc, rhs), a, b, rest)
-        };
-        let (overflow, needs_finish) = if let Some(prod_arr) = prod.first_chunk_mut::<N>() {
-          (
-            finish_product::<N, SIGNED>(prod_arr, carried, negative, bits, false),
-            false,
-          )
-        } else {
-          debug_assert!(!carried);
-          let over = if SIGNED {
-            let len = slice_significant(prod);
-            let trimmed = prod.split_at(len).0;
-            let p_bits = slice_bits(trimmed);
-            if negative {
-              p_bits > bits
-                || (p_bits == bits
-                  && MagSlice::<false>::plain(trimmed).exponent_of_two().is_none())
-            } else {
-              p_bits >= bits
-            }
-          } else {
-            slice_bits(prod) > bits
-          };
-          (over, negative || over)
-        };
-        (overflow, rn, needs_finish, negative)
+        product_in_work::<N, SIGNED>(&*acc, rhs, a, b, bits, work)
       };
-      if overflow {
+      if res.overflow {
         match mode {
           $crate::int::AssignMode::Forward => {
             $crate::integer::arithmetic::overflow::forward_mul();
           }
           $crate::int::AssignMode::Saturating => {
-            bound_into(acc, bits, SIGNED, !negative);
+            bound_into(acc, bits, SIGNED, !res.negative);
             return;
           }
           $crate::int::AssignMode::Wrapping => {}
         }
       }
-      let prod = work.split_at(rn).0;
-      copy_limbs(acc.split_at_mut(rn).0, prod);
-      clear(acc.split_at_mut(rn).1);
-      if needs_finish {
-        if negative {
+      let prod = work.split_at(res.len).0;
+      copy_limbs(acc.split_at_mut(res.len).0, prod);
+      clear(acc.split_at_mut(res.len).1);
+      if res.needs_finish {
+        if res.negative {
           negate_in_place(acc);
         }
         extend_assign(acc, bits, SIGNED);
