@@ -690,23 +690,23 @@ where
 
   #[cfg(feature = "rand")]
   #[inline]
-  fn rand_span(
+  fn rand_bounds(
     low: &Self,
     high: &Self,
     inclusive: bool,
-  ) -> Result<(Self, Growing, u32), ::rand::distr::uniform::Error> {
-    crate::rand::dynamic::span_growing(low, high, inclusive)
+  ) -> Result<(Self, Self, u32), ::rand::distr::uniform::Error> {
+    crate::rand::dynamic::bounds_growing(low, high, inclusive)
   }
 
   #[cfg(feature = "rand")]
   #[inline]
   fn rand_sample<RngT: ::rand::Rng + ?Sized>(
     low: &Self,
-    span: &Growing,
+    high: &Self,
     span_bits: u32,
     rng: &mut RngT,
   ) -> Self {
-    crate::rand::dynamic::sample_growing(low, span, span_bits, rng)
+    crate::rand::dynamic::sample_growing(low, high, span_bits, rng)
   }
 
   #[cfg(feature = "rand")]

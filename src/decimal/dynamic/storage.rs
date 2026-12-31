@@ -960,23 +960,23 @@ macro_rules! impl_native_dynamic {
 
       #[cfg(feature = "rand")]
       #[inline]
-      fn rand_span(
+      fn rand_bounds(
         low: &Self,
         high: &Self,
         inclusive: bool,
-      ) -> Result<(Self, $repr, u32), ::rand::distr::uniform::Error> {
-        crate::rand::dynamic::span_fixed(low, high, inclusive)
+      ) -> Result<(Self, Self, u32), ::rand::distr::uniform::Error> {
+        crate::rand::dynamic::bounds_fixed(low, high, inclusive)
       }
 
       #[cfg(feature = "rand")]
       #[inline]
       fn rand_sample<RngT: ::rand::Rng + ?Sized>(
         low: &Self,
-        span: &$repr,
+        high: &Self,
         span_bits: u32,
         rng: &mut RngT,
       ) -> Self {
-        crate::rand::dynamic::sample_fixed(low, span, span_bits, rng)
+        crate::rand::dynamic::sample_fixed(low, high, span_bits, rng)
       }
 
       #[cfg(feature = "rand")]
@@ -1048,18 +1048,6 @@ macro_rules! impl_native_dynamic {
       fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
         let raw = <$repr>::from_le_bytes(core::array::from_fn(|i| bytes[i]));
         Self::from_valid_parts(raw, scale)
-      }
-
-      #[cfg(feature = "rand")]
-      #[inline]
-      fn raw_repr_from_le(bytes: &[u8]) -> $repr {
-        <$repr>::from_le_bytes(core::array::from_fn(|i| bytes[i]))
-      }
-
-      #[cfg(feature = "rand")]
-      #[inline]
-      fn raw_repr_to_le(repr: &$repr, dst: &mut [u8]) {
-        dst.copy_from_slice(&repr.to_le_bytes());
       }
 
       #[cfg(feature = "rkyv")]
@@ -1322,23 +1310,23 @@ macro_rules! impl_array_dynamic {
 
       #[cfg(feature = "rand")]
       #[inline]
-      fn rand_span(
+      fn rand_bounds(
         low: &Self,
         high: &Self,
         inclusive: bool,
-      ) -> Result<(Self, $int<B, [$limb; N]>, u32), ::rand::distr::uniform::Error> {
-        crate::rand::dynamic::span_fixed(low, high, inclusive)
+      ) -> Result<(Self, Self, u32), ::rand::distr::uniform::Error> {
+        crate::rand::dynamic::bounds_fixed(low, high, inclusive)
       }
 
       #[cfg(feature = "rand")]
       #[inline]
       fn rand_sample<RngT: ::rand::Rng + ?Sized>(
         low: &Self,
-        span: &$int<B, [$limb; N]>,
+        high: &Self,
         span_bits: u32,
         rng: &mut RngT,
       ) -> Self {
-        crate::rand::dynamic::sample_fixed(low, span, span_bits, rng)
+        crate::rand::dynamic::sample_fixed(low, high, span_bits, rng)
       }
 
       #[cfg(feature = "rand")]
@@ -1417,19 +1405,6 @@ macro_rules! impl_array_dynamic {
       fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
         let limbs = impl_array_dynamic!(@read_limbs $limb, bytes);
         Self::from_valid_parts($int::<B, [$limb; N]>::from_limbs(limbs), scale)
-      }
-
-      #[cfg(feature = "rand")]
-      #[inline]
-      fn raw_repr_from_le(bytes: &[u8]) -> $int<B, [$limb; N]> {
-        let limbs = impl_array_dynamic!(@read_limbs $limb, bytes);
-        $int::<B, [$limb; N]>::from_limbs(limbs)
-      }
-
-      #[cfg(feature = "rand")]
-      #[inline]
-      fn raw_repr_to_le(repr: &$int<B, [$limb; N]>, dst: &mut [u8]) {
-        impl_array_dynamic!(@write_limbs $limb, repr.as_limbs(), dst);
       }
 
       #[cfg(feature = "rkyv")]

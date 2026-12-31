@@ -87,7 +87,7 @@ fn sub_words_mod(high: &[u64; 16], low: &[u64; 16], width: usize) -> [u64; 16] {
   out
 }
 
-/// Subtracts `1` in place from a nonzero `word_count`-word unsigned value.
+/// Subtracts `1` in place from `words[..word_count]`.
 #[inline]
 fn sub_one_words(words: &mut [u64], word_count: usize) {
   for slot in &mut words[..word_count] {
@@ -97,6 +97,19 @@ fn sub_one_words(words: &mut [u64], word_count: usize) {
       break;
     }
   }
+}
+
+/// Computes `(words - 1) mod 2^(8 * width)` in `width.div_ceil(8)` little-endian `u64` words.
+#[inline]
+fn sub_one_words_mod(words: &[u64; 16], width: usize) -> [u64; 16] {
+  let mut out = *words;
+  let word_count = width.div_ceil(8);
+  sub_one_words(&mut out, word_count);
+  let rem = width % 8;
+  if rem != 0 {
+    out[word_count - 1] &= (1u64 << (rem * 8)) - 1;
+  }
+  out
 }
 
 /// Computes `(low + offset) mod 2^(8 * width)` in `width.div_ceil(8)` little-endian `u64` words.
@@ -153,13 +166,13 @@ fn sample_offset_fixed<RngT: Rng + ?Sized>(
   }
 }
 
-/// Validates and aligns a fixed-width dynamic range, returning `(low_aligned, low_words,
-/// span_words, span_bits)`.
+/// Validates and aligns a fixed-width dynamic range, returning `(low_aligned, high_inclusive,
+/// low_words, span_words, span_bits)`.
 fn align_fixed<T>(
   low: &T,
   high: &T,
   inclusive: bool,
-) -> Result<(T, [u64; 16], [u64; 16], u32), Error>
+) -> Result<(T, T, [u64; 16], [u64; 16], u32), Error>
 where
   T: VariableScale + FixedRow,
 {
@@ -180,40 +193,46 @@ where
   let high_words = le_bytes_to_words(&high_bytes[..width]);
   let mut span = sub_words_mod(&high_words, &low_words, width);
   let word_count = width.div_ceil(8);
-  if !inclusive {
+  let high_incl = if inclusive {
+    high_a
+  } else {
     sub_one_words(&mut span, word_count);
-  }
+    let hi_words = sub_one_words_mod(&high_words, width);
+    let mut hi_bytes = [0u8; 128];
+    words_to_le_bytes(&hi_words, &mut hi_bytes[..width]);
+    T::from_validated_coeff_le(&hi_bytes[..width], target)
+  };
   let span_bits = fixed_words_bit_len(&span[..word_count]);
-  Ok((low_a, low_words, span, span_bits))
+  Ok((low_a, high_incl, low_words, span, span_bits))
 }
 
-/// Builds the precomputed range state `(low_aligned, raw_span_repr, span_bits)` for a fixed-width
-/// [`DynamicDecimal`].
-pub(crate) fn span_fixed<T>(low: &T, high: &T, inclusive: bool) -> Result<(T, T::Repr, u32), Error>
+/// Builds the precomputed inclusive range bounds `(low_aligned, high_inclusive, span_bits)` for a
+/// fixed-width [`DynamicDecimal`].
+pub(crate) fn bounds_fixed<T>(low: &T, high: &T, inclusive: bool) -> Result<(T, T, u32), Error>
 where
   T: VariableScale + FixedRow,
 {
-  let (low_a, _, span, span_bits) = align_fixed(low, high, inclusive)?;
-  let width = T::COEFF_BYTES;
-  let mut span_bytes = [0u8; 128];
-  words_to_le_bytes(&span, &mut span_bytes[..width]);
-  let raw_span = T::raw_repr_from_le(&span_bytes[..width]);
-  Ok((low_a, raw_span, span_bits))
+  let (low_a, high_incl, _, _, span_bits) = align_fixed(low, high, inclusive)?;
+  Ok((low_a, high_incl, span_bits))
 }
 
-/// Draws one unbiased sample from a precomputed fixed-width [`DynamicDecimal`] range.
-pub(crate) fn sample_fixed<T, RngT>(low: &T, span: &T::Repr, span_bits: u32, rng: &mut RngT) -> T
+/// Draws one unbiased sample from precomputed inclusive fixed-width [`DynamicDecimal`] bounds.
+pub(crate) fn sample_fixed<T, RngT>(low: &T, high: &T, span_bits: u32, rng: &mut RngT) -> T
 where
   T: VariableScale + FixedRow,
   RngT: Rng + ?Sized,
 {
+  if span_bits == 0 {
+    return low.clone();
+  }
   let width = T::COEFF_BYTES;
   let mut low_bytes = [0u8; 128];
-  let mut span_bytes = [0u8; 128];
+  let mut high_bytes = [0u8; 128];
   low.write_coeff_le(&mut low_bytes[..width]);
-  T::raw_repr_to_le(span, &mut span_bytes[..width]);
+  high.write_coeff_le(&mut high_bytes[..width]);
   let low_words = le_bytes_to_words(&low_bytes[..width]);
-  let span_words = le_bytes_to_words(&span_bytes[..width]);
+  let high_words = le_bytes_to_words(&high_bytes[..width]);
+  let span_words = sub_words_mod(&high_words, &low_words, width);
   let offset = sample_offset_fixed(&span_words, span_bits, rng);
   let sum = add_words_mod(&low_words, &offset, width);
   let mut out_bytes = [0u8; 128];
@@ -233,7 +252,10 @@ where
   T: VariableScale + FixedRow,
   RngT: Rng + ?Sized,
 {
-  let (low_a, low_words, span_words, span_bits) = align_fixed(low, high, inclusive)?;
+  let (low_a, _, low_words, span_words, span_bits) = align_fixed(low, high, inclusive)?;
+  if span_bits == 0 {
+    return Ok(low_a);
+  }
   let offset = sample_offset_fixed(&span_words, span_bits, rng);
   let width = T::COEFF_BYTES;
   let sum = add_words_mod(&low_words, &offset, width);
@@ -245,14 +267,45 @@ where
   ))
 }
 
-/// Builds the precomputed range state `(low_aligned, span_growing, span_bits)` for a `Growing`
-/// decimal.
+/// Computes the unsigned word span `high - low` for two aligned `Growing` decimals (`low <= high`).
 #[cfg(any(feature = "std", feature = "alloc"))]
-pub(crate) fn span_growing<D>(
+fn growing_span_words<D>(
+  low: &DynamicDecimal<D, Growing>,
+  high: &DynamicDecimal<D, Growing>,
+) -> Result<(crate::int::work::WorkBuf<u64>, usize), Error>
+where
+  D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
+{
+  let l_neg = low.as_repr().is_negative();
+  let l_words = low.as_repr().live();
+  let h_neg = high.as_repr().is_negative();
+  let h_words = high.as_repr().live();
+  if l_neg && !h_neg {
+    Growing::add_words(l_words, h_words).map_err(|_| Error::NonFinite)
+  } else if !l_neg && !h_neg {
+    Growing::sub_words(h_words, l_words).map_err(|_| Error::NonFinite)
+  } else {
+    Growing::sub_words(l_words, h_words).map_err(|_| Error::NonFinite)
+  }
+}
+
+/// Validates and aligns a `Growing` range, returning `(low_aligned, high_inclusive, span_buf,
+/// span_used, span_bits)`.
+#[cfg(any(feature = "std", feature = "alloc"))]
+fn align_growing<D>(
   low: &DynamicDecimal<D, Growing>,
   high: &DynamicDecimal<D, Growing>,
   inclusive: bool,
-) -> Result<(DynamicDecimal<D, Growing>, Growing, u32), Error>
+) -> Result<
+  (
+    DynamicDecimal<D, Growing>,
+    DynamicDecimal<D, Growing>,
+    crate::int::work::WorkBuf<u64>,
+    usize,
+    u32,
+  ),
+  Error,
+>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -264,27 +317,42 @@ where
   let target = low.scale().max(high.scale());
   let low_a = low.rescale_exact(target).map_err(|_| Error::NonFinite)?;
   let high_a = high.rescale_exact(target).map_err(|_| Error::NonFinite)?;
-  let l_neg = low_a.as_repr().is_negative();
-  let l_words = low_a.as_repr().live();
-  let h_neg = high_a.as_repr().is_negative();
-  let h_words = high_a.as_repr().live();
-
-  let (mut span_buf, mut span_used) = if l_neg && !h_neg {
-    Growing::add_words(l_words, h_words).map_err(|_| Error::NonFinite)?
-  } else if !l_neg && !h_neg {
-    Growing::sub_words(h_words, l_words).map_err(|_| Error::NonFinite)?
+  let high_incl = if inclusive {
+    high_a
   } else {
-    Growing::sub_words(l_words, h_words).map_err(|_| Error::NonFinite)?
+    let h_neg = high_a.as_repr().is_negative();
+    let h_words = high_a.as_repr().live();
+    if h_words.is_empty() {
+      let mut buf = Growing::alloc_words(1).map_err(|_| Error::NonFinite)?;
+      buf[0] = 1;
+      DynamicDecimal::from_validated_growing(Growing::from_parts_raw(true, 1, buf), target)
+    } else if !h_neg {
+      let (buf, used) = Growing::sub_words(h_words, &[1]).map_err(|_| Error::NonFinite)?;
+      DynamicDecimal::from_validated_growing(Growing::from_parts_raw(false, used, buf), target)
+    } else {
+      let (buf, used) = Growing::add_words(h_words, &[1]).map_err(|_| Error::NonFinite)?;
+      DynamicDecimal::from_validated_growing(Growing::from_parts_raw(true, used, buf), target)
+    }
   };
-
-  if !inclusive {
-    sub_one_words(&mut span_buf, span_used);
-    span_used = Growing::words_trimmed_len(&span_buf[..span_used]);
-  }
+  let (span_buf, span_used) = growing_span_words(&low_a, &high_incl)?;
   let span_bits =
     u32::try_from(Growing::words_bit_len(&span_buf[..span_used])).map_err(|_| Error::NonFinite)?;
-  let span = Growing::from_parts_raw(false, span_used, span_buf);
-  Ok((low_a, span, span_bits))
+  Ok((low_a, high_incl, span_buf, span_used, span_bits))
+}
+
+/// Builds the precomputed inclusive range bounds `(low_aligned, high_inclusive, span_bits)` for a
+/// `Growing` decimal.
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub(crate) fn bounds_growing<D>(
+  low: &DynamicDecimal<D, Growing>,
+  high: &DynamicDecimal<D, Growing>,
+  inclusive: bool,
+) -> Result<(DynamicDecimal<D, Growing>, DynamicDecimal<D, Growing>, u32), Error>
+where
+  D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
+{
+  let (low_a, high_incl, _, _, span_bits) = align_growing(low, high, inclusive)?;
+  Ok((low_a, high_incl, span_bits))
 }
 
 /// Adds a non-negative `offset` slice to `low_a` (preserving `low_a.scale()`).
@@ -325,11 +393,11 @@ where
   }
 }
 
-/// Draws one unbiased sample from a precomputed `Growing` decimal range.
+/// Draws one unbiased sample from `low` with precomputed unsigned `span_words` and `span_bits`.
 #[cfg(any(feature = "std", feature = "alloc"))]
-pub(crate) fn sample_growing<D, RngT>(
+fn sample_growing_span<D, RngT>(
   low: &DynamicDecimal<D, Growing>,
-  span: &Growing,
+  span_words: &[u64],
   span_bits: u32,
   rng: &mut RngT,
 ) -> DynamicDecimal<D, Growing>
@@ -340,7 +408,6 @@ where
   if span_bits == 0 {
     return low.clone();
   }
-  let span_words = span.live();
   let active = (span_bits as usize).div_ceil(64);
   let top_bits = ((span_bits - 1) % 64) + 1;
   let top_mask = if top_bits == 64 {
@@ -378,6 +445,26 @@ where
   }
 }
 
+/// Draws one unbiased sample from precomputed inclusive `Growing` decimal bounds.
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub(crate) fn sample_growing<D, RngT>(
+  low: &DynamicDecimal<D, Growing>,
+  high: &DynamicDecimal<D, Growing>,
+  span_bits: u32,
+  rng: &mut RngT,
+) -> DynamicDecimal<D, Growing>
+where
+  D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
+  RngT: Rng + ?Sized,
+{
+  if span_bits == 0 {
+    return low.clone();
+  }
+  let (span_buf, span_used) =
+    growing_span_words(low, high).expect("validated growing bounds fit allocation limits");
+  sample_growing_span(low, &span_buf[..span_used], span_bits, rng)
+}
+
 /// Draws one unbiased sample directly from `low..high` or `low..=high` for a `Growing` decimal.
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub(crate) fn sample_single_growing<D, RngT>(
@@ -390,8 +477,13 @@ where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
   RngT: Rng + ?Sized,
 {
-  let (low_a, span, span_bits) = span_growing(low, high, inclusive)?;
-  Ok(sample_growing(&low_a, &span, span_bits, rng))
+  let (low_a, _, span_buf, span_used, span_bits) = align_growing(low, high, inclusive)?;
+  Ok(sample_growing_span(
+    &low_a,
+    &span_buf[..span_used],
+    span_bits,
+    rng,
+  ))
 }
 
 /// The [`UniformSampler`] back-end for [`DynamicDecimal<D, R>`](DynamicDecimal) (including
@@ -415,8 +507,7 @@ where
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 pub struct UniformDynamicDecimal<D, R = <D as DigitCount>::Signed> {
   low: DynamicDecimal<D, R>,
-  // Unsigned span bits for fixed storages, or a non-negative `Growing` magnitude.
-  span: R,
+  high: DynamicDecimal<D, R>,
   span_bits: u32,
 }
 
@@ -425,7 +516,7 @@ impl<D, R: Clone> Clone for UniformDynamicDecimal<D, R> {
   fn clone(&self) -> Self {
     Self {
       low: self.low.clone(),
-      span: self.span.clone(),
+      high: self.high.clone(),
       span_bits: self.span_bits,
     }
   }
@@ -437,7 +528,7 @@ impl<D, R: PartialEq> PartialEq for UniformDynamicDecimal<D, R> {
   #[inline]
   fn eq(&self, other: &Self) -> bool {
     self.low.as_parts() == other.low.as_parts()
-      && self.span == other.span
+      && self.high.as_parts() == other.high.as_parts()
       && self.span_bits == other.span_bits
   }
 }
@@ -448,15 +539,16 @@ impl<D, R: fmt::Debug> fmt::Debug for UniformDynamicDecimal<D, R> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.debug_struct("UniformDynamicDecimal")
       .field("low", &self.low)
+      .field("high", &self.high)
       .field("span_bits", &self.span_bits)
-      .finish_non_exhaustive()
+      .finish()
   }
 }
 
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 impl<D, R> UniformSampler for UniformDynamicDecimal<D, R>
 where
-  DynamicDecimal<D, R>: VariableScale<Repr = R>,
+  DynamicDecimal<D, R>: VariableScale,
 {
   type X = DynamicDecimal<D, R>;
 
@@ -466,11 +558,11 @@ where
     B1: SampleBorrow<Self::X> + Sized,
     B2: SampleBorrow<Self::X> + Sized,
   {
-    let (low, span, span_bits) =
-      <DynamicDecimal<D, R> as DynamicSealed>::rand_span(low.borrow(), high.borrow(), false)?;
+    let (low, high, span_bits) =
+      <DynamicDecimal<D, R> as DynamicSealed>::rand_bounds(low.borrow(), high.borrow(), false)?;
     Ok(Self {
       low,
-      span,
+      high,
       span_bits,
     })
   }
@@ -481,18 +573,18 @@ where
     B1: SampleBorrow<Self::X> + Sized,
     B2: SampleBorrow<Self::X> + Sized,
   {
-    let (low, span, span_bits) =
-      <DynamicDecimal<D, R> as DynamicSealed>::rand_span(low.borrow(), high.borrow(), true)?;
+    let (low, high, span_bits) =
+      <DynamicDecimal<D, R> as DynamicSealed>::rand_bounds(low.borrow(), high.borrow(), true)?;
     Ok(Self {
       low,
-      span,
+      high,
       span_bits,
     })
   }
 
   #[inline]
   fn sample<RngT: Rng + ?Sized>(&self, rng: &mut RngT) -> Self::X {
-    <DynamicDecimal<D, R> as DynamicSealed>::rand_sample(&self.low, &self.span, self.span_bits, rng)
+    <DynamicDecimal<D, R> as DynamicSealed>::rand_sample(&self.low, &self.high, self.span_bits, rng)
   }
 
   #[inline]
@@ -535,7 +627,7 @@ where
 #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
 impl<D, R> SampleUniform for DynamicDecimal<D, R>
 where
-  Self: VariableScale<Repr = R>,
+  Self: VariableScale,
 {
   type Sampler = UniformDynamicDecimal<D, R>;
 }

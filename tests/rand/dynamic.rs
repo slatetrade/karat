@@ -113,6 +113,27 @@ fn dynamic_inclusive_and_exclusive_bounds() {
     assert_eq!(scale, 1);
     assert!((1..=200).contains(&coeff));
   }
+
+  // Exclusive range ending at zero (`-2..0` hits `-2` and `-1`, never `0`).
+  let neg_zero = Uniform::new(
+    D9::from_parts(-2, 0).unwrap(),
+    D9::from_parts(0, 0).unwrap(),
+  )
+  .unwrap();
+  let mut saw_m2 = false;
+  let mut saw_m1 = false;
+  for _ in 0..100 {
+    let (coeff, scale) = neg_zero.sample(&mut rng).into_parts();
+    assert_eq!(scale, 0);
+    assert!(coeff == -2 || coeff == -1);
+    if coeff == -2 {
+      saw_m2 = true;
+    }
+    if coeff == -1 {
+      saw_m1 = true;
+    }
+  }
+  assert!(saw_m2 && saw_m1);
 }
 
 #[test]
@@ -409,13 +430,24 @@ fn dynamic_heap_and_growing_ranges() {
     assert!(v >= lo && v < hi);
   }
 
-  // Negative-to-negative growing range.
+  // Negative-to-negative and negative-to-zero exclusive growing ranges.
   let neg_lo = GrowingDecimal::<U100>::parse("-5.0").unwrap();
   let neg_hi = GrowingDecimal::<U100>::parse("-2.0").unwrap();
   for _ in 0..64 {
     let v = rng.random_range(neg_lo.clone()..=neg_hi.clone());
     assert_eq!(v.scale(), 1);
     assert!(v >= neg_lo && v <= neg_hi);
+    let ve = rng.random_range(neg_lo.clone()..neg_hi.clone());
+    assert_eq!(ve.scale(), 1);
+    assert!(ve >= neg_lo && ve < neg_hi);
+  }
+  let g_m2 = GrowingDecimal::<U100>::parse("-2").unwrap();
+  let g_zero = GrowingDecimal::<U100>::zero();
+  let g_neg_zero = Uniform::new(g_m2.clone(), g_zero.clone()).unwrap();
+  for _ in 0..64 {
+    let v = g_neg_zero.sample(&mut rng);
+    assert_eq!(v.scale(), 0);
+    assert!(v >= g_m2 && v < g_zero);
   }
 
   // Single-value growing range draws 0 words and preserves finer scale.

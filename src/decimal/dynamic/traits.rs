@@ -60,26 +60,24 @@ pub(super) mod sealed {
       Self: Sized;
 
     /// Aligns `low` and `high` to `max(low.scale(), high.scale())` and returns `(aligned_low,
-    /// raw_span, span_bits)` for unbiased uniform sampling.
+    /// aligned_high_inclusive, span_bits)` for unbiased uniform sampling.
     #[cfg(feature = "rand")]
-    fn rand_span(
+    fn rand_bounds(
       low: &Self,
       high: &Self,
       inclusive: bool,
-    ) -> Result<(Self, Self::Repr, u32), ::rand::distr::uniform::Error>
+    ) -> Result<(Self, Self, u32), ::rand::distr::uniform::Error>
     where
-      Self: super::VariableScale;
+      Self: Sized;
 
-    /// Draws one uniform sample from a precomputed `(low, span, span_bits)` range.
+    /// Draws one uniform sample from a precomputed inclusive `(low, high, span_bits)` range.
     #[cfg(feature = "rand")]
     fn rand_sample<RngT: ::rand::Rng + ?Sized>(
       low: &Self,
-      span: &Self::Repr,
+      high: &Self,
       span_bits: u32,
       rng: &mut RngT,
-    ) -> Self
-    where
-      Self: super::VariableScale;
+    ) -> Self;
 
     /// Draws one uniform sample directly from `low..high` or `low..=high`.
     #[cfg(feature = "rand")]
@@ -90,7 +88,7 @@ pub(super) mod sealed {
       rng: &mut RngT,
     ) -> Result<Self, ::rand::distr::uniform::Error>
     where
-      Self: super::VariableScale;
+      Self: Sized;
   }
 
   /// Marks validated fixed-width [`DynamicDecimal`](crate::DynamicDecimal) rows (inline and heap,
@@ -146,19 +144,6 @@ pub(super) mod sealed {
     fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self
     where
       Self: Sized;
-
-    /// Constructs raw coefficient storage `Self::Repr` from arbitrary `COEFF_BYTES` little-endian
-    /// bits (used to store unsigned range spans exceeding `10^DIGITS - 1`).
-    #[cfg(feature = "rand")]
-    fn raw_repr_from_le(bytes: &[u8]) -> Self::Repr
-    where
-      Self: super::VariableScale;
-
-    /// Writes the raw `COEFF_BYTES` little-endian bits of `repr` into `dst`.
-    #[cfg(feature = "rand")]
-    fn raw_repr_to_le(repr: &Self::Repr, dst: &mut [u8])
-    where
-      Self: super::VariableScale;
 
     /// Compares two validated archive byte slices (`COEFF_BYTES + 4` bytes) by exact numeric value
     /// without allocating.

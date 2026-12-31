@@ -215,23 +215,23 @@ macro_rules! impl_heap_dynamic {
 
       #[cfg(feature = "rand")]
       #[inline]
-      fn rand_span(
+      fn rand_bounds(
         low: &Self,
         high: &Self,
         inclusive: bool,
-      ) -> Result<(Self, $int<B, $pointer<[$limb; N]>>, u32), ::rand::distr::uniform::Error> {
-        crate::rand::dynamic::span_fixed(low, high, inclusive)
+      ) -> Result<(Self, Self, u32), ::rand::distr::uniform::Error> {
+        crate::rand::dynamic::bounds_fixed(low, high, inclusive)
       }
 
       #[cfg(feature = "rand")]
       #[inline]
       fn rand_sample<RngT: ::rand::Rng + ?Sized>(
         low: &Self,
-        span: &$int<B, $pointer<[$limb; N]>>,
+        high: &Self,
         span_bits: u32,
         rng: &mut RngT,
       ) -> Self {
-        crate::rand::dynamic::sample_fixed(low, span, span_bits, rng)
+        crate::rand::dynamic::sample_fixed(low, high, span_bits, rng)
       }
 
       #[cfg(feature = "rand")]
@@ -314,20 +314,6 @@ macro_rules! impl_heap_dynamic {
           <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs),
           scale,
         )
-      }
-
-      #[cfg(feature = "rand")]
-      #[inline]
-      fn raw_repr_from_le(bytes: &[u8]) -> $int<B, $pointer<[$limb; N]>> {
-        let limbs = impl_heap_dynamic!(@read_limbs $limb, bytes);
-        <$int<B, $pointer<[$limb; N]>> as FromLimbs>::from_limbs(limbs)
-      }
-
-      #[cfg(feature = "rand")]
-      #[inline]
-      fn raw_repr_to_le(repr: &$int<B, $pointer<[$limb; N]>>, dst: &mut [u8]) {
-        let limbs = <$int<B, $pointer<[$limb; N]>> as ArrayInteger>::as_limbs(repr);
-        impl_heap_dynamic!(@write_limbs $limb, limbs, dst);
       }
 
       #[cfg(feature = "rkyv")]
