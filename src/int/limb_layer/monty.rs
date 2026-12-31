@@ -2,6 +2,87 @@
 //! last limb is partial or the storage has extra limbs.
 
 macro_rules! monty_rows {
+  (
+    @window_power [$($kw:tt)?] $n:ident, $step:ident, $table:ident,
+    $src:ident: $src_ty:ty, |$idx:ident| $word:expr
+  ) => {
+    /// Next sliding-window step over 64-bit words below bit index `top`.
+    #[cfg(not(target_pointer_width = "16"))]
+    $($kw)? fn $step($src: $src_ty, mut top: u32, window: u32) -> (u32, Option<usize>, u32) {
+      let mut squarings = 0;
+      while top > 0 {
+        let $idx = ((top - 1) / 64) as usize;
+        let rem = ((top - 1) % 64) + 1;
+        let masked = $word << (64 - rem);
+        if masked == 0 {
+          squarings += rem;
+          top -= rem;
+        } else {
+          let lz = masked.leading_zeros();
+          squarings += lz;
+          top -= lz;
+          break;
+        }
+      }
+      if top == 0 {
+        return (squarings, None, 0);
+      }
+      let width = if top < window { top } else { window };
+      let mut low = top - width;
+      let word_idx = (low / 64) as usize;
+      let bit_off = low % 64;
+      let mut raw = {
+        let $idx = word_idx;
+        $word >> bit_off
+      };
+      if bit_off + width > 64 {
+        let $idx = word_idx + 1;
+        raw |= $word << (64 - bit_off);
+      }
+      let mut bits = (raw as u32) & ((1u32 << width) - 1);
+      let zeros = bits.trailing_zeros();
+      bits >>= zeros;
+      low += zeros;
+      (squarings + (top - low), Some((bits >> 1) as usize), low)
+    }
+
+    #[cfg(not(target_pointer_width = "16"))]
+    #[inline(never)]
+    $($kw)? fn $table<const W: u32, const T: usize>(
+      self,
+      base: &[Limb; $n],
+      $src: $src_ty,
+      exp_bits: u32,
+    ) -> [Limb; $n] {
+      let mut table = [[0; $n]; T];
+      table[0] = *base;
+      let base_sq = self.square(base);
+      let mut idx = 1;
+      while idx < T {
+        table[idx] = self.mul(&table[idx - 1], &base_sq);
+        idx += 1;
+      }
+      let (_, first, mut top) = Self::$step($src, exp_bits, W);
+      let first_idx = match first {
+        Some(idx) => idx,
+        None => unreachable!(),
+      };
+      let mut acc = table[first_idx];
+      while top > 0 {
+        let (squarings, entry, next) = Self::$step($src, top, W);
+        let mut s = 0;
+        while s < squarings {
+          acc = self.square(&acc);
+          s += 1;
+        }
+        if let Some(entry_idx) = entry {
+          acc = self.mul(&acc, &table[entry_idx]);
+        }
+        top = next;
+      }
+      acc
+    }
+  };
   () => {
     /// The parts of a parameter set computed from its odd modulus.
     pub(crate) struct MontySetup<const N: usize> {
@@ -232,158 +313,11 @@ macro_rules! monty_rows {
         true
       }
 
-      /// Next sliding-window step over a little-endian `u64` slice below bit index `top`.
-      #[cfg(not(target_pointer_width = "16"))]
-      const fn window_step_u64(
-        exp: &[u64],
-        mut top: u32,
-        window: u32,
-      ) -> (u32, Option<usize>, u32) {
-        let mut squarings = 0;
-        while top > 0 {
-          let word_idx = ((top - 1) / 64) as usize;
-          let rem = ((top - 1) % 64) + 1;
-          let masked = exp[word_idx] << (64 - rem);
-          if masked == 0 {
-            squarings += rem;
-            top -= rem;
-          } else {
-            let lz = masked.leading_zeros();
-            squarings += lz;
-            top -= lz;
-            break;
-          }
-        }
-        if top == 0 {
-          return (squarings, None, 0);
-        }
-        let width = if top < window { top } else { window };
-        let mut low = top - width;
-        let word_idx = (low / 64) as usize;
-        let bit_off = low % 64;
-        let mut raw = exp[word_idx] >> bit_off;
-        if bit_off + width > 64 {
-          raw |= exp[word_idx + 1] << (64 - bit_off);
-        }
-        let mut bits = (raw as u32) & ((1u32 << width) - 1);
-        let zeros = bits.trailing_zeros();
-        bits >>= zeros;
-        low += zeros;
-        (squarings + (top - low), Some((bits >> 1) as usize), low)
+      $crate::int::limb_layer::monty_rows! {
+        @window_power [const] N, window_step_u64, power_words_table, exp: &[u64], |i| exp[i]
       }
-
-      /// Next sliding-window step over a word reader below bit index `top`.
-      #[cfg(not(target_pointer_width = "16"))]
-      fn window_step_fn(
-        read: &impl Fn(usize) -> u64,
-        mut top: u32,
-        window: u32,
-      ) -> (u32, Option<usize>, u32) {
-        let mut squarings = 0;
-        while top > 0 {
-          let word_idx = ((top - 1) / 64) as usize;
-          let rem = ((top - 1) % 64) + 1;
-          let masked = read(word_idx) << (64 - rem);
-          if masked == 0 {
-            squarings += rem;
-            top -= rem;
-          } else {
-            let lz = masked.leading_zeros();
-            squarings += lz;
-            top -= lz;
-            break;
-          }
-        }
-        if top == 0 {
-          return (squarings, None, 0);
-        }
-        let width = if top < window { top } else { window };
-        let mut low = top - width;
-        let word_idx = (low / 64) as usize;
-        let bit_off = low % 64;
-        let mut raw = read(word_idx) >> bit_off;
-        if bit_off + width > 64 {
-          raw |= read(word_idx + 1) << (64 - bit_off);
-        }
-        let mut bits = (raw as u32) & ((1u32 << width) - 1);
-        let zeros = bits.trailing_zeros();
-        bits >>= zeros;
-        low += zeros;
-        (squarings + (top - low), Some((bits >> 1) as usize), low)
-      }
-
-      #[cfg(not(target_pointer_width = "16"))]
-      #[inline(never)]
-      const fn power_words_table<const W: u32, const T: usize>(
-        self,
-        base: &[Limb; N],
-        exp: &[u64],
-        exp_bits: u32,
-      ) -> [Limb; N] {
-        let mut table = [[0; N]; T];
-        table[0] = *base;
-        let base_sq = self.square(base);
-        let mut idx = 1;
-        while idx < T {
-          table[idx] = self.mul(&table[idx - 1], &base_sq);
-          idx += 1;
-        }
-        let (_, first, mut top) = Self::window_step_u64(exp, exp_bits, W);
-        let first_idx = match first {
-          Some(idx) => idx,
-          None => unreachable!(),
-        };
-        let mut acc = table[first_idx];
-        while top > 0 {
-          let (squarings, entry, next) = Self::window_step_u64(exp, top, W);
-          let mut s = 0;
-          while s < squarings {
-            acc = self.square(&acc);
-            s += 1;
-          }
-          if let Some(entry_idx) = entry {
-            acc = self.mul(&acc, &table[entry_idx]);
-          }
-          top = next;
-        }
-        acc
-      }
-
-      #[cfg(not(target_pointer_width = "16"))]
-      #[inline(never)]
-      fn power_at_table<const W: u32, const T: usize>(
-        self,
-        base: &[Limb; N],
-        read: &impl Fn(usize) -> u64,
-        exp_bits: u32,
-      ) -> [Limb; N] {
-        let mut table = [[0; N]; T];
-        table[0] = *base;
-        let base_sq = self.square(base);
-        let mut idx = 1;
-        while idx < T {
-          table[idx] = self.mul(&table[idx - 1], &base_sq);
-          idx += 1;
-        }
-        let (_, first, mut top) = Self::window_step_fn(read, exp_bits, W);
-        let first_idx = match first {
-          Some(idx) => idx,
-          None => unreachable!(),
-        };
-        let mut acc = table[first_idx];
-        while top > 0 {
-          let (squarings, entry, next) = Self::window_step_fn(read, top, W);
-          let mut s = 0;
-          while s < squarings {
-            acc = self.square(&acc);
-            s += 1;
-          }
-          if let Some(entry_idx) = entry {
-            acc = self.mul(&acc, &table[entry_idx]);
-          }
-          top = next;
-        }
-        acc
+      $crate::int::limb_layer::monty_rows! {
+        @window_power [] N, window_step_fn, power_at_table, read: &impl Fn(usize) -> u64, |i| read(i)
       }
 
       pub(crate) const fn pow_words(
