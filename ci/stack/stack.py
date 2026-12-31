@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from typing import Any, NamedTuple
 
 # Canonical probe and canary symbol formats.
@@ -38,6 +39,9 @@ SECTION_HEADER_RE = re.compile(r"^Disassembly of section (?P<section>\S+):\s*$")
 LABEL_RE = re.compile(r"^(?P<address>[0-9a-f]+) <(?P<symbol>[^>]+)>:\s*$")
 RELOC_RE = re.compile(r"^\t+(?P<offset>[0-9a-f]+):\s+(?P<type>R_\S+)\t(?P<symbol>\S+)\s*$")
 SKIPPED_ZEROS_RE = re.compile(r"^\t+\.\.\.\s*$")
+# llvm-objdump writes a second comment of an instruction on a line of its own: with an immediate
+# and a PC-relative address, `# imm = ...` follows the operands and the address is below.
+SECOND_COMMENT_RE = re.compile(r"^\s+# 0x[0-9a-f]+ <[^>]+>\s*$")
 INSN_LINE_RE = re.compile(
     r"^\s*(?P<offset>[0-9a-f]+):(?P<raw>[^\t]*)\t(?P<mnemonic>[^\t]+)(?:\t(?P<operands>.*))?$"
 )
@@ -258,13 +262,33 @@ DEC_OPS = [
     ("add", "checked_add"),
     ("parse", "parse"),
     ("to_f64", "to_f64"),
-    ("exact_mul", "exact_mul"),
+    ("widening_mul", "widening_mul"),
     ("div_round", "div_round"),
     ("round_to", "round_to"),
     ("sqrt", "try_sqrt"),
     ("powd", "try_powd"),
     ("display", "Display"),
 ]
+# The main integer operations, which `stack.md` lists in the crate docs; `stack-full.md` has them all.
+DOC_UINT_OPS = (
+    "add",
+    "mul",
+    "div",
+    "rem",
+    "pow",
+    "div_exact",
+    "widening_mul",
+    "isqrt",
+    "nth_root",
+    "gcd",
+    "mul_mod",
+    "pow_mod",
+    "display",
+    "from_str_radix",
+    "to_base_le",
+    "from_radix_be",
+)
+DOC_INT_OPS = ("mul", "div", "rem")
 FLOAT_WIDTHS = [16, 80, 128]
 FLOAT_OPS = [
     ("display", "Display"),
@@ -888,6 +912,12 @@ def parse_disassembly(
                         else:
                             current_label_lines.append(line)
                 continue
+
+            if SECOND_COMMENT_RE.match(line) and current_items:
+                # Below a call or a jump it could name a target that the analysis has to follow.
+                if not current_items[-1].mnemonic.startswith(("call", "j")):
+                    current_items[-1].raw_lines.append(line)
+                    continue
 
             m_ins = INSN_LINE_RE.match(line)
             if m_ins:
@@ -2522,6 +2552,9 @@ def generate_report(report_dir: Path) -> str:
             return " (" + ", ".join(sorted(cs)) + ")"
         return ""
 
+    uint_labels = dict(UINT_OPS)
+    int_labels = dict(INT_OPS)
+
     def emit_doc_section(heading: str, sec_cells: list[dict[str, Any] | None]) -> None:
         doc_lines.append(f"## {heading}{section_compiler_note(sec_cells)}")
         doc_lines.append("")
@@ -2574,13 +2607,15 @@ def generate_report(report_dir: Path) -> str:
         doc_lines.append("")
         doc_lines.append("| Operation | " + " | ".join(str(w) for w in INT_WIDTHS) + " |")
         doc_lines.append("|---|" + "|".join("---:" for _ in INT_WIDTHS) + "|")
-        for op, label in UINT_OPS:
+        for op in DOC_UINT_OPS:
+            label = uint_labels[op]
             vals = [
                 cell_str_int(inline_lookups, missing_inline, "uint", ["inherent", "operators"], op, w)
                 for w in INT_WIDTHS
             ]
             doc_lines.append(f"| `Uint` `{label}` | " + " | ".join(vals) + " |")
-        for op, label in INT_OPS:
+        for op in DOC_INT_OPS:
+            label = int_labels[op]
             vals = [
                 cell_str_int(inline_lookups, missing_inline, "int", ["inherent", "operators"], op, w)
                 for w in INT_WIDTHS
@@ -2593,7 +2628,8 @@ def generate_report(report_dir: Path) -> str:
         doc_lines.append("")
         doc_lines.append("| Operation | " + " | ".join(str(w) for w in INT_WIDTHS) + " |")
         doc_lines.append("|---|" + "|".join("---:" for _ in INT_WIDTHS) + "|")
-        for op, label in UINT_OPS:
+        for op in DOC_UINT_OPS:
+            label = uint_labels[op]
             vals = []
             for w in INT_WIDTHS:
                 if w < 256 or (op == "widening_mul" and w == 65536):
@@ -2601,7 +2637,8 @@ def generate_report(report_dir: Path) -> str:
                 else:
                     vals.append(cell_str_int(heap_lookups, missing_heap, "uint", ["box"], op, w))
             doc_lines.append(f"| `Uint` `{label}` | " + " | ".join(vals) + " |")
-        for op, label in INT_OPS:
+        for op in DOC_INT_OPS:
+            label = int_labels[op]
             vals = []
             for w in INT_WIDTHS:
                 if w < 256 or (op == "widening_mul" and w == 65536):
@@ -3011,6 +3048,34 @@ class StackSelfTests(unittest.TestCase):
         with self.assertRaises(MethodBrokenError):
             work_stack_location(table)
 
+    def test_second_comment_line(self) -> None:
+        key = ("G", "f")
+        loc = ("p.o", ".text.f", 0)
+        table = SymbolTable()
+        table.addr_to_canon[loc] = key
+        table.addr_names[loc] = {"f"}
+        table.nodes[key] = {"aliases": ["f"], "raw_name": "f", "demangled": "f"}
+        head = (
+            "p.o:\tfile format elf64-x86-64\nDisassembly of section .text.f:\n"
+            "0000000000000000 <f>:\n"
+        )
+        compare = "       0:      \tcmpq\t$0x0, (%rip)            # imm = 0x0"
+        call = "       0:      \tcallq\t0x5 <f+0x5>"
+        comment = "                                                # 0x742 <f+0x742>"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "disassembly.txt"
+            path.write_text(f"{head}{compare}\n{comment}\n       b:      \tretq\n")
+            module = sys.modules[__name__]
+            with unittest.mock.patch.object(module, "classify_block", wraps=classify_block) as spy:
+                parse_disassembly(path, "x86_64", table)
+            items = spy.call_args.kwargs["items"]
+            self.assertEqual([item.mnemonic for item in items], ["cmpq", "retq"])
+            self.assertEqual(items[0].raw_lines, [compare, comment])
+            for above in (call, call.replace("callq", "jmp"), ""):
+                path.write_text(f"{head}{above}\n{comment}\n")
+                with self.assertRaisesRegex(MethodBrokenError, "unrecognized disassembly line"):
+                    parse_disassembly(path, "x86_64", table)
+
     def test_small_stack_cell(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cell = Path(tmp) / "stack-cell-x86_64-unknown-linux-gnu-3"
@@ -3089,6 +3154,24 @@ class StackSelfTests(unittest.TestCase):
             self.assertIn("No cell", text)
             self.assertTrue((p / "stack.md").is_file())
             self.assertTrue((p / "stack-full.md").is_file())
+
+    def test_documented_operations(self) -> None:
+        for op in DOC_UINT_OPS:
+            self.assertIn(op, dict(UINT_OPS))
+        for op in DOC_INT_OPS:
+            self.assertIn(op, dict(INT_OPS))
+        rows = [f"`Uint` `{dict(UINT_OPS)[op]}`" for op in DOC_UINT_OPS]
+        rows += [f"`Int` `{dict(INT_OPS)[op]}`" for op in DOC_INT_OPS]
+        with tempfile.TemporaryDirectory() as tmp:
+            # A cell without a measured build still gets every row of the documented tables.
+            (Path(tmp) / "stack-cell-x86_64-unknown-linux-gnu-3").mkdir()
+            generate_report(Path(tmp))
+            text = (Path(tmp) / "stack.md").read_text(encoding="utf-8")
+        tables = [t for t in text.split("\n### ")[1:] if t.startswith("`Uint` and `Int`")]
+        self.assertEqual(len(tables), 6)
+        for table in tables:
+            got = [line.split(" | ")[0][2:] for line in table.splitlines() if line.startswith("| `")]
+            self.assertEqual(got, rows)
 
     def test_canary_fixtures(self) -> None:
         base = Path(__file__).resolve().parent / "selftest"

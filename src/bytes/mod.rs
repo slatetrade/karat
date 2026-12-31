@@ -145,7 +145,7 @@ fn word_shl(word: impl Fn(usize) -> u64, shift: u32, index: usize) -> u64 {
 ///
 /// An inline storage has the operations of [`FixedByteSeq`] as inherent functions, which are
 /// `const` but for `to_vec`. A heap storage has inherent functions for zero, for the constructors
-/// from an array, a text or a repeated byte, for `is_zero`, `into_option`, `ct_eq`, `to_be_bytes`
+/// from an array, a text or a repeated byte, for `is_zero`, `into_nonzero`, `ct_eq`, `to_be_bytes`
 /// and `to_vec`, and for the views of its words and bytes. It reaches the others through
 /// [`FixedByteSeq`], which must be imported there: the copies from and to a slice, the paddings,
 /// `byte`, `bit`, `set_bit`, the counts of bits, the rotations and the reversals.
@@ -615,7 +615,7 @@ macro_rules! native_fixed_bytes_const_methods {
       /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
       #[must_use]
       #[inline(always)]
-      pub const fn into_option(self) -> Option<Self> {
+      pub const fn into_nonzero(self) -> Option<Self> {
         if self.is_zero() { None } else { Some(self) }
       }
 
@@ -733,7 +733,7 @@ macro_rules! array_fixed_bytes_const_methods {
       /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
       #[must_use]
       #[inline]
-      pub const fn into_option(self) -> Option<Self> {
+      pub const fn into_nonzero(self) -> Option<Self> {
         if self.is_zero() { None } else { Some(self) }
       }
 
@@ -1110,7 +1110,7 @@ pub trait FixedByteSeq:
 
   /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
   #[must_use]
-  fn into_option(self) -> Option<Self>;
+  fn into_nonzero(self) -> Option<Self>;
 
   /// Returns `true` if `self` and `other` have identical bits, comparing every word without a
   /// data-dependent branch, as far as the compiler allows.
@@ -1322,7 +1322,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedByteSeq for FixedBytes<B, R> {
   }
 
   #[inline]
-  fn into_option(self) -> Option<Self> {
+  fn into_nonzero(self) -> Option<Self> {
     if self.repr.is_zero(Token::new()) {
       None
     } else {

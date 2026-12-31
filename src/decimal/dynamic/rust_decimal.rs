@@ -116,7 +116,7 @@ where
     let mantissa = value.mantissa();
     let mag = mantissa.unsigned_abs();
     let words = [mag as u64, (mag >> 64) as u64];
-    <Self as VariableScale>::from_words_le(mantissa < 0, &words, scale)
+    <Self as VariableScale>::from_le_words(&words, mantissa < 0, scale)
   }
 }
 

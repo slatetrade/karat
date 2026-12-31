@@ -20,7 +20,7 @@ fn const_word_bridge_native_and_array() {
   type Compact28 = DynamicDecimal<U28, Int<U96, [u32; 3]>>;
   type Wide32 = DynamicDecimal<U38, Int<U160, [u32; 5]>>;
 
-  const NATIVE: D38 = match D38::from_words_le(true, &[0, 1, 0, 0], -7) {
+  const NATIVE: D38 = match D38::from_le_words(&[0, 1, 0, 0], true, -7) {
     Ok(v) => v,
     Err(_) => panic!("valid"),
   };
@@ -39,7 +39,7 @@ fn const_word_bridge_native_and_array() {
   assert_eq!(NATIVE.scale(), -7);
   assert_eq!(NATIVE.into_parts().0, -(1_i128 << 64));
 
-  const COMPACT: Compact28 = match Compact28::from_words_le(true, &[0x1234_5678_9ABC_DEF0, 5], 4) {
+  const COMPACT: Compact28 = match Compact28::from_le_words(&[0x1234_5678_9ABC_DEF0, 5], true, 4) {
     Ok(v) => v,
     Err(_) => panic!("valid"),
   };
@@ -56,7 +56,7 @@ fn const_word_bridge_native_and_array() {
   assert!(COMPACT.is_negative());
   assert_eq!(COMPACT.scale(), 4);
 
-  const WIDE: Wide32 = match Wide32::from_words_le(true, &[0, 1, 0], 11) {
+  const WIDE: Wide32 = match Wide32::from_le_words(&[0, 1, 0], true, 11) {
     Ok(v) => v,
     Err(_) => panic!("valid"),
   };
@@ -77,27 +77,27 @@ fn words_edges_canaries_odd_u32_and_refusal_order() {
 
   // Empty and all-zero slices clear minus on zero for both signed and unsigned, keeping scale.
   for slice in [&[][..], &[0][..], &[0, 0, 0, 0][..]] {
-    let zs = D2::from_words_le(true, slice, -9).unwrap();
+    let zs = D2::from_le_words(slice, true, -9).unwrap();
     assert_eq!(zs.into_parts(), (0, -9));
     assert!(!zs.is_negative());
     assert_eq!(zs.magnitude_len(), 0);
     assert_eq!(zs.copy_magnitude_to(&mut []), Ok(0));
 
-    let zu = U2Dec::from_words_le(true, slice, 13).unwrap();
+    let zu = U2Dec::from_le_words(slice, true, 13).unwrap();
     assert_eq!(zu.into_parts(), (0, 13));
     assert_eq!(zu.magnitude_len(), 0);
     let mut canary = [0xA5A5_5A5A_1111_2222_u64; 2];
     assert_eq!(zu.copy_magnitude_to(&mut canary), Ok(0));
     assert_eq!(canary, [0xA5A5_5A5A_1111_2222; 2]);
 
-    let zw = WideU32::from_words_le(true, slice, i32::MIN).unwrap();
+    let zw = WideU32::from_le_words(slice, true, i32::MIN).unwrap();
     assert!(zw.is_zero());
     assert_eq!(zw.scale(), i32::MIN);
     assert_eq!(zw.magnitude_len(), 0);
   }
 
   // [0, 1] = 2^64, with trailing zeros accepted.
-  let two64 = D38::from_words_le(false, &[0, 1, 0, 0, 0], 3).unwrap();
+  let two64 = D38::from_le_words(&[0, 1, 0, 0, 0], false, 3).unwrap();
   assert_eq!(two64.into_parts(), (1_i128 << 64, 3));
   assert_eq!(two64.magnitude_len(), 2);
 
@@ -116,7 +116,7 @@ fn words_edges_canaries_odd_u32_and_refusal_order() {
   );
 
   // Oversized buffer writes only the used prefix, never padding or sign-extending.
-  let neg_two64 = D38::from_words_le(true, &[0, 1], 3).unwrap();
+  let neg_two64 = D38::from_le_words(&[0, 1], true, 3).unwrap();
   let mut oversized = [0xFFFF_0000_AAAA_5555_u64; 4];
   assert_eq!(neg_two64.copy_magnitude_to(&mut oversized), Ok(2));
   assert_eq!(
@@ -126,37 +126,37 @@ fn words_edges_canaries_odd_u32_and_refusal_order() {
 
   // Unsigned rejects negative nonzero BEFORE magnitude/excess overflow.
   assert_eq!(
-    U2Dec::from_words_le(true, &[999, 999, 999], 0).err(),
+    U2Dec::from_le_words(&[999, 999, 999], true, 0).err(),
     Some(DynamicDecimalError::Negative)
   );
   assert_eq!(
-    CompactU28::from_words_le(true, &[0, 1_u64 << 32], 0).err(),
+    CompactU28::from_le_words(&[0, 1_u64 << 32], true, 0).err(),
     Some(DynamicDecimalError::Negative)
   );
   assert_eq!(
-    WideU32::from_words_le(true, &[0, 0, 1_u64 << 32, 7], 0).err(),
+    WideU32::from_le_words(&[0, 0, 1_u64 << 32, 7], true, 0).err(),
     Some(DynamicDecimalError::Negative)
   );
   assert_eq!(
-    DynamicDecimal::<U308, u1024>::from_words_le(true, &[1; 20], 0).err(),
+    DynamicDecimal::<U308, u1024>::from_le_words(&[1; 20], true, 0).err(),
     Some(DynamicDecimalError::Negative)
   );
 
   // Odd u32 lengths reject nonzero unused upper 32 bits and export clean zero high half.
   assert_eq!(
-    Compact28::from_words_le(false, &[0, 1_u64 << 32], 0).err(),
+    Compact28::from_le_words(&[0, 1_u64 << 32], false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
-    CompactU28::from_words_le(false, &[0, 1_u64 << 32], 0).err(),
+    CompactU28::from_le_words(&[0, 1_u64 << 32], false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
-    Wide32::from_words_le(false, &[0, 0, 1_u64 << 32], 0).err(),
+    Wide32::from_le_words(&[0, 0, 1_u64 << 32], false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
-    WideU32::from_words_le(false, &[0, 0, 1_u64 << 32], 0).err(),
+    WideU32::from_le_words(&[0, 0, 1_u64 << 32], false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
 
@@ -166,7 +166,7 @@ fn words_edges_canaries_odd_u32_and_refusal_order() {
   let m28_words = biguint_words(&m28);
   assert_eq!(m28_words.len(), 2);
   assert_eq!(m28_words[1] >> 32, 0);
-  let neg_m28 = Compact28::from_words_le(true, &m28_words, 2).unwrap();
+  let neg_m28 = Compact28::from_le_words(&m28_words, true, 2).unwrap();
   assert!(neg_m28.is_negative());
   let mut out28 = [0xDEAD_u64; 3];
   assert_eq!(neg_m28.copy_magnitude_to(&mut out28), Ok(2));
@@ -175,18 +175,18 @@ fn words_edges_canaries_odd_u32_and_refusal_order() {
 
   let m28_plus1 = biguint_words(&(&m28 + 1_u32));
   assert_eq!(
-    Compact28::from_words_le(false, &m28_plus1, 0).err(),
+    Compact28::from_le_words(&m28_plus1, false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
-    Compact28::from_words_le(true, &m28_plus1, 0).err(),
+    Compact28::from_le_words(&m28_plus1, true, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
 
   // 160-bit odd [u32; 5] holding 38 digits uses 2 words; test near-M and short canary too.
   let m38 = BigUint::from(10_u32).pow(38) - 1_u32;
   let m38_words = biguint_words(&m38);
-  let neg_m38 = Wide32::from_words_le(true, &m38_words, -4).unwrap();
+  let neg_m38 = Wide32::from_le_words(&m38_words, true, -4).unwrap();
   let mut w32_short = [0xBEEF_u64; 1];
   assert_eq!(
     neg_m38.copy_magnitude_to(&mut w32_short),
@@ -200,7 +200,7 @@ fn words_edges_canaries_odd_u32_and_refusal_order() {
 
   let m38_plus1 = biguint_words(&(&m38 + 1_u32));
   assert_eq!(
-    Wide32::from_words_le(false, &m38_plus1, 0).err(),
+    Wide32::from_le_words(&m38_plus1, false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
 
@@ -210,7 +210,7 @@ fn words_edges_canaries_odd_u32_and_refusal_order() {
   let m47_words = biguint_words(&m47);
   assert_eq!(m47_words.len(), 3);
   assert_eq!(m47_words[2] >> 32, 0);
-  let neg_m47 = Wide47::from_words_le(true, &m47_words, 5).unwrap();
+  let neg_m47 = Wide47::from_le_words(&m47_words, true, 5).unwrap();
   assert!(neg_m47.is_negative());
   assert_eq!(neg_m47.magnitude_len(), 3);
   let mut out47 = [0x7777_u64; 4];
@@ -221,7 +221,7 @@ fn words_edges_canaries_odd_u32_and_refusal_order() {
   let mut bad47 = m47_words.clone();
   bad47[2] |= 1_u64 << 32;
   assert_eq!(
-    Wide47::from_words_le(false, &bad47, 0).err(),
+    Wide47::from_le_words(&bad47, false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
 }
@@ -234,7 +234,7 @@ fn wide_307_308_words_and_to_precision() {
 
   let m307 = BigUint::from(10_u32).pow(307) - 1_u32;
   let m307_words = biguint_words(&m307);
-  let d307 = D307::from_words_le(true, &m307_words, -12).unwrap();
+  let d307 = D307::from_le_words(&m307_words, true, -12).unwrap();
   assert_eq!(d307.magnitude_len(), m307_words.len());
   let mut out = vec![0x9999_u64; 17];
   assert_eq!(d307.copy_magnitude_to(&mut out), Ok(m307_words.len()));
@@ -245,7 +245,7 @@ fn wide_307_308_words_and_to_precision() {
   let m308 = BigUint::from(10_u32).pow(308) - 1_u32;
   let m308_words = biguint_words(&m308);
   assert_eq!(m308_words.len(), 16);
-  let u64_max = Max64::from_words_le(false, &m308_words, 308).unwrap();
+  let u64_max = Max64::from_le_words(&m308_words, false, 308).unwrap();
   let u32_max: Max32 = u64_max.to_precision().unwrap();
   assert_eq!(u32_max.scale(), 308);
   assert_eq!(u32_max.to_string(), u64_max.to_string());
@@ -258,11 +258,11 @@ fn wide_307_308_words_and_to_precision() {
   let mut seventeen = m308_words.clone();
   seventeen.push(1);
   assert_eq!(
-    Max64::from_words_le(false, &seventeen, 0).err(),
+    Max64::from_le_words(&seventeen, false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
-    Max32::from_words_le(false, &seventeen, 0).err(),
+    Max32::from_le_words(&seventeen, false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
 
@@ -304,7 +304,7 @@ fn wide_307_308_words_and_to_precision() {
     let mut buf = vec![0xABCD_u64; len + 1];
     assert_eq!(a.copy_magnitude_to(&mut buf).unwrap(), len);
     assert_eq!(buf[len], 0xABCD);
-    let b1 = B::from_words_le(a.is_negative(), &buf[..len], a.scale()).unwrap();
+    let b1 = B::from_le_words(&buf[..len], a.is_negative(), a.scale()).unwrap();
     let b2: B = a.to_precision().unwrap();
     assert_eq!(b1, b2);
     assert_eq!(b1.scale(), b2.scale());
@@ -328,7 +328,7 @@ fn heap_words_and_to_precision() {
   type RcWide = DynamicDecimal<U76, Int<U256, Rc<[u64; 4]>>>;
   type BoxedUnsigned = DynamicDecimal<U76, Uint<U256, Box<[u64; 4]>>>;
 
-  let b = BoxedSmall::from_words_le(true, &[0, 1, 0], 6).unwrap();
+  let b = BoxedSmall::from_le_words(&[0, 1, 0], true, 6).unwrap();
   assert_eq!(b.magnitude_len(), 2);
   let mut buf = [0x1111_u64; 3];
   assert_eq!(b.copy_magnitude_to(&mut buf), Ok(2));
@@ -359,7 +359,7 @@ fn arc_words_and_to_precision() {
   use karat::typenum::{U76, U256};
 
   type ArcWide = DynamicDecimal<U76, Int<U256, Arc<[u64; 4]>>>;
-  let a = ArcWide::from_words_le(true, &[42, 7, 0], -3).unwrap();
+  let a = ArcWide::from_le_words(&[42, 7, 0], true, -3).unwrap();
   let back: D76 = a.to_precision().unwrap();
   assert_eq!(back.scale(), -3);
   assert_eq!(back.magnitude_len(), 2);
@@ -374,7 +374,7 @@ fn triomphe_arc_words_and_to_precision() {
   use karat::typenum::{U76, U256};
 
   type TriWide = DynamicDecimal<U76, Int<U256, triomphe::Arc<[u64; 4]>>>;
-  let t = TriWide::from_words_le(false, &[99, 1], 5).unwrap();
+  let t = TriWide::from_le_words(&[99, 1], false, 5).unwrap();
   let back: D38 = t.to_precision().unwrap();
   assert_eq!(back.into_parts(), ((1_i128 << 64) + 99, 5));
 }

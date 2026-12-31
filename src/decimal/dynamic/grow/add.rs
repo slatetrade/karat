@@ -7,6 +7,7 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growing,
+  ops::{FAST_WORDS, commit_staged, stage_add_sub},
   order::count_digits,
   round::shift_growing,
   words::{cmp_mag, fits_decimal, mul_pow10_assign, room_u64, space, trim_slice, trimmed_len},
@@ -282,8 +283,10 @@ where
       return Ok(Self::zero());
     };
     let mut acc = first.borrow().clone();
+    let mut words = [0; FAST_WORDS];
     for item in iter {
-      acc = acc.try_add(item.borrow())?;
+      let staged = stage_add_sub(&acc, item.borrow(), false, &mut words)?;
+      commit_staged(&mut acc, &mut words, staged);
     }
     Ok(acc)
   }

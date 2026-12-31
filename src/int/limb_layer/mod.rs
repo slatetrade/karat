@@ -2128,7 +2128,7 @@ macro_rules! limb_layer {
     /// Shifts `acc` in place: top-down for left shifts and bottom-up for right shifts in blocks of
     /// `64 / LIMB_BYTES` limbs read into a small local array before writing, so all reads precede
     /// writes regardless of shift distance. Up to `LINEAR_INLINE_BYTES`, delegates to the base
-    /// shift functions directly. Requires `amount < bits`.
+    /// shift functions directly. Requires `amount < bits`, or zero for both.
     #[inline]
     pub(crate) const fn shift_assign<const N: usize, const LEFT: bool>(
       acc: &mut [Limb; N],
@@ -2136,7 +2136,10 @@ macro_rules! limb_layer {
       bits: u32,
       signed: bool,
     ) {
-      debug_assert!(amount < bits, "shift amount must be below bit width");
+      debug_assert!(
+        amount < bits || (amount == 0 && bits == 0),
+        "shift amount must be below bit width"
+      );
       if const { N.saturating_mul(LIMB_BYTES) <= LINEAR_INLINE_BYTES } {
         if !signed {
           *acc = if LEFT {
@@ -5878,17 +5881,19 @@ macro_rules! limb_layer {
       (low, high)
     }
 
-    /// A carry reaches the high half exactly when the low half is zero.
+    /// `-(low, high)` as one value of `2 * N` limbs. A carry reaches the high half exactly when the
+    /// low half is zero, and otherwise the high half is only complemented. As two chains of carries
+    /// one after the other, 16 limbs each, LLVM does not compile it for `thumbv6m` at its highest
+    /// level.
     const fn negate_pair<const N: usize>(low: &mut [Limb; N], high: &mut [Limb; N]) {
-      let mut carry = true;
+      if is_zero(low) {
+        negate_in_place(high);
+        return;
+      }
+      negate_in_place(low);
       let mut i = 0;
       while i < N {
-        (low[i], carry) = (!low[i]).overflowing_add(carry as Limb);
-        i += 1;
-      }
-      i = 0;
-      while i < N {
-        (high[i], carry) = (!high[i]).overflowing_add(carry as Limb);
+        high[i] = !high[i];
         i += 1;
       }
     }

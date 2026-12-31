@@ -174,7 +174,7 @@ pub fn too_long_hash_output() -> Result<JsValue, WasmError> {
 #[wasm_bindgen]
 pub fn quote_parts(value: JsValue) -> Result<String, WasmError> {
   let x = Quote::from_js(&value)?;
-  Ok(format!("{}@{}", x.value().repr(), x.scale()))
+  Ok(format!("{}@{}", x.value().into_repr(), x.scale()))
 }
 
 #[wasm_bindgen]

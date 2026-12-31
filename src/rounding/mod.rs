@@ -9,7 +9,7 @@ use core::{cmp::Ordering, fmt};
 /// [`Decimal::div_round`](crate::Decimal::div_round) rounds a quotient,
 /// [`Decimal::round_significant`](crate::Decimal::round_significant) rounds to a number of
 /// significant digits, and [`Decimal::round_from_f64`](crate::Decimal::round_from_f64) and
-/// [`Decimal::from_f64_shortest`](crate::Decimal::from_f64_shortest), with their `f32` forms, round
+/// [`Decimal::shortest_from_f64`](crate::Decimal::shortest_from_f64), with their `f32` forms, round
 /// a float to the fraction digits of a type. The conversions and the roundings of
 /// [`Float`](crate::Float) take a mode too, and round in base 2. Each takes the mode as an
 /// argument; there is no default mode. In every mode, a value that is already representable is

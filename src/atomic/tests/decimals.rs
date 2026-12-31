@@ -33,8 +33,8 @@ macro_rules! check_decimal_pair_fn {
 
       let assert_valid = |atom: &A, expected: i128| {
         let got = atom.load(Ordering::Relaxed);
-        assert!(D::from_repr(got.repr()).is_some());
-        assert_eq!(got.repr() as i128, expected);
+        assert!(D::from_repr(got.into_repr()).is_some());
+        assert_eq!(got.into_repr() as i128, expected);
       };
 
       // swap & compare_exchange
@@ -213,10 +213,10 @@ macro_rules! check_random_sequence {
             let res = atom.fetch_checked_add(operand, Ordering::AcqRel);
             match expected {
               Some(next) => {
-                assert_eq!(res.unwrap().repr() as i128, model);
+                assert_eq!(res.unwrap().into_repr() as i128, model);
                 model = next;
               }
-              None => assert_eq!(res.unwrap_err().repr() as i128, model),
+              None => assert_eq!(res.unwrap_err().into_repr() as i128, model),
             }
           }
           1 => {
@@ -226,26 +226,26 @@ macro_rules! check_random_sequence {
             let res = atom.fetch_checked_sub(operand, Ordering::AcqRel);
             match expected {
               Some(next) => {
-                assert_eq!(res.unwrap().repr() as i128, model);
+                assert_eq!(res.unwrap().into_repr() as i128, model);
                 model = next;
               }
-              None => assert_eq!(res.unwrap_err().repr() as i128, model),
+              None => assert_eq!(res.unwrap_err().into_repr() as i128, model),
             }
           }
           2 => {
             let prev = atom.fetch_saturating_add(operand, Ordering::AcqRel);
-            assert_eq!(prev.repr() as i128, model);
+            assert_eq!(prev.into_repr() as i128, model);
             model = model.saturating_add(sample).clamp(dmin, dmax);
           }
           _ => {
             let prev = atom.fetch_saturating_sub(operand, Ordering::AcqRel);
-            assert_eq!(prev.repr() as i128, model);
+            assert_eq!(prev.into_repr() as i128, model);
             model = model.saturating_sub(sample).clamp(dmin, dmax);
           }
         }
         let stored = atom.load(Ordering::Relaxed);
-        assert!(D::from_repr(stored.repr()).is_some());
-        assert_eq!(stored.repr() as i128, model);
+        assert!(D::from_repr(stored.into_repr()).is_some());
+        assert_eq!(stored.into_repr() as i128, model);
       }
     }
   };
@@ -268,7 +268,7 @@ fn threads_decimals() {
   };
 
   type D16 = Decimal<U2, U2, i16>;
-  let start = D16::from_repr(D16::MAX.repr() - 100).unwrap();
+  let start = D16::from_repr(D16::MAX.into_repr() - 100).unwrap();
   let unit = D16::from_repr(1).unwrap();
   let capped = AtomicDecimal::<U2, U2, i16>::new(start);
   let oks: usize = thread::scope(|scope| {
@@ -334,7 +334,7 @@ fn layout_const_debug_and_alias_decimals() {
 
   const _: () = {
     let a = AtomicDecimal::<U10, U8>::new(Price::ONE);
-    assert!(a.into_inner().repr() == Price::ONE.repr());
+    assert!(a.into_inner().into_repr() == Price::ONE.into_repr());
     assert!(AtomicDecimal::<U10, U8>::is_always_lock_free());
   };
 }

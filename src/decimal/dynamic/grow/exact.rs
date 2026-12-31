@@ -159,7 +159,7 @@ pub(crate) fn gcd(a: &[u64], b: &[u64]) -> Result<(WorkBuf<u64>, usize), Dynamic
       }
     }
     steps += 1;
-    assert!(steps <= budget);
+    debug_assert!(steps <= budget);
   }
 
   shl_bits_assign(&mut u, &mut u_used, common)?;

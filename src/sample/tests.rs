@@ -557,7 +557,7 @@ macro_rules! check_draws {
     let values: Vec<$t> = (0..samples(<$t>::DIGITS))
       .map(|_| draw(&mut source))
       .collect();
-    check_values(stringify!($t), &values, <$t>::repr, <$t>::from_repr);
+    check_values(stringify!($t), &values, <$t>::into_repr, <$t>::from_repr);
   }};
 }
 
@@ -597,11 +597,11 @@ macro_rules! check_chains {
     let mut source = SplitMix(0x5eed_0002);
     for _ in 0..SAMPLES {
       let value: $t = draw(&mut source);
-      check_chain(value.repr(), <$t>::repr);
+      check_chain(value.into_repr(), <$t>::into_repr);
     }
-    check_chain(<$t>::ZERO.repr(), <$t>::repr);
-    check_chain(<$t>::MAX.repr(), <$t>::repr);
-    check_chain(<$t>::MIN.repr(), <$t>::repr);
+    check_chain(<$t>::ZERO.into_repr(), <$t>::into_repr);
+    check_chain(<$t>::MAX.into_repr(), <$t>::into_repr);
+    check_chain(<$t>::MIN.into_repr(), <$t>::into_repr);
   }};
 }
 

@@ -1,5 +1,5 @@
-//! Multi-word unsigned division and explicit-scale decimal division (`div_round`, `checked_div`,
-//! and `div_exact_at`) for [`DynamicDecimal<D, Growing>`].
+//! Multi-word unsigned division and explicit-scale decimal division (`div_round`,
+//! `checked_div_round`, and `div_exact_at`) for [`DynamicDecimal<D, Growing>`].
 
 use core::cmp::Ordering;
 
@@ -75,8 +75,8 @@ fn subtract_trial(win: &mut [u64], vn: &[u64], qhat: &mut u64) {
       win[m] = win[m].wrapping_add(u64::from(add_carry));
     }
   }
-  assert_eq!(win[m], 0);
-  assert!(matches!(cmp_mag(trim_slice(&win[..m]), vn), Ordering::Less));
+  debug_assert_eq!(win[m], 0);
+  debug_assert!(matches!(cmp_mag(trim_slice(&win[..m]), vn), Ordering::Less));
 }
 
 /// Shifts the `m`-word normalized remainder right by `shift` bits once, asserting that all
@@ -91,7 +91,7 @@ fn unshift_remainder(
     r.copy_from_slice(rem_norm);
   } else {
     let lost = rem_norm[0] & ((1_u64 << shift) - 1);
-    assert_eq!(lost, 0);
+    debug_assert_eq!(lost, 0);
     let inv = 64 - shift;
     for (i, dst) in r.iter_mut().enumerate().take(m) {
       let next = if i + 1 < m { rem_norm[i + 1] } else { 0 };
@@ -111,7 +111,7 @@ pub(crate) fn divide(
 ) -> Result<(WorkBuf<u64>, usize, WorkBuf<u64>, usize), DynamicDecimalError> {
   let u = trim_slice(u);
   let v = trim_slice(v);
-  assert!(!v.is_empty(), "division by zero magnitude");
+  debug_assert!(!v.is_empty(), "division by zero magnitude");
 
   if u.is_empty() {
     return Ok((WorkBuf::default(), 0, WorkBuf::default(), 0));
@@ -339,7 +339,7 @@ where
   /// Returns `Some(self / rhs)` rounded once to `scale` under `mode`, or `None` on failure.
   #[must_use]
   #[inline]
-  pub fn checked_div(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
+  pub fn checked_div_round(&self, rhs: &Self, scale: i32, mode: RoundingMode) -> Option<Self> {
     self.div_round(rhs, scale, mode).ok()
   }
 

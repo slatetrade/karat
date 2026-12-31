@@ -870,47 +870,60 @@ fn trig_sin_cos_tan_and_payne_hanek() {
 fn constants_all_layouts_and_modes() {
   type IntOnly = Decimal<U1, U0, i8>;
   assert_eq!(
-    IntOnly::try_pi(RoundingMode::Down).unwrap().to_string(),
+    IntOnly::checked_pi(RoundingMode::Down).unwrap().to_string(),
     "3"
   );
-  assert_eq!(IntOnly::try_pi(RoundingMode::Up).unwrap().to_string(), "4");
   assert_eq!(
-    IntOnly::try_tau(RoundingMode::HalfEven)
+    IntOnly::checked_pi(RoundingMode::Up).unwrap().to_string(),
+    "4"
+  );
+  assert_eq!(
+    IntOnly::checked_tau(RoundingMode::HalfEven)
       .unwrap()
       .to_string(),
     "6"
   );
   assert_eq!(
-    IntOnly::try_e(RoundingMode::HalfEven).unwrap().to_string(),
+    IntOnly::checked_e(RoundingMode::HalfEven)
+      .unwrap()
+      .to_string(),
     "3"
   );
-  assert_eq!(IntOnly::try_e(RoundingMode::Down).unwrap().to_string(), "2");
   assert_eq!(
-    IntOnly::try_ln2(RoundingMode::Down).unwrap().to_string(),
+    IntOnly::checked_e(RoundingMode::Down).unwrap().to_string(),
+    "2"
+  );
+  assert_eq!(
+    IntOnly::checked_ln2(RoundingMode::Down)
+      .unwrap()
+      .to_string(),
     "0"
   );
-  assert_eq!(IntOnly::try_ln2(RoundingMode::Up).unwrap().to_string(), "1");
   assert_eq!(
-    IntOnly::try_ln10(RoundingMode::HalfEven)
+    IntOnly::checked_ln2(RoundingMode::Up).unwrap().to_string(),
+    "1"
+  );
+  assert_eq!(
+    IntOnly::checked_ln10(RoundingMode::HalfEven)
       .unwrap()
       .to_string(),
     "2"
   );
   assert_eq!(
-    IntOnly::try_sqrt2(RoundingMode::HalfEven)
+    IntOnly::checked_sqrt2(RoundingMode::HalfEven)
       .unwrap()
       .to_string(),
     "1"
   );
 
   type FracOnly = Decimal<U0, U4>;
-  assert_eq!(FracOnly::try_pi(RoundingMode::HalfEven), None);
-  assert_eq!(FracOnly::try_tau(RoundingMode::HalfEven), None);
-  assert_eq!(FracOnly::try_e(RoundingMode::HalfEven), None);
-  assert_eq!(FracOnly::try_ln10(RoundingMode::HalfEven), None);
-  assert_eq!(FracOnly::try_sqrt2(RoundingMode::HalfEven), None);
+  assert_eq!(FracOnly::checked_pi(RoundingMode::HalfEven), None);
+  assert_eq!(FracOnly::checked_tau(RoundingMode::HalfEven), None);
+  assert_eq!(FracOnly::checked_e(RoundingMode::HalfEven), None);
+  assert_eq!(FracOnly::checked_ln10(RoundingMode::HalfEven), None);
+  assert_eq!(FracOnly::checked_sqrt2(RoundingMode::HalfEven), None);
   assert_eq!(
-    FracOnly::try_ln2(RoundingMode::HalfEven)
+    FracOnly::checked_ln2(RoundingMode::HalfEven)
       .unwrap()
       .to_string(),
     "0.6931"
@@ -918,34 +931,44 @@ fn constants_all_layouts_and_modes() {
 
   type D28 = Decimal<U10, U28>;
   assert_eq!(
-    D28::try_pi(RoundingMode::HalfEven).unwrap().to_string(),
+    D28::checked_pi(RoundingMode::HalfEven).unwrap().to_string(),
     "3.1415926535897932384626433833"
   );
   assert_eq!(
-    D28::try_tau(RoundingMode::HalfEven).unwrap().to_string(),
+    D28::checked_tau(RoundingMode::HalfEven)
+      .unwrap()
+      .to_string(),
     "6.2831853071795864769252867666"
   );
   assert_eq!(
-    D28::try_e(RoundingMode::HalfEven).unwrap().to_string(),
+    D28::checked_e(RoundingMode::HalfEven).unwrap().to_string(),
     "2.7182818284590452353602874714"
   );
   assert_eq!(
-    D28::try_ln2(RoundingMode::HalfEven).unwrap().to_string(),
+    D28::checked_ln2(RoundingMode::HalfEven)
+      .unwrap()
+      .to_string(),
     "0.6931471805599453094172321215"
   );
   assert_eq!(
-    D28::try_ln10(RoundingMode::HalfEven).unwrap().to_string(),
+    D28::checked_ln10(RoundingMode::HalfEven)
+      .unwrap()
+      .to_string(),
     "2.3025850929940456840179914547"
   );
   assert_eq!(
-    D28::try_sqrt2(RoundingMode::HalfEven).unwrap().to_string(),
+    D28::checked_sqrt2(RoundingMode::HalfEven)
+      .unwrap()
+      .to_string(),
     "1.4142135623730950488016887242"
   );
 
   // Full 306-digit pi and 308-digit ln2!
   type Pi306 = Decimal<U1, U306, i1024>;
   assert_eq!(
-    Pi306::try_pi(RoundingMode::HalfEven).unwrap().to_string(),
+    Pi306::checked_pi(RoundingMode::HalfEven)
+      .unwrap()
+      .to_string(),
     "\
 3.14159265358979323846264338327950288419716939937510582097494459\
 2307816406286208998628034825342117067982148086513282306647093844\
@@ -956,7 +979,9 @@ fn constants_all_layouts_and_modes() {
 
   type Ln2Max = Decimal<U0, U308, u1024>;
   assert_eq!(
-    Ln2Max::try_ln2(RoundingMode::HalfEven).unwrap().to_string(),
+    Ln2Max::checked_ln2(RoundingMode::HalfEven)
+      .unwrap()
+      .to_string(),
     "\
 0.69314718055994530941723212145817656807550013436025525412068000\
 9493393621969694715605863326996418687542001481020570685733685520\
@@ -985,7 +1010,7 @@ fn scaled_unsigned_and_trait_dispatch() {
   let r = x.try_sqrt(RoundingMode::HalfEven).unwrap();
   assert_eq!(r.to_string(), "1.41421356");
   assert_eq!(r.scale(), 8);
-  let pi = SD8::try_pi(RoundingMode::HalfEven).unwrap();
+  let pi = SD8::checked_pi(RoundingMode::HalfEven).unwrap();
   assert_eq!(pi.to_string(), "3.14159265");
   assert_eq!(pi.scale(), 8);
   assert_eq!(exp_of_ln(&x).scale(), 8);
@@ -1380,8 +1405,8 @@ fn cosines_near_minus_one_and_one() {
   fn check<D: DecimalMaths>() {
     let previous = neighbours_of_one::<D>().1;
     for rounding in [RoundingMode::Down, RoundingMode::Up] {
-      let pi = D::try_pi(rounding).unwrap();
-      let tau = D::try_tau(rounding).unwrap();
+      let pi = D::checked_pi(rounding).unwrap();
+      let tau = D::checked_tau(rounding).unwrap();
       for mode in ALL_MODES {
         let minus_one = match mode {
           RoundingMode::Down | RoundingMode::Ceiling | RoundingMode::Up05 => format!("-{previous}"),

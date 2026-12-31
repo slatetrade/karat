@@ -25,9 +25,9 @@ mod inline {
         fn(text: &str) Decimal::<$i, U18, $s>::parse(text));
       probe!("decimal", "inherent", "to_f64", $bits, l 1, p 1;
         fn(a: &Decimal<$i, U18, $s>) a.to_f64());
-      probe!("decimal", "inherent", "exact_mul", $bits, l 1, p 1;
+      probe!("decimal", "inherent", "widening_mul", $bits, l 1, p 1;
         fn(a: &Decimal<$i1, U9>, b: &Decimal<$i2, U9>) {
-          let product: Decimal<$i, U18, $s> = a.exact_mul(b);
+          let product: Decimal<$i, U18, $s> = a.widening_mul(b);
           product
         });
       probe!("decimal", "inherent", "div_round", $bits, l 1, p 1;
@@ -90,7 +90,7 @@ mod heap {
 
   type BoxedDecimal<I, F, W, const N: usize> = Decimal<I, F, Int<W, Box<[u64; N]>>>;
 
-  /// The probes of one `Box` decimal storage from 192 to 1024 bits. `exact_mul` returns an inline
+  /// The probes of one `Box` decimal storage from 192 to 1024 bits. `widening_mul` returns an inline
   /// decimal in the default storage `$s`, while every other operation returns a `Box` decimal.
   macro_rules! storages {
     ($($bits:literal: $s:ty, $w:ty, $limbs:literal; $i:ty, $i1:ty, $i2:ty, $iq:ty;)+) => {$(
@@ -105,12 +105,12 @@ mod heap {
         fn(
           a: &Decimal<$i, U18, Int<$w, Box<[u64; $limbs]>>>
         ) <Decimal<$i, U18, Int<$w, Box<[u64; $limbs]>>> as DecimalFloat>::to_f64(a));
-      probe!("decimal", "box", "exact_mul", $bits, l 1, p 1;
+      probe!("decimal", "box", "widening_mul", $bits, l 1, p 1;
         fn(
           a: &Decimal<$i1, U9, Int<$w, Box<[u64; $limbs]>>>,
           b: &Decimal<$i2, U9, Int<$w, Box<[u64; $limbs]>>>
         ) {
-          let product: Decimal<$i, U18, $s> = a.exact_mul(b);
+          let product: Decimal<$i, U18, $s> = a.widening_mul(b);
           product
         });
       probe!("decimal", "box", "div_round", $bits, l 1, p 0;

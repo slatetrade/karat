@@ -120,7 +120,7 @@ fn const_div_round_and_exact_at() {
     Ok(v) => v,
     Err(_) => panic!("valid"),
   };
-  const CHECKED: Option<D18> = ONE.checked_div(&THREE, 6, RoundingMode::HalfEven);
+  const CHECKED: Option<D18> = ONE.checked_div_round(&THREE, 6, RoundingMode::HalfEven);
   const QUARTER: D18 = match ONE.div_exact_at(&FOUR, 2) {
     Ok(v) => v,
     Err(_) => panic!("valid"),
@@ -475,7 +475,7 @@ fn generic_variable_scale_and_d28_division() {
     let y = T::parse(b).unwrap();
     let r = x.div_round(&y, scale, RoundingMode::HalfEven).unwrap();
     assert_eq!(
-      x.checked_div(&y, scale, RoundingMode::HalfEven),
+      x.checked_div_round(&y, scale, RoundingMode::HalfEven),
       Some(r.clone())
     );
     r

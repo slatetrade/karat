@@ -35,7 +35,7 @@
 //! let quantity: Quantity = "0.0015".parse()?;
 //!
 //! // The product type, `Decimal<U22, U16>`, is computed by the compiler; nothing is rounded.
-//! let notional = price.exact_mul(&quantity);
+//! let notional = price.widening_mul(&quantity);
 //! assert_eq!(notional.to_string(), "96.37575");
 //!
 //! // Sums are checked against the decimal range, not only the storage range.
@@ -80,7 +80,7 @@
 //! `MIN` and `ONE`. The const layer, [`ConstFixedDecimal`] and [`ConstDecimalOne`], adds `Copy`,
 //! the assignments `+=` and `-=` of [`DecimalAssign`] and these constants, which a generic
 //! `const fn` can read.
-//! [`ExactMul`], [`WidenTo`], [`ConvertTo`] and [`DivRound`] have the methods between fixed decimal
+//! [`WideningMul`], [`WidenTo`], [`ConvertTo`] and [`DivRound`] have the methods between fixed decimal
 //! types, and [`DecimalFloat`] the conversions with `f64`, `f32` and every [`Float`] — the exact
 //! binary value rounded in any [`RoundingMode`], the shortest text that identifies the float in
 //! its own format, and [`FloatSource`] into any float. Code generic over the storage adds
@@ -259,7 +259,7 @@
 //! 250, 269, 288 and 308. So any uint256 amount, which has at most 78 digits, fits a `u320`. The
 //! 308th digit is available only with an explicit `u1024`, as in `Decimal<U308, U0, u1024>`; the
 //! default storage stops at 307 digits, and so does the product of
-//! [`exact_mul`](Decimal::exact_mul) but for two unsigned operands, which have a product of up to
+//! [`widening_mul`](Decimal::widening_mul) but for two unsigned operands, which have a product of up to
 //! 308 digits: the product of any two decimals of at most 512 bits has a type, and a product with
 //! more digits fails to compile.
 //!
@@ -665,7 +665,7 @@
 //! multiples above 128 bits, and wire-order `[u8; ceil(Bits / 8)]` (`align = 1`, zero padding)
 //! backs non-64-bit multiples up to 8192 bits, with selectable native, array, and heap (`Box`,
 //! `Rc`, `Arc`, `triomphe::Arc`) storages. Bitwise operators, logical shifts, concatenation,
-//! splitting, zero-padding, branchless equality (`ct_eq`), `into_option`, Kademlia
+//! splitting, zero-padding, branchless equality (`ct_eq`), `into_nonzero`, Kademlia
 //! `xor_distance` and `common_prefix_len`, lossless `0x` fixed-width hex formatting, explicit
 //! zero-allocation abbreviated formatting ([`Abbr`]), strict `FromStr` parsing
 //! ([`ParseBytesError`]), `const fn try_from_hex_str` / `from_hex_str`, compile-time [`b!`] and
@@ -1009,13 +1009,16 @@
 //! An operation on an inline wide integer keeps its result and copies of its operands on the
 //! stack, and its working space too wherever the build does not move it to the heap, so the stack
 //! that a thread or a task needs grows with the widths that it computes. In a heap storage (`Box`,
-//! `Rc`, `Arc`, `triomphe::Arc`), a refused operation allocates nothing, results above
-//! `min(512, WORK_STACK)` bytes are built directly in their allocation or inside working space
-//! without staging an extra result array on the stack, owned operands and compound assignments
-//! update a `Box` in place (leaving the target unchanged on a panic), and `Sum` and `Product`
-//! keep one accumulator (and products at most one working-space block) across all items. The
-//! tables below give, for the main operations at each width, the deepest stack that one call took
-//! as measured by CI on `2026-12-22` from the frame sizes that the compiler reports, on
+//! `Rc`, `Arc`, `triomphe::Arc`), a refused operation builds no result: sums, products, and
+//! powers known not to fit before calculation allocate nothing at all, while operations refused
+//! only after calculation (next multiple, exact division, least common multiple, inverse, or
+//! products and powers at the border) can take temporary working space from the heap for the call.
+//! Results above `min(512, WORK_STACK)` bytes are built directly in their allocation or inside
+//! working space without staging an extra result array on the stack, owned operands and compound
+//! assignments update a `Box` in place (leaving the target unchanged on a panic), and `Sum` and
+//! `Product` keep one accumulator (and products at most one working-space block) across all items.
+//! The tables below give, for the main operations at each width, the deepest stack that one call
+//! took as measured by CI on `2026-12-31` from the frame sizes that the compiler reports, on
 //! `thumbv6m-none-eabi`, `thumbv7em-none-eabihf` and
 //! `riscv32imc-unknown-none-elf` (the largest of the three) and on `x86_64-unknown-linux-gnu`. A
 //! cycle that halves its operands counts for `ceil(log2(limbs)) + 1` levels. For integer conversion
@@ -1256,8 +1259,8 @@
 //!
 //! The `maths` feature is pure `no_std` with zero external dependencies and turns on neither `std`
 //! nor `alloc`. It adds `sqrt`, `powi`, `powu`, `powd`, `powf`, `exp`, `exp_m1`, `ln`, `log10`,
-//! `log2`, `sin`, `cos`, `tan`, `sin_cos`, and mathematical constants (`try_pi`, `try_tau`,
-//! `try_e`, `try_ln2`, `try_ln10`, `try_sqrt2`) across all 1–308 digits and every storage on
+//! `log2`, `sin`, `cos`, `tan`, `sin_cos`, and mathematical constants (`checked_pi`, `checked_tau`,
+//! `checked_e`, `checked_ln2`, `checked_ln10`, `checked_sqrt2`) across all 1–308 digits and every storage on
 //! [`Decimal`], [`Scaled`], [`Rounded`], and via the sealed `DecimalMaths` trait. Those of
 //! [`Float`] are described [there](Float#mathematical-functions), with the sealed trait
 //! `FloatMaths`, which has them for `f32` and `f64` too.

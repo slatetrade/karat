@@ -914,7 +914,7 @@ where
       NzI::from_str_radix("-0", radix).unwrap_err().kind(),
       &core::num::IntErrorKind::Zero
     );
-    let bad_first = format!("-!{}", &s_max);
+    let bad_first = format!("-!{s_max}");
     let bad_last = format!("{s_min}!");
     assert_eq!(
       I::from_str_radix(&bad_first, radix).unwrap_err().kind(),
@@ -1025,6 +1025,7 @@ fn fixed_bytes_fallible_fill_above_staging_limit() {
   struct Scripted {
     data: Vec<u8>,
     pos: usize,
+    /// The reader gives the bytes before this position and panics at the next call.
     panic_at: Option<usize>,
   }
 
@@ -1035,7 +1036,11 @@ fn fixed_bytes_fallible_fill_above_staging_limit() {
       {
         panic!("scripted reader panic");
       }
-      let avail = self.data.len() - self.pos;
+      let end = self
+        .panic_at
+        .unwrap_or(self.data.len())
+        .min(self.data.len());
+      let avail = end - self.pos;
       if avail == 0 {
         return Ok(0);
       }

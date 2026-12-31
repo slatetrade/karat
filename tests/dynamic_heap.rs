@@ -45,8 +45,8 @@ mod heap_storages {
     assert!(raw.len() <= bytes.len());
     bytes[..raw.len()].copy_from_slice(&raw);
     let mut limbs = [0_u32; N];
-    for (i, chunk) in bytes.chunks_exact(4).enumerate() {
-      limbs[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+      limbs[i] = u32::from_le_bytes(*chunk);
     }
     limbs
   }
@@ -58,8 +58,8 @@ mod heap_storages {
     assert!(raw.len() <= bytes.len());
     bytes[..raw.len()].copy_from_slice(&raw);
     let mut limbs = [0_u32; N];
-    for (i, chunk) in bytes.chunks_exact(4).enumerate() {
-      limbs[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+      limbs[i] = u32::from_le_bytes(*chunk);
     }
     limbs
   }
@@ -75,10 +75,8 @@ mod heap_storages {
     assert!(raw.len() <= bytes.len());
     bytes[..raw.len()].copy_from_slice(&raw);
     let mut limbs = [0_u64; N];
-    for (i, chunk) in bytes.chunks_exact(8).enumerate() {
-      limbs[i] = u64::from_le_bytes([
-        chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-      ]);
+    for (i, chunk) in bytes.as_chunks::<8>().0.iter().enumerate() {
+      limbs[i] = u64::from_le_bytes(*chunk);
     }
     limbs
   }
@@ -90,10 +88,8 @@ mod heap_storages {
     assert!(raw.len() <= bytes.len());
     bytes[..raw.len()].copy_from_slice(&raw);
     let mut limbs = [0_u64; N];
-    for (i, chunk) in bytes.chunks_exact(8).enumerate() {
-      limbs[i] = u64::from_le_bytes([
-        chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-      ]);
+    for (i, chunk) in bytes.as_chunks::<8>().0.iter().enumerate() {
+      limbs[i] = u64::from_le_bytes(*chunk);
     }
     limbs
   }

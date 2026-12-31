@@ -43,8 +43,8 @@ macro_rules! heap_hash_storage {
       /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
       #[must_use]
       #[inline]
-      pub fn into_option(self) -> Option<Self> {
-        self.bytes.into_option().map(Self::from_fixed_bytes)
+      pub fn into_nonzero(self) -> Option<Self> {
+        self.bytes.into_nonzero().map(Self::from_fixed_bytes)
       }
 
       /// Returns `true` if `self` and `other` have identical bits, comparing every word without a

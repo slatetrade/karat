@@ -8,27 +8,14 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::U0;
 
 use super::{
   DynamicDecimal,
-  rows::dynamic_rows,
-  storage::{
-    load_signed_u32_small, load_signed_u64_small, load_unsigned_u32_small, load_unsigned_u64_small,
-    pack_b32, pack_b64, pack_u32_small, pack_u64_small,
-  },
+  rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
+  storage::{load_small_u32, load_small_u64, pack_b32, pack_b64, pack_u32_small, pack_u64_small},
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::{ArrayInteger, FromLimbs};
-use crate::{
-  Int, Uint, int,
-  layout::Layout,
-  width::{Canonical, FillsRepr},
-};
+use crate::{Int, Uint, int, layout::Layout, width::FillsRepr};
 
 /// Returns the maximum scale decrease `scale - i32::MIN` that still stays within `i32`.
 #[inline]
@@ -220,7 +207,7 @@ pub(crate) const fn count_digits_u128(mag: u128) -> u32 {
 
 /// Counts the decimal digits of a `u32` limb magnitude (zero has 1 digit).
 #[inline]
-pub(super) const fn count_digits_b32<const N: usize, const BUF: usize>(mag: &[u32; N]) -> u32 {
+pub(super) const fn count_digits_b32<const N: usize>(mag: &[u32; N]) -> u32 {
   let mut i = 4;
   let mut high_nonzero = false;
   while i < N {
@@ -240,14 +227,22 @@ pub(super) const fn count_digits_b32<const N: usize, const BUF: usize>(mag: &[u3
     }
     return count_digits_u128(raw);
   }
-  let mut buf = [0u8; BUF];
-  let start = int::unsigned::b32::write_digits_into(mag, &mut buf);
-  (BUF - start) as u32
+  let b = match int::unsigned::b32::checked_ilog2(mag) {
+    Some(log2) => log2 + 1,
+    None => return 1,
+  };
+  let lo = (((b - 1) * 315_653) >> 20) + 1;
+  let hi = ((b * 315_653) >> 20) + 1;
+  if lo == hi || int::unsigned::b32::le(mag, &int::unsigned::b32::max_magnitude::<N>(lo)) {
+    lo
+  } else {
+    hi
+  }
 }
 
 /// Counts the decimal digits of a `u64` limb magnitude (zero has 1 digit).
 #[inline]
-pub(super) const fn count_digits_b64<const N: usize, const BUF: usize>(mag: &[u64; N]) -> u32 {
+pub(super) const fn count_digits_b64<const N: usize>(mag: &[u64; N]) -> u32 {
   let mut i = 2;
   let mut high_nonzero = false;
   while i < N {
@@ -267,9 +262,17 @@ pub(super) const fn count_digits_b64<const N: usize, const BUF: usize>(mag: &[u6
     }
     return count_digits_u128(raw);
   }
-  let mut buf = [0u8; BUF];
-  let start = int::unsigned::b64::write_digits_into(mag, &mut buf);
-  (BUF - start) as u32
+  let b = match int::unsigned::b64::checked_ilog2(mag) {
+    Some(log2) => log2 + 1,
+    None => return 1,
+  };
+  let lo = (((b - 1) * 315_653) >> 20) + 1;
+  let hi = ((b * 315_653) >> 20) + 1;
+  if lo == hi || int::unsigned::b64::le(mag, &int::unsigned::b64::max_magnitude::<N>(lo)) {
+    lo
+  } else {
+    hi
+  }
 }
 
 /// Counts significant digits (excluding trailing zeros; zero has 1) for a `u128` magnitude.
@@ -280,40 +283,6 @@ const fn significant_digits_u128(mag: u128, max_digits: u32) -> u32 {
   }
   let total = count_digits_u128(mag);
   let (_, dropped) = strip_u128(mag, max_digits);
-  total - dropped
-}
-
-/// Counts significant digits (excluding trailing zeros; zero has 1) for a `u32` limb magnitude.
-#[inline]
-const fn significant_digits_b32<const N: usize, const BUF: usize>(
-  mag: &[u32; N],
-  max_digits: u32,
-) -> u32 {
-  if int::unsigned::b32::is_zero(mag) {
-    return 1;
-  }
-  let total = count_digits_b32::<N, BUF>(mag);
-  if (mag[0] & 1) != 0 || !divisible_by_5_b32(mag) {
-    return total;
-  }
-  let (_, dropped) = strip_b32(*mag, max_digits);
-  total - dropped
-}
-
-/// Counts significant digits (excluding trailing zeros; zero has 1) for a `u64` limb magnitude.
-#[inline]
-const fn significant_digits_b64<const N: usize, const BUF: usize>(
-  mag: &[u64; N],
-  max_digits: u32,
-) -> u32 {
-  if int::unsigned::b64::is_zero(mag) {
-    return 1;
-  }
-  let total = count_digits_b64::<N, BUF>(mag);
-  if (mag[0] & 1) != 0 || !divisible_by_5_b64(mag) {
-    return total;
-  }
-  let (_, dropped) = strip_b64(*mag, max_digits);
   total - dropped
 }
 
@@ -330,38 +299,6 @@ const fn is_integer_u128(mag: u128, scale: i32, max_digits: u32) -> bool {
   strip_u128(mag, need).1 == need
 }
 
-/// Returns `true` iff `mag * 10^(-scale)` has no nonzero fractional digits (`u32` limbs).
-#[inline]
-const fn is_integer_b32<const N: usize>(mag: &[u32; N], scale: i32, max_digits: u32) -> bool {
-  if scale <= 0 || int::unsigned::b32::is_zero(mag) {
-    return true;
-  }
-  let need = scale as u32;
-  if need >= max_digits {
-    return false;
-  }
-  if (mag[0] & 1) != 0 || !divisible_by_5_b32(mag) {
-    return false;
-  }
-  strip_b32(*mag, need).1 == need
-}
-
-/// Returns `true` iff `mag * 10^(-scale)` has no nonzero fractional digits (`u64` limbs).
-#[inline]
-const fn is_integer_b64<const N: usize>(mag: &[u64; N], scale: i32, max_digits: u32) -> bool {
-  if scale <= 0 || int::unsigned::b64::is_zero(mag) {
-    return true;
-  }
-  let need = scale as u32;
-  if need >= max_digits {
-    return false;
-  }
-  if (mag[0] & 1) != 0 || !divisible_by_5_b64(mag) {
-    return false;
-  }
-  strip_b64(*mag, need).1 == need
-}
-
 /// Normalizes `(negative, mag, scale)` by stripping trailing zeros down to `i32::MIN`, mapping
 /// every zero to `(false, 0, 0)`.
 #[inline]
@@ -374,49 +311,88 @@ const fn normalize_u128(negative: bool, mag: u128, scale: i32) -> (bool, u128, i
   (negative, stripped, new_scale)
 }
 
-/// Normalizes a wide `u32` limb array by stripping trailing zeros down to `i32::MIN`, mapping
-/// every zero to `([0; N], 0)`.
-#[inline]
-const fn normalize_b32<const N: usize>(
-  signed: bool,
-  limbs: &[u32; N],
-  scale: i32,
-) -> ([u32; N], i32) {
-  if int::unsigned::b32::is_zero(limbs) {
-    return ([0; N], 0);
-  }
-  let negative = signed && int::signed::b32::is_negative(limbs);
-  let mag = if negative {
-    int::signed::b32::unsigned_abs(limbs)
-  } else {
-    *limbs
+macro_rules! impl_wide_digits_kernels {
+  (
+    $limb:ident, $mod:ident,
+    $count_digits:ident, $divisible_by_5:ident, $strip:ident, $pack:ident,
+    $significant_digits:ident, $is_integer:ident, $normalize:ident
+  ) => {
+    /// Counts significant digits (excluding trailing zeros; zero has 1) for a limb magnitude.
+    #[inline]
+    const fn $significant_digits<const N: usize>(mag: &[$limb; N], max_digits: u32) -> u32 {
+      if int::unsigned::$mod::is_zero(mag) {
+        return 1;
+      }
+      let total = $count_digits::<N>(mag);
+      if (mag[0] & 1) != 0 || !$divisible_by_5(mag) {
+        return total;
+      }
+      let (_, dropped) = $strip(*mag, max_digits);
+      total - dropped
+    }
+
+    /// Returns `true` iff `mag * 10^(-scale)` has no nonzero fractional digits.
+    #[inline]
+    const fn $is_integer<const N: usize>(mag: &[$limb; N], scale: i32, max_digits: u32) -> bool {
+      if scale <= 0 || int::unsigned::$mod::is_zero(mag) {
+        return true;
+      }
+      let need = scale as u32;
+      if need >= max_digits {
+        return false;
+      }
+      if (mag[0] & 1) != 0 || !$divisible_by_5(mag) {
+        return false;
+      }
+      $strip(*mag, need).1 == need
+    }
+
+    /// Normalizes a wide limb array by stripping trailing zeros down to `i32::MIN`, mapping
+    /// every zero to `([0; N], 0)`.
+    #[inline]
+    const fn $normalize<const N: usize>(
+      signed: bool,
+      limbs: &[$limb; N],
+      scale: i32,
+    ) -> ([$limb; N], i32) {
+      if int::unsigned::$mod::is_zero(limbs) {
+        return ([0; N], 0);
+      }
+      let negative = signed && int::signed::$mod::is_negative(limbs);
+      let mag = if negative {
+        int::signed::$mod::unsigned_abs(limbs)
+      } else {
+        *limbs
+      };
+      let (stripped, dropped) = $strip(mag, room_to_min(scale));
+      let new_scale = (scale as i64 - dropped as i64) as i32;
+      ($pack(negative, &stripped), new_scale)
+    }
   };
-  let (stripped, dropped) = strip_b32(mag, room_to_min(scale));
-  let new_scale = (scale as i64 - dropped as i64) as i32;
-  (pack_b32(negative, &stripped), new_scale)
 }
 
-/// Normalizes a wide `u64` limb array by stripping trailing zeros down to `i32::MIN`, mapping
-/// every zero to `([0; N], 0)`.
-#[inline]
-const fn normalize_b64<const N: usize>(
-  signed: bool,
-  limbs: &[u64; N],
-  scale: i32,
-) -> ([u64; N], i32) {
-  if int::unsigned::b64::is_zero(limbs) {
-    return ([0; N], 0);
-  }
-  let negative = signed && int::signed::b64::is_negative(limbs);
-  let mag = if negative {
-    int::signed::b64::unsigned_abs(limbs)
-  } else {
-    *limbs
-  };
-  let (stripped, dropped) = strip_b64(mag, room_to_min(scale));
-  let new_scale = (scale as i64 - dropped as i64) as i32;
-  (pack_b64(negative, &stripped), new_scale)
-}
+impl_wide_digits_kernels!(
+  u32,
+  b32,
+  count_digits_b32,
+  divisible_by_5_b32,
+  strip_b32,
+  pack_b32,
+  significant_digits_b32,
+  is_integer_b32,
+  normalize_b32
+);
+impl_wide_digits_kernels!(
+  u64,
+  b64,
+  count_digits_b64,
+  divisible_by_5_b64,
+  strip_b64,
+  pack_b64,
+  significant_digits_b64,
+  is_integer_b64,
+  normalize_b64
+);
 
 macro_rules! impl_native_digits {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(
@@ -485,284 +461,172 @@ macro_rules! impl_native_digits {
   }};
 }
 
+macro_rules! impl_fixed_digits {
+  (
+    $(#[$doc_cfg:meta])* [$($c:tt)*], $kind:ident, $repr:ty, $inline:ty,
+    $sign:ident, $limb:ident, $mod:ident
+  ) => {
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      /// Returns the number of decimal digits in `|coefficient|`, including trailing zeros.
+      ///
+      /// Zero has length `1`.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn coefficient_digits(&self) -> u32 {
+        let limbs = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (_, mag) = impl_fixed_digits!(@load_small $limb, Self::SIGNED, limbs, B::U32);
+          count_digits_u128(mag)
+        } else {
+          impl_fixed_digits!(@coeff_wide $sign, $mod, limbs)
+        }
+      }
+
+      /// Returns the number of significant decimal digits in `|coefficient|`, excluding trailing
+      /// zeros.
+      ///
+      /// Zero has `1` significant digit.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn significant_digits(&self) -> u32 {
+        let limbs = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (_, mag) = impl_fixed_digits!(@load_small $limb, Self::SIGNED, limbs, B::U32);
+          significant_digits_u128(mag, Self::DIGITS)
+        } else {
+          impl_fixed_digits!(@sig_wide $sign, $mod, limbs, Self::DIGITS)
+        }
+      }
+
+      /// Returns `true` if the value has no nonzero fractional digits.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn is_integer(&self) -> bool {
+        let limbs = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (_, mag) = impl_fixed_digits!(@load_small $limb, Self::SIGNED, limbs, B::U32);
+          is_integer_u128(mag, self.scale, Self::DIGITS)
+        } else {
+          impl_fixed_digits!(@int_wide $sign, $mod, limbs, self.scale, Self::DIGITS)
+        }
+      }
+
+      /// Removes trailing factors of ten from the coefficient, decreasing the scale down to
+      /// `i32::MIN`.
+      ///
+      /// Any zero normalizes to `0` at scale `0`.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn normalize(&self) -> Self {
+        let limbs = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        let (out, scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (neg, mag) = impl_fixed_digits!(@load_small $limb, Self::SIGNED, limbs, B::U32);
+          let (neg, mag, scale) = normalize_u128(neg, mag, self.scale);
+          (impl_fixed_digits!(@pack_small $limb, neg, mag), scale)
+        } else {
+          impl_fixed_digits!(@norm_wide $mod, Self::SIGNED, limbs, self.scale)
+        };
+        Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, out), scale)
+      }
+    }
+  };
+  (@load_small u32, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u32($signed, $limbs, $bits)
+  };
+  (@load_small u64, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u64($signed, $limbs, $bits)
+  };
+  (@pack_small u32, $neg:expr, $mag:expr) => {
+    pack_u32_small::<N>($neg, $mag)
+  };
+  (@pack_small u64, $neg:expr, $mag:expr) => {
+    pack_u64_small::<N>($neg, $mag)
+  };
+  (@coeff_wide signed, b32, $limbs:expr) => {
+    if int::signed::b32::is_negative($limbs) {
+      let mag = int::signed::b32::unsigned_abs($limbs);
+      count_digits_b32::<N>(&mag)
+    } else {
+      count_digits_b32::<N>($limbs)
+    }
+  };
+  (@coeff_wide unsigned, b32, $limbs:expr) => {
+    count_digits_b32::<N>($limbs)
+  };
+  (@coeff_wide signed, b64, $limbs:expr) => {
+    if int::signed::b64::is_negative($limbs) {
+      let mag = int::signed::b64::unsigned_abs($limbs);
+      count_digits_b64::<N>(&mag)
+    } else {
+      count_digits_b64::<N>($limbs)
+    }
+  };
+  (@coeff_wide unsigned, b64, $limbs:expr) => {
+    count_digits_b64::<N>($limbs)
+  };
+  (@sig_wide signed, b32, $limbs:expr, $digits:expr) => {
+    if int::signed::b32::is_negative($limbs) {
+      let mag = int::signed::b32::unsigned_abs($limbs);
+      significant_digits_b32::<N>(&mag, $digits)
+    } else {
+      significant_digits_b32::<N>($limbs, $digits)
+    }
+  };
+  (@sig_wide unsigned, b32, $limbs:expr, $digits:expr) => {
+    significant_digits_b32::<N>($limbs, $digits)
+  };
+  (@sig_wide signed, b64, $limbs:expr, $digits:expr) => {
+    if int::signed::b64::is_negative($limbs) {
+      let mag = int::signed::b64::unsigned_abs($limbs);
+      significant_digits_b64::<N>(&mag, $digits)
+    } else {
+      significant_digits_b64::<N>($limbs, $digits)
+    }
+  };
+  (@sig_wide unsigned, b64, $limbs:expr, $digits:expr) => {
+    significant_digits_b64::<N>($limbs, $digits)
+  };
+  (@int_wide signed, b32, $limbs:expr, $scale:expr, $digits:expr) => {
+    if int::signed::b32::is_negative($limbs) {
+      let mag = int::signed::b32::unsigned_abs($limbs);
+      is_integer_b32::<N>(&mag, $scale, $digits)
+    } else {
+      is_integer_b32::<N>($limbs, $scale, $digits)
+    }
+  };
+  (@int_wide unsigned, b32, $limbs:expr, $scale:expr, $digits:expr) => {
+    is_integer_b32::<N>($limbs, $scale, $digits)
+  };
+  (@int_wide signed, b64, $limbs:expr, $scale:expr, $digits:expr) => {
+    if int::signed::b64::is_negative($limbs) {
+      let mag = int::signed::b64::unsigned_abs($limbs);
+      is_integer_b64::<N>(&mag, $scale, $digits)
+    } else {
+      is_integer_b64::<N>($limbs, $scale, $digits)
+    }
+  };
+  (@int_wide unsigned, b64, $limbs:expr, $scale:expr, $digits:expr) => {
+    is_integer_b64::<N>($limbs, $scale, $digits)
+  };
+  (@norm_wide b32, $signed:expr, $limbs:expr, $scale:expr) => {
+    normalize_b32::<N>($signed, $limbs, $scale)
+  };
+  (@norm_wide b64, $signed:expr, $limbs:expr, $scale:expr) => {
+    normalize_b64::<N>($signed, $limbs, $scale)
+  };
+}
+
 macro_rules! impl_array_digits {
-  ($(
-    $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-    $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-  )+) => {$(
-    impl_array_digits!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
+  ($($sign:ident, $int:ident, $limb:ident, $mod:ident;)+) => {$(
+    impl_fixed_digits!(
+      [const], inline, $int<B, [$limb; N]>, $int<B, [$limb; N]>, $sign, $limb, $mod
+    );
   )+};
-  (
-    @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal,
-    $cap:ident
-  ) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
-    {
-      impl_array_digits!(@body $sign, $int, $bits, $limb, $tier, $n, $cap);
-    }
-  };
-  (
-    @row cap, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal,
-    $cap:ident
-  ) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_array_digits!(@body $sign, $int, $bits, $limb, $tier, $n, $cap);
-    }
-  };
-  (
-    @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    /// Returns the number of decimal digits in `|coefficient|`, including trailing zeros.
-    ///
-    /// Zero has length `1`.
-    #[must_use]
-    #[inline]
-    pub const fn coefficient_digits(&self) -> u32 {
-      impl_array_digits!(
-        @coeff_digits $tier, $sign, $limb, $bits, $n, $cap, self.coefficient.as_limbs()
-      )
-    }
-
-    /// Returns the number of significant decimal digits in `|coefficient|`, excluding trailing
-    /// zeros.
-    ///
-    /// Zero has `1` significant digit.
-    #[must_use]
-    #[inline]
-    pub const fn significant_digits(&self) -> u32 {
-      impl_array_digits!(
-        @sig_digits $tier, $sign, $limb, $bits, $n, $cap, self.coefficient.as_limbs(), Self::DIGITS
-      )
-    }
-
-    /// Returns `true` if the value has no nonzero fractional digits.
-    #[must_use]
-    #[inline]
-    pub const fn is_integer(&self) -> bool {
-      impl_array_digits!(
-        @is_integer $tier, $sign, $limb, $bits, $n, self.coefficient.as_limbs(), self.scale,
-        Self::DIGITS
-      )
-    }
-
-    /// Removes trailing factors of ten from the coefficient, decreasing the scale down to
-    /// `i32::MIN`.
-    ///
-    /// Any zero normalizes to `0` at scale `0`.
-    #[must_use]
-    #[inline]
-    pub const fn normalize(&self) -> Self {
-      let (limbs, scale) = impl_array_digits!(
-        @normalize $tier, $sign, $limb, $bits, $n, self.coefficient.as_limbs(), self.scale
-      );
-      Self::from_valid_parts($int::<B, [$limb; $n]>::from_limbs(limbs), scale)
-    }
-  };
-  (@coeff_digits small, signed, u32, $bits:literal, $_n:literal, $_cap:ident, $limbs:expr) => {{
-    let (_, mag) = load_signed_u32_small($limbs, $bits);
-    count_digits_u128(mag)
-  }};
-  (@coeff_digits small, unsigned, u32, $_bits:literal, $_n:literal, $_cap:ident, $limbs:expr) => {{
-    let (_, mag) = load_unsigned_u32_small($limbs);
-    count_digits_u128(mag)
-  }};
-  (@coeff_digits small, signed, u64, $bits:literal, $_n:literal, $_cap:ident, $limbs:expr) => {{
-    let (_, mag) = load_signed_u64_small($limbs, $bits);
-    count_digits_u128(mag)
-  }};
-  (@coeff_digits small, unsigned, u64, $_bits:literal, $_n:literal, $_cap:ident, $limbs:expr) => {{
-    let (_, mag) = load_unsigned_u64_small($limbs);
-    count_digits_u128(mag)
-  }};
-  (@coeff_digits wide, signed, u32, $_bits:literal, $n:literal, $cap:ident, $limbs:expr) => {{
-    let limbs = $limbs;
-    if int::signed::b32::is_negative(limbs) {
-      let mag = int::signed::b32::unsigned_abs(limbs);
-      count_digits_b32::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(&mag)
-    } else {
-      count_digits_b32::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(limbs)
-    }
-  }};
-  (@coeff_digits wide, unsigned, u32, $_bits:literal, $n:literal, $cap:ident, $limbs:expr) => {
-    count_digits_b32::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>($limbs)
-  };
-  (@coeff_digits wide, signed, u64, $_bits:literal, $n:literal, $cap:ident, $limbs:expr) => {{
-    let limbs = $limbs;
-    if int::signed::b64::is_negative(limbs) {
-      let mag = int::signed::b64::unsigned_abs(limbs);
-      count_digits_b64::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(&mag)
-    } else {
-      count_digits_b64::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(limbs)
-    }
-  }};
-  (@coeff_digits wide, unsigned, u64, $_bits:literal, $n:literal, $cap:ident, $limbs:expr) => {
-    count_digits_b64::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>($limbs)
-  };
-  (
-    @sig_digits small, signed, u32, $bits:literal, $_n:literal, $_cap:ident, $limbs:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_signed_u32_small($limbs, $bits);
-    significant_digits_u128(mag, $digits)
-  }};
-  (
-    @sig_digits small, unsigned, u32, $_bits:literal, $_n:literal, $_cap:ident, $limbs:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_unsigned_u32_small($limbs);
-    significant_digits_u128(mag, $digits)
-  }};
-  (
-    @sig_digits small, signed, u64, $bits:literal, $_n:literal, $_cap:ident, $limbs:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_signed_u64_small($limbs, $bits);
-    significant_digits_u128(mag, $digits)
-  }};
-  (
-    @sig_digits small, unsigned, u64, $_bits:literal, $_n:literal, $_cap:ident, $limbs:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_unsigned_u64_small($limbs);
-    significant_digits_u128(mag, $digits)
-  }};
-  (
-    @sig_digits wide, signed, u32, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $digits:expr
-  ) => {{
-    let limbs = $limbs;
-    if int::signed::b32::is_negative(limbs) {
-      let mag = int::signed::b32::unsigned_abs(limbs);
-      significant_digits_b32::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(&mag, $digits)
-    } else {
-      significant_digits_b32::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(limbs, $digits)
-    }
-  }};
-  (
-    @sig_digits wide, unsigned, u32, $_bits:literal, $n:literal, $cap:ident, $limbs:expr,
-    $digits:expr
-  ) => {
-    significant_digits_b32::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>($limbs, $digits)
-  };
-  (
-    @sig_digits wide, signed, u64, $_bits:literal, $n:literal, $cap:ident, $limbs:expr, $digits:expr
-  ) => {{
-    let limbs = $limbs;
-    if int::signed::b64::is_negative(limbs) {
-      let mag = int::signed::b64::unsigned_abs(limbs);
-      significant_digits_b64::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(&mag, $digits)
-    } else {
-      significant_digits_b64::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>(limbs, $digits)
-    }
-  }};
-  (
-    @sig_digits wide, unsigned, u64, $_bits:literal, $n:literal, $cap:ident, $limbs:expr,
-    $digits:expr
-  ) => {
-    significant_digits_b64::<$n, { <typenum::consts::$cap as Unsigned>::USIZE + 2 }>($limbs, $digits)
-  };
-  (
-    @is_integer small, signed, u32, $bits:literal, $_n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_signed_u32_small($limbs, $bits);
-    is_integer_u128(mag, $scale, $digits)
-  }};
-  (
-    @is_integer small, unsigned, u32, $_bits:literal, $_n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_unsigned_u32_small($limbs);
-    is_integer_u128(mag, $scale, $digits)
-  }};
-  (
-    @is_integer small, signed, u64, $bits:literal, $_n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_signed_u64_small($limbs, $bits);
-    is_integer_u128(mag, $scale, $digits)
-  }};
-  (
-    @is_integer small, unsigned, u64, $_bits:literal, $_n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let (_, mag) = load_unsigned_u64_small($limbs);
-    is_integer_u128(mag, $scale, $digits)
-  }};
-  (
-    @is_integer wide, signed, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let limbs = $limbs;
-    if int::signed::b32::is_negative(limbs) {
-      let mag = int::signed::b32::unsigned_abs(limbs);
-      is_integer_b32::<$n>(&mag, $scale, $digits)
-    } else {
-      is_integer_b32::<$n>(limbs, $scale, $digits)
-    }
-  }};
-  (
-    @is_integer wide, unsigned, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {
-    is_integer_b32::<$n>($limbs, $scale, $digits)
-  };
-  (
-    @is_integer wide, signed, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {{
-    let limbs = $limbs;
-    if int::signed::b64::is_negative(limbs) {
-      let mag = int::signed::b64::unsigned_abs(limbs);
-      is_integer_b64::<$n>(&mag, $scale, $digits)
-    } else {
-      is_integer_b64::<$n>(limbs, $scale, $digits)
-    }
-  }};
-  (
-    @is_integer wide, unsigned, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr,
-    $digits:expr
-  ) => {
-    is_integer_b64::<$n>($limbs, $scale, $digits)
-  };
-  (@normalize small, signed, u32, $bits:literal, $n:literal, $limbs:expr, $scale:expr) => {{
-    let (neg, mag) = load_signed_u32_small($limbs, $bits);
-    let (neg, mag, scale) = normalize_u128(neg, mag, $scale);
-    (pack_u32_small::<$n>(neg, mag), scale)
-  }};
-  (@normalize small, unsigned, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {{
-    let (neg, mag) = load_unsigned_u32_small($limbs);
-    let (neg, mag, scale) = normalize_u128(neg, mag, $scale);
-    (pack_u32_small::<$n>(neg, mag), scale)
-  }};
-  (@normalize small, signed, u64, $bits:literal, $n:literal, $limbs:expr, $scale:expr) => {{
-    let (neg, mag) = load_signed_u64_small($limbs, $bits);
-    let (neg, mag, scale) = normalize_u128(neg, mag, $scale);
-    (pack_u64_small::<$n>(neg, mag), scale)
-  }};
-  (@normalize small, unsigned, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {{
-    let (neg, mag) = load_unsigned_u64_small($limbs);
-    let (neg, mag, scale) = normalize_u128(neg, mag, $scale);
-    (pack_u64_small::<$n>(neg, mag), scale)
-  }};
-  (@normalize wide, $sign:ident, u32, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
-    normalize_b32::<$n>(impl_array_digits!(@is_signed $sign), $limbs, $scale)
-  };
-  (@normalize wide, $sign:ident, u64, $_bits:literal, $n:literal, $limbs:expr, $scale:expr) => {
-    normalize_b64::<$n>(impl_array_digits!(@is_signed $sign), $limbs, $scale)
-  };
-  (@is_signed signed) => {
-    true
-  };
-  (@is_signed unsigned) => {
-    false
-  };
 }
 
 #[cfg(any(
@@ -773,102 +637,68 @@ macro_rules! impl_array_digits {
 macro_rules! impl_heap_digits {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_digits!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $cap);
+    impl_fixed_digits!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $sign, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      impl_heap_digits!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $cap);
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_heap_digits!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $cap);
-    }
-  };
-  (
-    @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $cap:ident
-  ) => {
-    /// Returns the number of decimal digits in `|coefficient|`, including trailing zeros, without
-    /// allocating.
-    #[must_use]
-    #[inline]
-    pub fn coefficient_digits(&self) -> u32 {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_array_digits!(@coeff_digits $tier, $sign, $limb, $bits, $n, $cap, limbs)
-    }
-
-    /// Returns the number of significant decimal digits in `|coefficient|`, excluding trailing
-    /// zeros, without allocating.
-    #[must_use]
-    #[inline]
-    pub fn significant_digits(&self) -> u32 {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_array_digits!(@sig_digits $tier, $sign, $limb, $bits, $n, $cap, limbs, Self::DIGITS)
-    }
-
-    /// Returns `true` if the value has no nonzero fractional digits, without allocating.
-    #[must_use]
-    #[inline]
-    pub fn is_integer(&self) -> bool {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      impl_array_digits!(
-        @is_integer $tier, $sign, $limb, $bits, $n, limbs, self.scale, Self::DIGITS
-      )
-    }
-
-    /// Removes trailing factors of ten from the coefficient, decreasing the scale down to
-    /// `i32::MIN`, allocating the returned storage once.
-    ///
-    /// Any zero normalizes to `0` at scale `0`.
-    #[must_use]
-    #[inline]
-    pub fn normalize(&self) -> Self {
-      let limbs = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      let (out, scale) = impl_array_digits!(@normalize $tier, $sign, $limb, $bits, $n, limbs, self.scale);
-      Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
-        scale,
-      )
-    }
-  };
 }
 
 dynamic_rows!(@natives impl_native_digits);
-dynamic_rows!(@arrays impl_array_digits);
+dynamic_array_shapes!(impl_array_digits);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_digits, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_digits, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_digits, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_digits, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_digits,
+dynamic_array_shapes!(
+  impl_heap_digits,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_digits,
+dynamic_array_shapes!(
+  impl_heap_digits,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );
+
+#[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
+mod tests {
+  use std::string::ToString;
+
+  use num_bigint::BigInt;
+
+  use super::{count_digits_b32, count_digits_b64};
+  use crate::bigint::to_limbs_of;
+
+  fn check(value: &BigInt) {
+    let expected = value.to_string().len() as u32;
+    let limbs32: [u32; 32] = to_limbs_of(value, false).expect("value fits in 1024 bits");
+    let limbs64: [u64; 16] = to_limbs_of(value, false).expect("value fits in 1024 bits");
+    assert_eq!(count_digits_b32(&limbs32), expected, "b32 for {value}");
+    assert_eq!(count_digits_b64(&limbs64), expected, "b64 for {value}");
+  }
+
+  #[test]
+  fn count_digits_matches_decimal_text_for_raw_1024_bit_boundaries() {
+    check(&BigInt::ZERO);
+
+    let one = BigInt::from(1u8);
+    for b in 1..=1024usize {
+      let low = &one << (b - 1);
+      let high = (&one << b) - 1u8;
+      check(&low);
+      check(&high);
+    }
+
+    let mut pow10 = BigInt::from(1u8);
+    for _ in 0..=308u32 {
+      check(&(&pow10 - 1u8));
+      check(&pow10);
+      check(&(&pow10 + 1u8));
+      pow10 *= 10u8;
+    }
+  }
+}

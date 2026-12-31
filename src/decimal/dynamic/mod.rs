@@ -7,7 +7,7 @@ pub use error::DynamicDecimalError;
 pub use grow::{Growing, GrowingDecimal};
 pub use parse::DecimalLimits;
 #[cfg(feature = "zeroize")]
-pub(crate) use rows::dynamic_rows;
+pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
 #[cfg(feature = "postgres-types")]
 pub(crate) use traits::sealed::FixedRow;
 pub use traits::{ConstVariableScale, VariableScale};
@@ -34,6 +34,7 @@ mod grow;
 ))]
 mod heap;
 mod integer;
+mod lens;
 mod mul;
 mod ops;
 mod order;
@@ -188,7 +189,7 @@ mod words;
 ///
 /// Checked methods (`from_parts`, `parse`, `parse_with_limits`, `try_add`, `try_sub`, `try_mul`,
 /// `try_rem`, `try_neg`, `try_pow`, `try_sum`, `rescale`, `rescale_exact`, `round_*`, `div_*`,
-/// `quantize`, `to_precision`, `from_words_le`, and integer/float conversions) return
+/// `quantize`, `to_precision`, `from_le_words`, and integer/float conversions) return
 /// [`DynamicDecimalError`]:
 ///
 /// - [`DynamicDecimalError::Empty`], [`DynamicDecimalError::InvalidSyntax`],
@@ -288,7 +289,7 @@ mod words;
 ///
 /// Binary floating-point values are dyadic rationals (`m * 2^e`), so `0.1_f64` is not equal to
 /// `1 / 10`: its shortest decimal that rounds back to `0.1_f64` is `"0.1"` (`(1, 1)` via
-/// `from_f64_shortest`), whereas its exact dyadic value (`from_f64_exact`) has 55 fractional
+/// `shortest_from_f64`), whereas its exact dyadic value (`exact_from_f64`) has 55 fractional
 /// digits (`0.1000000000000000055511151231257827021181583404541015625`), which overflows `D18`
 /// and requires at least 55 digits (such as [`D76`](crate::aliases::D76)). Call
 /// `round_from_f64` / `round_from_float` when rounding a binary float once to an explicit target
@@ -300,21 +301,21 @@ mod words;
 ///   aliases::{D18, D76},
 /// };
 ///
-/// let short = D18::from_f64_shortest(0.1)?;
+/// let short = D18::shortest_from_f64(0.1)?;
 /// assert_eq!(short.into_parts(), (1, 1));
 /// assert_eq!(short.to_string(), "0.1");
 ///
 /// assert_eq!(
-///   D18::from_f64_exact(0.1),
+///   D18::exact_from_f64(0.1),
 ///   Err(DynamicDecimalError::OutOfRange)
 /// );
-/// let exact = D76::from_f64_exact(0.1)?;
+/// let exact = D76::exact_from_f64(0.1)?;
 /// assert_eq!(exact.scale(), 55);
 /// assert_eq!(
 ///   exact.to_string(),
 ///   "0.1000000000000000055511151231257827021181583404541015625"
 /// );
-/// assert_eq!(exact.to_f64_exact()?.to_bits(), 0.1_f64.to_bits());
+/// assert_eq!(exact.exact_to_f64()?.to_bits(), 0.1_f64.to_bits());
 /// # Ok::<(), DynamicDecimalError>(())
 /// ```
 ///

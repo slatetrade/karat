@@ -27,7 +27,7 @@ impl FixedDecimal for Scaled<Local> {
     Scaled::new(Local, 0)
   }
 
-  fn repr(self) -> u8 {
+  fn into_repr(self) -> u8 {
     0
   }
 

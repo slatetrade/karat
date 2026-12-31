@@ -29,7 +29,7 @@ mod format;
 #[cfg(feature = "maths")]
 mod maths;
 mod parse;
-mod power;
+pub(crate) mod power;
 mod round;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 pub(crate) mod sample;
@@ -304,7 +304,7 @@ mod word;
 /// convert their digits with `round_from_str` or `exact_from_str`, which are `const`. A decimal
 /// reads a float back by its exact value or by its shortest text, with
 /// [`round_from_float`](crate::Decimal::round_from_float) and
-/// [`from_float_shortest`](crate::Decimal::from_float_shortest).
+/// [`shortest_from_float`](crate::Decimal::shortest_from_float).
 ///
 /// `x.widen::<T>()` converts into a format that holds every value of the format of `x`, which the
 /// compiler checks; [`FloatWidenFrom`] lists the pairs. Between two storages of one format, such

@@ -63,6 +63,9 @@ miri_groups=(
 
   "3 common decimal::tests"
   "1 common decimal::tests::digits"
+  "1 common decimal::dynamic::digits::tests"
+  "1 common decimal::dynamic::grow::order::tests"
+  "1 common decimal::dynamic::grow::words::tests"
   "2 common decimal::tests::floats"
   "6 common decimal::tests::floats_bridge"
   "7 common decimal::tests::heap"

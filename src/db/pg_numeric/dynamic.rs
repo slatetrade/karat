@@ -40,7 +40,7 @@ where
   let parsed = Parsed::new(raw)?;
   let d = i32::from(parsed.dscale);
   if parsed.groups.is_empty() {
-    return T::from_words_le(false, &[], d).map_err(map_dynamic_err);
+    return T::from_le_words(&[], false, d).map_err(map_dynamic_err);
   }
   if parsed.negative && !T::SIGNED {
     return Err(DbError::Negative);
@@ -86,7 +86,7 @@ where
     append_digits(prefix, tail, count, append).ok_or(DbError::OutOfRange)?;
   }
 
-  T::from_words_le(parsed.negative, &mag[..used], d).map_err(map_dynamic_err)
+  T::from_le_words(&mag[..used], parsed.negative, d).map_err(map_dynamic_err)
 }
 
 /// Validates and encodes a fixed-width [`VariableScale`] decimal into a borrowed PostgreSQL binary

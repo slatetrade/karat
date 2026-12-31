@@ -5670,6 +5670,65 @@ macro_rules! limb_layer_tests {
       check::<3>();
     }
 
+    /// A zero-bit value shifts in place by zero in either direction and for either sign, staying
+    /// zero across both the inline and blocked paths.
+    #[test]
+    fn shift_assign_zero_bits_by_zero_stays_zero() {
+      fn check<const N: usize>() {
+        for signed in [false, true] {
+          let mut left = [0 as Limb; N];
+          shift_assign::<N, true>(&mut left, 0, 0, signed);
+          assert_eq!(left, [0 as Limb; N], "N={N} left signed={signed}");
+          let mut right = [0 as Limb; N];
+          shift_assign::<N, false>(&mut right, 0, 0, signed);
+          assert_eq!(right, [0 as Limb; N], "N={N} right signed={signed}");
+        }
+      }
+      check::<0>();
+      check::<1>();
+      check::<4>();
+      check::<64>();
+    }
+
+    /// `negate_pair` against the complement of every limb of both halves with one carry through
+    /// all of them.
+    #[test]
+    fn negate_pair_matches_one_carry_through_both_halves() {
+      fn check_pair<const N: usize>(low: [Limb; N], high: [Limb; N]) {
+        let (mut want_low, mut want_high) = (low, high);
+        let mut carry = true;
+        for limb in want_low.iter_mut().chain(&mut want_high) {
+          (*limb, carry) = (!*limb).overflowing_add(carry as Limb);
+        }
+        let (mut got_low, mut got_high) = (low, high);
+        negate_pair(&mut got_low, &mut got_high);
+        let want = (want_low, want_high);
+        assert_eq!((got_low, got_high), want, "N={N} low={low:?} high={high:?}");
+      }
+      fn check<const N: usize>() {
+        let (zero, ones): ([Limb; N], [Limb; N]) = ([0; N], [Limb::MAX; N]);
+        let mixed: [Limb; N] = core::array::from_fn(|i| [HIGH | 1, 0, Limb::MAX][i % 3]);
+        check_pair(zero, zero);
+        check_pair(ones, ones);
+        for i in 0..N {
+          for limb in [1, HIGH, Limb::MAX] {
+            let mut one = zero;
+            one[i] = limb;
+            check_pair(zero, one);
+            for high in [zero, ones, mixed] {
+              check_pair(one, high);
+            }
+          }
+        }
+      }
+      check::<0>();
+      check::<1>();
+      check::<2>();
+      check::<4>();
+      check::<16>();
+      check::<17>();
+    }
+
     /// Checks the count of ones and the shifts of whole limbs on `p`, a pattern of `B * N` bits,
     /// against the bit model, at each amount of `shifts`.
     fn check_whole_limbs<const N: usize>(p: &[bool], shifts: &[u32]) {

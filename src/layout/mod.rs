@@ -464,7 +464,7 @@ pub trait MutableStorage: Storage + InPlace {}
 /// | 289-307 | [`i1024`](crate::i1024) | [`u1024`](crate::u1024) |
 ///
 /// Implemented for `U1` through `U307`. [`Decimal`](crate::Decimal) uses `Signed` as its default
-/// storage, and [`exact_mul`](crate::Decimal::exact_mul) stores a product of two unsigned storages
+/// storage, and [`widening_mul`](crate::Decimal::widening_mul) stores a product of two unsigned storages
 /// in `Unsigned`. No signed storage holds 308 digits, which only a [`u1024`](crate::u1024) does, so
 /// `U308` has no `DigitCount`: such a type names its storage, as in `Decimal<U308, U0, u1024>`. A
 /// product of 308 digits has a storage only when both operands have unsigned storages, a `u1024`,
@@ -572,7 +572,7 @@ where
 ///
 /// Implemented for the `typenum` bits: for `U1` through `U307`, `B0` picks [`DigitCount::Signed`]
 /// and `B1` picks [`DigitCount::Unsigned`], and for `U308` only `B1` picks a storage, a
-/// [`u1024`](crate::u1024). [`Decimal::exact_mul`](crate::Decimal::exact_mul) picks with `B1` when
+/// [`u1024`](crate::u1024). [`Decimal::widening_mul`](crate::Decimal::widening_mul) picks with `B1` when
 /// both operands have unsigned storages and with `B0` otherwise, so a product of 308 digits has a
 /// storage only when both are unsigned. This trait is sealed and cannot be implemented outside this
 /// crate.

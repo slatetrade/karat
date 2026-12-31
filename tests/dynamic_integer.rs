@@ -248,7 +248,7 @@ fn export_refusal_order_bounds_and_wide_expansion() {
   let rt_i65 = D76::from_integer(&i65::MIN).unwrap();
   assert_eq!(rt_i65.to_integer::<i65>().unwrap(), i65::MIN);
   assert_eq!(
-    (rt_i65.clone() - D76::ONE).to_integer::<i65>().err(),
+    (rt_i65 - D76::ONE).to_integer::<i65>().err(),
     Some(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(

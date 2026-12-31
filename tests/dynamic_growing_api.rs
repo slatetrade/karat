@@ -91,7 +91,7 @@ fn all_ownership_pairs_operand_order_sum_and_assignment_panic_safety() {
   // Build rhs with larger guarded reserve than lhs to verify &lhs - rhs and &lhs % rhs keep exact
   // operand order when reusing rhs's storage.
   let a = <GrowingDecimal>::parse("10.5").unwrap();
-  let mut b_big_reserve = <GrowingDecimal>::from_words_le(false, &[1, 2, 3, 4, 5, 6], 1).unwrap();
+  let mut b_big_reserve = <GrowingDecimal>::from_le_words(&[1, 2, 3, 4, 5, 6], false, 1).unwrap();
   b_big_reserve.clone_from(&<GrowingDecimal>::parse("3.2").unwrap());
   assert_eq!(b_big_reserve.to_string(), "3.2");
 

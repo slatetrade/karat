@@ -344,7 +344,7 @@ fn scaled_rounded_arithmetic() {
 
 #[test]
 fn wide_308_digit_and_unsigned_rounded() {
-  // Unsigned 308-digit closed multiplication & division (exceeds exact_mul's 308-digit cap).
+  // Unsigned 308-digit closed multiplication & division (exceeds widening_mul's 308-digit cap).
   type BigU = Decimal<U100, U208, u1024>;
   type RBigU = Rounded<BigU, HalfEven>;
 
@@ -568,16 +568,16 @@ fn rounded_mode_free_maths() {
   assert_eq!(s.to_string(), "0.47942554");
   assert_eq!(c.to_string(), "0.87758256");
 
-  assert_eq!(R::try_pi().unwrap().to_string(), "3.14159265");
-  assert_eq!(R::try_tau().unwrap().to_string(), "6.28318531");
-  assert_eq!(R::try_e().unwrap().to_string(), "2.71828183");
-  assert_eq!(R::try_ln2().unwrap().to_string(), "0.69314718");
-  assert_eq!(R::try_ln10().unwrap().to_string(), "2.30258509");
-  assert_eq!(R::try_sqrt2().unwrap().to_string(), "1.41421356");
+  assert_eq!(R::checked_pi().unwrap().to_string(), "3.14159265");
+  assert_eq!(R::checked_tau().unwrap().to_string(), "6.28318531");
+  assert_eq!(R::checked_e().unwrap().to_string(), "2.71828183");
+  assert_eq!(R::checked_ln2().unwrap().to_string(), "0.69314718");
+  assert_eq!(R::checked_ln10().unwrap().to_string(), "2.30258509");
+  assert_eq!(R::checked_sqrt2().unwrap().to_string(), "1.41421356");
 
   // Also on Rounded<Scaled<D>, P>.
   type RS = Rounded<Scaled<D>, Up>;
-  let r_pi = RS::try_pi().unwrap();
+  let r_pi = RS::checked_pi().unwrap();
   assert_eq!(r_pi.to_string(), "3.14159266");
   assert_eq!(r_pi.as_inner().scale(), 8);
 

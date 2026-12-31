@@ -40,7 +40,7 @@ and runtime width mismatches are unacceptable.
   and sign compatibility are checked at compile time — invalid layouts cannot be constructed.
 - **Exact by default:** Decimal operations never round silently. Addition and subtraction check
   against the decimal digit bound (not merely storage bits); multiplication widens the result type
-  automatically via `exact_mul`; rounding always names an explicit `RoundingMode` (or
+  automatically via `widening_mul`; rounding always names an explicit `RoundingMode` (or
   `trunc`/`floor`/`ceil`).
 - **Selectable storage:** Store values inline in native integers (`i8`–`i128`, `u8`–`u128`), fixed
   limb arrays (`[u8; N]`, `[u16; N]`, `[u32; N]`, `[u64; N]`, `[u128; N]`), or off-stack in `Box`,
@@ -114,7 +114,7 @@ fn main() -> Result<(), ParseError> {
   let quantity: Quantity = "0.0015".parse()?;
 
   // Product type `Decimal<U22, U16>` is computed at compile time — nothing is rounded.
-  let notional = price.exact_mul(&quantity);
+  let notional = price.widening_mul(&quantity);
   assert_eq!(notional.to_string(), "96.37575");
 
   // Checked against the decimal range, not only the backing integer range.
@@ -265,14 +265,14 @@ digits (up to 307). Wider or unsigned storages can be specified explicitly:
 ### Arithmetic, Rounding & Conversions
 
 - **Exact operations:** `checked_add`, `checked_sub`, `checked_rem`, `saturating_add`,
-  `saturating_sub`, `exact_mul` (widens output type; products of two unsigned operands reach up to
+  `saturating_sub`, `widening_mul` (widens output type; products of two unsigned operands reach up to
   308 digits, others up to 307), `widen`, and `try_convert` (reports `OutOfRange` or `Inexact`).
 - **Operators:** `+`, `-`, `+=`, `-=`, and `Sum` are exact and panic on range overflow in every
   build regardless of `overflow-checks`. `*`, `/`, and `%` are intentionally omitted in favor of
-  `exact_mul`, `div_round`, and `checked_rem`.
+  `widening_mul`, `div_round`, and `checked_rem`.
 - **Explicit rounding (`RoundingMode`):** `Up`, `Down`, `Ceiling`, `Floor`, `HalfUp`, `HalfDown`,
   `HalfEven`, and `Up05` (`ROUND_05UP`), used by `round_to`, `quantize`, `div_round`,
-  `round_significant`, `round_from_f64`/`f32`, and `from_f64_shortest`/`f32`.
+  `round_significant`, `round_from_f64`/`f32`, and `shortest_from_f64`/`f32`.
 - **Parts & queries:** `as_repr` (borrows the coefficient without copying), `trunc`, `fract`,
   `floor`, `ceil`, `is_integer`, `is_multiple_of`, `order_of_magnitude`, `significant_digits`, and
   `fraction_digits`.
@@ -285,8 +285,8 @@ digits (up to 307). Wider or unsigned storages can be specified explicitly:
   `{:e}`/`{:E}` emit scientific notation; `{:#e}`/`{:#E}` emit engineering notation. Format
   precision zero-pads without rounding.
 - **Float interchange:** `to_f64` and `to_f32` round once to nearest-even. `round_from_f64` reads
-  exact IEEE 754 binary value; `from_f64_shortest` reads shortest decimal representation (so
-  `0.1_f64` reads as `0.1`). The same for every `Float`: `round_from_float`, `from_float_shortest`,
+  exact IEEE 754 binary value; `shortest_from_f64` reads shortest decimal representation (so
+  `0.1_f64` reads as `0.1`). The same for every `Float`: `round_from_float`, `shortest_from_float`,
   `to_f128`, and `T::round_from(&decimal, mode)` in any rounding mode.
 
 ### `Scaled<D>`
@@ -294,7 +294,7 @@ digits (up to 307). Wider or unsigned storages can be specified explicitly:
 `Scaled<D>` pairs a decimal with a `u16` presentation scale (fraction digits shown in the parsed
 text or `dec!` literal). It writes at least `scale` fraction digits while comparing, ordering, and
 hashing strictly by numeric value. It implements the full decimal trait hierarchy (`FixedDecimal`,
-`ConstFixedDecimal`, `ExactMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat`): sums take
+`ConstFixedDecimal`, `WideningMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat`): sums take
 `max(lhs.scale, rhs.scale)`, exact products sum scales (saturating at `65535`), and rounded targets
 take the target's `FRACTION`.
 
@@ -320,7 +320,7 @@ Generic code reaches decimals through the traits of the module `karat::traits`.
 |---|---|---|
 | General (`Clone`, no `Copy`) | `FixedDecimal`, `SignedFixedDecimal`, `UnsignedFixedDecimal`, `DecimalOne`, `DecimalAssign` | All storages (inline and heap); provides `zero()`, `min_value()`, `max_value()`, `one()`, arithmetic, and `to_inline`/`from_inline` |
 | Const (`Copy` + constants) | `ConstFixedDecimal`, `ConstDecimalOne` | Inline storages only; exposes `ZERO`, `MIN`, `MAX`, `ONE` for generic `const fn` code |
-| Cross-type & float | `ExactMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat` | One impl per valid pair; avoids repeating type-level layout bounds |
+| Cross-type & float | `WideningMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat` | One impl per valid pair; avoids repeating type-level layout bounds |
 | Run-time scale | `VariableScale`, `ConstVariableScale`, `DecimalInteger` | All `DynamicDecimal` storages (inline, fixed heap, and `Growing`) |
 
 ---
@@ -440,8 +440,11 @@ them, are type aliases at the root.
 | `triomphe::Arc<[L; N]>` | No (trait layer) | Pointer-sized, no weak count (`Send + Sync`) | Read-only (allocates result) | `triomphe` (+ atomic ptrs) |
 | `Growing` (`GrowingDecimal<D>`) | No (trait layer) | Guarded heap buffer (`0` allocates nothing; up to 1,048,576 digits) | Owned operators and compound assignments reuse reserve in place | `std` or `alloc` |
 
-Heap storages keep stored values off the stack. A refused operation allocates nothing — neither on
-`None`/`Err` nor before a panic. The boxed result builder can stage one array of up to
+Heap storages keep stored values off the stack. A refused operation builds no result: where a
+sum, product, or power is known not to fit before calculation, nothing is allocated at all, while
+an operation refused only after a calculation (a next multiple, an exact division, a least common
+multiple, an inverse, or a product or power at the border) can take working space from the heap
+for the length of the call. The boxed result builder can stage one array of up to
 `min(512, WORK_STACK)` bytes inline, including padding, and fills larger boxes directly in their
 allocation. The heap storage docs list the operations that use this builder for
 [integers][integer-heap] and for [`FixedBytes` and `FixedHash`][bytes-heap]. Division fills just

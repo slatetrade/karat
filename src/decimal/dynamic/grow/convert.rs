@@ -172,7 +172,7 @@ where
   #[inline]
   pub fn to_precision<U: VariableScale>(&self) -> Result<U, DynamicDecimalError> {
     transfer(self.coefficient.live(), |words| {
-      U::from_words_le(self.coefficient.is_negative(), words, self.scale)
+      U::from_le_words(words, self.coefficient.is_negative(), self.scale)
     })
   }
 
@@ -189,7 +189,7 @@ where
     (I, F): Layout<S>,
   {
     let (neg, mag16, scale) = fixed_parts(x);
-    Self::from_words_le(neg, &mag16, scale)
+    Self::from_le_words(&mag16, neg, scale)
   }
 
   /// Converts `self` into a fixed [`Decimal`] at scale `F` without rounding.
@@ -340,7 +340,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::NotFinite`] or [`DynamicDecimalError::OutOfRange`].
-  pub fn from_float_exact<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+  pub fn exact_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
     let parts = finite_parts(x)?;
     if parts.significand == 0 {
       return Ok(Self::zero());
@@ -355,13 +355,13 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::NotFinite`] or [`DynamicDecimalError::OutOfRange`].
-  pub fn from_float_shortest<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
+  pub fn shortest_from_float<B: BinaryFloat>(x: B) -> Result<Self, DynamicDecimalError> {
     let (neg, digits, scale) = shortest_parts(x)?;
     if digits == 0 {
       return Ok(Self::zero());
     }
     let words = [digits as u64, (digits >> 64) as u64];
-    Self::from_words_le(neg, &words, scale)
+    Self::from_le_words(&words, neg, scale)
   }
 
   /// Rounds the exact binary value of a finite [`BinaryFloat`] once to `scale` under `mode`.
@@ -386,7 +386,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::NotFinite`] or [`DynamicDecimalError::OutOfRange`].
-  pub fn from_f64_exact(x: f64) -> Result<Self, DynamicDecimalError> {
+  pub fn exact_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
     let parts = finite_parts_f64(x)?;
     if parts.significand == 0 {
       return Ok(Self::zero());
@@ -400,13 +400,13 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::NotFinite`] or [`DynamicDecimalError::OutOfRange`].
-  pub fn from_f64_shortest(x: f64) -> Result<Self, DynamicDecimalError> {
+  pub fn shortest_from_f64(x: f64) -> Result<Self, DynamicDecimalError> {
     let (neg, digits, scale) = shortest_parts_f64(x)?;
     if digits == 0 {
       return Ok(Self::zero());
     }
     let words = [digits as u64, (digits >> 64) as u64];
-    Self::from_words_le(neg, &words, scale)
+    Self::from_le_words(&words, neg, scale)
   }
 
   /// Rounds the exact binary value of a finite `f64` once to `scale` under `mode`.
@@ -432,7 +432,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  pub fn to_float_exact<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
+  pub fn exact_to_float<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
     let live = self.coefficient.live();
     if live.is_empty() {
       return Ok(B::ZERO);
@@ -448,7 +448,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  pub fn to_float_shortest<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
+  pub fn shortest_to_float<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
     let live = self.coefficient.live();
     if live.is_empty() {
       return Ok(B::ZERO);
@@ -488,7 +488,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  pub fn to_f64_exact(&self) -> Result<f64, DynamicDecimalError> {
+  pub fn exact_to_f64(&self) -> Result<f64, DynamicDecimalError> {
     let live = self.coefficient.live();
     if live.is_empty() {
       return Ok(0.0_f64);
@@ -503,7 +503,7 @@ where
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
-  pub fn to_f64_shortest(&self) -> Result<f64, DynamicDecimalError> {
+  pub fn shortest_to_f64(&self) -> Result<f64, DynamicDecimalError> {
     let live = self.coefficient.live();
     if live.is_empty() {
       return Ok(0.0_f64);

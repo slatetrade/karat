@@ -110,16 +110,16 @@ fn outbound_overflow_third_word_zero_scales_and_refusal_order() {
   );
 
   // Upper 64-bit word one above u32::MAX with nonzero low word.
-  let high_word_overflow = D38::from_words_le(false, &[1, u64::from(u32::MAX) + 1], 4).unwrap();
+  let high_word_overflow = D38::from_le_words(&[1, u64::from(u32::MAX) + 1], false, 4).unwrap();
   assert_eq!(
     Rd::try_from(&high_word_overflow),
     Err(DynamicDecimalError::OutOfRange)
   );
 
   // Nonzero third 64-bit word (magnitude_len() == 3) must report OutOfRange, never BufferTooSmall.
-  let third_word_pos = D76::from_words_le(false, &[0, 0, 1], 0).unwrap();
-  let third_word_neg = D76::from_words_le(true, &[7, 0, 1], 28).unwrap();
-  let wide_third = D307::from_words_le(false, &[0, 0, 0, 1], 5).unwrap();
+  let third_word_pos = D76::from_le_words(&[0, 0, 1], false, 0).unwrap();
+  let third_word_neg = D76::from_le_words(&[7, 0, 1], true, 28).unwrap();
+  let wide_third = D307::from_le_words(&[0, 0, 0, 1], false, 5).unwrap();
   assert_eq!(
     Rd::try_from(&third_word_pos),
     Err(DynamicDecimalError::OutOfRange)
@@ -149,7 +149,7 @@ fn outbound_overflow_third_word_zero_scales_and_refusal_order() {
   // Simultaneous invalid scale and invalid magnitude must report ScaleOutOfRange first.
   for bad_scale in [-1_i32, 29, i32::MIN, i32::MAX] {
     let big_2_96 = D38::from_parts(1_i128 << 96, bad_scale).unwrap();
-    let big_3_words = D76::from_words_le(true, &[0, 0, 1], bad_scale).unwrap();
+    let big_3_words = D76::from_le_words(&[0, 0, 1], true, bad_scale).unwrap();
     assert_eq!(
       Rd::try_from(&big_2_96),
       Err(DynamicDecimalError::ScaleOutOfRange)

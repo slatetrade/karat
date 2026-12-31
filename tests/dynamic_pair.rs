@@ -479,8 +479,8 @@ fn bigint_to_u32_signed<const N: usize>(value: &BigInt) -> [u32; N] {
   );
   bytes[..raw.len()].copy_from_slice(&raw);
   let mut limbs = [0_u32; N];
-  for (i, chunk) in bytes.chunks_exact(4).enumerate() {
-    limbs[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+  for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+    limbs[i] = u32::from_le_bytes(*chunk);
   }
   limbs
 }
@@ -496,8 +496,8 @@ fn bigint_to_u32_unsigned<const N: usize>(value: &BigInt) -> [u32; N] {
   );
   bytes[..raw.len()].copy_from_slice(&raw);
   let mut limbs = [0_u32; N];
-  for (i, chunk) in bytes.chunks_exact(4).enumerate() {
-    limbs[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+  for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+    limbs[i] = u32::from_le_bytes(*chunk);
   }
   limbs
 }
@@ -517,10 +517,8 @@ fn bigint_to_u64_signed<const N: usize>(value: &BigInt) -> [u64; N] {
   );
   bytes[..raw.len()].copy_from_slice(&raw);
   let mut limbs = [0_u64; N];
-  for (i, chunk) in bytes.chunks_exact(8).enumerate() {
-    limbs[i] = u64::from_le_bytes([
-      chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-    ]);
+  for (i, chunk) in bytes.as_chunks::<8>().0.iter().enumerate() {
+    limbs[i] = u64::from_le_bytes(*chunk);
   }
   limbs
 }
@@ -536,10 +534,8 @@ fn bigint_to_u64_unsigned<const N: usize>(value: &BigInt) -> [u64; N] {
   );
   bytes[..raw.len()].copy_from_slice(&raw);
   let mut limbs = [0_u64; N];
-  for (i, chunk) in bytes.chunks_exact(8).enumerate() {
-    limbs[i] = u64::from_le_bytes([
-      chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-    ]);
+  for (i, chunk) in bytes.as_chunks::<8>().0.iter().enumerate() {
+    limbs[i] = u64::from_le_bytes(*chunk);
   }
   limbs
 }
@@ -880,4 +876,124 @@ fn aliases_match_expected_types_and_layouts() {
   assert_abi_layout::<U76, i256>();
   assert_abi_layout::<U100, i384>();
   assert_abi_layout::<U307, i1024>();
+}
+
+fn generic_i192_zero<D>() -> DynamicDecimal<D, i192>
+where
+  (D, karat::typenum::U0): karat::traits::Layout<i192>,
+{
+  DynamicDecimal::<D, i192>::ZERO
+}
+
+#[test]
+fn layout_bound_alone_proves_i192_zero() {
+  assert_eq!(generic_i192_zero::<U1>().into_parts(), (i192::ZERO, 0));
+  assert_eq!(generic_i192_zero::<U57>().into_parts(), (i192::ZERO, 0));
+}
+
+#[test]
+fn wide_const_fronts_and_full_capacity_wide_division() {
+  use karat::RoundingMode;
+
+  macro_rules! check_wide_const_fronts {
+    ($ty:ty, $div_scale:literal, $div_text:literal) => {{
+      type T = $ty;
+      // 1. `add::combine_*`: build `m = (10^DIGITS - 1) @ 0` by subtracting `1 @ 0` from `1 @ -D`.
+      const TEN_D: T = match T::from_parts(T::ONE.into_parts().0, -(T::DIGITS as i32)) {
+        Ok(value) => value,
+        Err(_) => panic!("1 @ -DIGITS fits"),
+      };
+      const MAX_VAL: T = match TEN_D.try_sub(&T::ONE) {
+        Ok(value) => value,
+        Err(_) => panic!("10^DIGITS - 1 fits"),
+      };
+      const CANCELLED: T = match TEN_D.try_sub(&MAX_VAL) {
+        Ok(value) => value,
+        Err(_) => panic!("exact cancellation fits"),
+      };
+      const OVERFLOW_ADD: bool = matches!(
+        MAX_VAL.try_add(&T::ONE),
+        Err(DynamicDecimalError::OutOfRange)
+      );
+      const { assert!(OVERFLOW_ADD) };
+
+      // 2. `mul::mul_round_*`: `(10^D - 1)^2 = (10^D - 2) * 10^D + 1`.
+      const PROD_EVEN: T = match MAX_VAL.mul_round(
+        &MAX_VAL,
+        -(T::DIGITS as i32),
+        RoundingMode::HalfEven,
+      ) {
+        Ok(value) => value,
+        Err(_) => panic!("rounded square fits"),
+      };
+      const PROD_UP: T = match MAX_VAL.mul_round(&MAX_VAL, -(T::DIGITS as i32), RoundingMode::Up) {
+        Ok(value) => value,
+        Err(_) => panic!("rounded-up square fits"),
+      };
+      const PROD_EVEN_PLUS_STEP: T = match PROD_EVEN.try_add(&TEN_D) {
+        Ok(value) => value,
+        Err(_) => panic!("(10^D - 2) + 1 = 10^D - 1 fits"),
+      };
+
+      // 3. `div::quotient_raw_*_wide`: `m * 10^div_scale` overflows `N` limbs, forcing `2N` division.
+      const QUOT_EXACT: T = match MAX_VAL.div_exact_at(&MAX_VAL, $div_scale) {
+        Ok(value) => value,
+        Err(_) => panic!("m / m at div_scale is exact"),
+      };
+      const QUOT_ROUND: T = match MAX_VAL.div_round(&MAX_VAL, $div_scale, RoundingMode::HalfEven) {
+        Ok(value) => value,
+        Err(_) => panic!("m / m rounded at div_scale fits"),
+      };
+
+      // 4. `rem::rem_magnitude_*`: `gap <= DIGITS` (`rem_scaled_*_wide`) and `gap > DIGITS` (`mod_product_*`).
+      const TEN: T = match T::parse("10") {
+        Ok(value) => value,
+        Err(_) => panic!("10 fits"),
+      };
+      const THREE_HUNDREDTHS: T = match T::parse("0.03") {
+        Ok(value) => value,
+        Err(_) => panic!("0.03 fits"),
+      };
+      const REM_SCALED: T = match TEN.try_rem(&THREE_HUNDREDTHS) {
+        Ok(value) => value,
+        Err(_) => panic!("10 % 0.03 fits"),
+      };
+      const SEVEN_E_NEG_400: T = match T::parse("7e-400") {
+        Ok(value) => value,
+        Err(_) => panic!("7e-400 fits"),
+      };
+      const REM_MODPOW: T = match T::ONE.try_rem(&SEVEN_E_NEG_400) {
+        Ok(value) => value,
+        Err(_) => panic!("1 % 7e-400 fits"),
+      };
+
+      assert_eq!(MAX_VAL.coefficient_digits(), T::DIGITS);
+      assert_eq!(MAX_VAL.scale(), 0);
+      assert_eq!(CANCELLED.into_parts(), T::ONE.into_parts());
+      assert_eq!(
+        PROD_UP.into_parts(),
+        (MAX_VAL.into_parts().0, -(T::DIGITS as i32))
+      );
+      assert_eq!(PROD_EVEN_PLUS_STEP.into_parts(), PROD_UP.into_parts());
+      assert_eq!(
+        QUOT_EXACT.into_parts(),
+        T::parse($div_text).unwrap().into_parts()
+      );
+      assert_eq!(QUOT_EXACT.to_string(), $div_text);
+      assert_eq!(QUOT_ROUND.into_parts(), QUOT_EXACT.into_parts());
+      assert_eq!(REM_SCALED.to_string(), "0.01");
+      assert_eq!(REM_SCALED.scale(), 2);
+      assert_eq!(REM_MODPOW.to_string(), "4e-400");
+      assert_eq!(REM_MODPOW.scale(), 400);
+    }};
+  }
+
+  check_wide_const_fronts!(DynamicDecimal<U47, Int<U160, [u32; 5]>>, 2, "1.00");
+  check_wide_const_fronts!(DynamicDecimal<U48, Uint<U160, [u32; 5]>>, 1, "1.0");
+  check_wide_const_fronts!(DynamicDecimal<U307, Int<U1024, [u32; 32]>>, 2, "1.00");
+  check_wide_const_fronts!(DynamicDecimal<U308, Uint<U1024, [u32; 32]>>, 1, "1.0");
+  check_wide_const_fronts!(DynamicDecimal<U57, i192>, 2, "1.00");
+  check_wide_const_fronts!(DynamicDecimal<U57, u192>, 1, "1.0");
+  check_wide_const_fronts!(DynamicDecimal<U307, i1024>, 2, "1.00");
+  check_wide_const_fronts!(DynamicDecimal<U308, u1024>, 1, "1.0");
 }

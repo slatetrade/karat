@@ -3174,21 +3174,21 @@ macro_rules! heap_decimal {
       allocates!(0, 0; f16::round_from(&a, RoundingMode::HalfEven));
       allocates!(0, 0; f128::round_from(&a, RoundingMode::HalfEven));
       allocates!(0, 0; f64::round_from(&a, RoundingMode::HalfEven));
-      allocates!(0, 0; a.exact_mul(&b));
+      allocates!(0, 0; a.widening_mul(&b));
     }
 
-    /// `repr` and `from_repr` in range move the storage, and `from_repr` out of range drops the
+    /// `into_repr` and `from_repr` in range move the storage, and `from_repr` out of range drops the
     /// storage that it was given: the largest value of the storage, and `10^DIGITS` and
     /// `-10^DIGITS`, the first coefficients beyond the limits of the type.
     #[test]
     fn decimal_storages_move() {
       let (a, _) = pair();
-      let repr = allocates!(0, 0; a.repr());
+      let repr = allocates!(0, 0; a.into_repr());
       allocates!(0, 0; Heap::from_repr(repr)).expect("in range");
       let beyond = black_box(<Int<U256, $pointer<[u64; 4]>> as FixedInteger>::max_value());
       assert!(allocates!(0, 1; Heap::from_repr(beyond)).is_none());
       let one = Int::<U256, [u64; 4]>::ONE;
-      for coefficient in [Twin::MAX.repr() + one, Twin::MIN.repr() - one] {
+      for coefficient in [Twin::MAX.into_repr() + one, Twin::MIN.into_repr() - one] {
         let limbs = coefficient.into_limbs();
         let storage = black_box(<Int<U256, $pointer<[u64; 4]>> as FromLimbs>::from_limbs(limbs));
         assert!(allocates!(0, 1; Heap::from_repr(storage)).is_none());
@@ -3211,14 +3211,14 @@ macro_rules! heap_decimal {
       allocates!(1, 0; Heap::round_from_f32(1.5, mode)).expect("in range");
       allocates!(1, 0; Heap::round_from_float(f16::from_f64(0.5), mode)).expect("in range");
       allocates!(1, 0; Heap::round_from_float(f128::from_f64(0.5), mode)).expect("in range");
-      allocates!(1, 0; Heap::from_f64_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; Heap::from_f32_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; Heap::from_float_shortest(f16::from_f64(0.5), mode)).expect("in range");
-      allocates!(1, 0; Heap::from_float_shortest(f128::from_f64(0.5), mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_f64(1.5, mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_f32(1.5, mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_float(f16::from_f64(0.5), mode)).expect("in range");
+      allocates!(1, 0; Heap::shortest_from_float(f128::from_f64(0.5), mode)).expect("in range");
       // The trait's readings of the shortest text, beside the inherent ones of every storage.
-      allocates!(1, 0; <Heap as DecimalFloat>::from_f64_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; <Heap as DecimalFloat>::from_f32_shortest(1.5, mode)).expect("in range");
-      allocates!(1, 0; <Heap as DecimalFloat>::from_float_shortest(f16::from_f64(0.5), mode))
+      allocates!(1, 0; <Heap as DecimalFloat>::shortest_from_f64(1.5, mode)).expect("in range");
+      allocates!(1, 0; <Heap as DecimalFloat>::shortest_from_f32(1.5, mode)).expect("in range");
+      allocates!(1, 0; <Heap as DecimalFloat>::shortest_from_float(f16::from_f64(0.5), mode))
         .expect("in range");
       assert!(allocates!(0, 0; Heap::round_from_f64(f64::NAN, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_f32(f32::INFINITY, mode)).is_err());
@@ -3226,24 +3226,24 @@ macro_rules! heap_decimal {
       assert!(allocates!(0, 0; Heap::round_from_float(f128::INFINITY, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_float(f128::MAX, mode)).is_err());
       assert!(allocates!(0, 0; Heap::round_from_float(f128::MIN, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f16::NAN, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::INFINITY, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::MAX, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_float_shortest(f128::MIN, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f16::NAN, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f128::INFINITY, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f128::MAX, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_float(f128::MIN, mode)).is_err());
       assert!(
-        allocates!(0, 0; <Heap as DecimalFloat>::from_float_shortest(f128::MAX, mode)).is_err()
+        allocates!(0, 0; <Heap as DecimalFloat>::shortest_from_float(f128::MAX, mode)).is_err()
       );
       // A finite value above the range: the twin reads it, and refuses it.
       assert!(allocates!(0, 0; Heap::round_from_f64(1e300, mode)).is_err());
-      assert!(allocates!(0, 0; Heap::from_f64_shortest(1e300, mode)).is_err());
-      assert!(allocates!(0, 0; <Heap as DecimalFloat>::from_f64_shortest(1e300, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_f64(1e300, mode)).is_err());
+      assert!(allocates!(0, 0; <Heap as DecimalFloat>::shortest_from_f64(1e300, mode)).is_err());
       // Every finite `f32` is below `10^39`, which 58 integral digits hold: only a value that is
       // not finite fails here, and a finite one above the ten integral digits of `HeapNarrow`.
-      assert!(allocates!(0, 0; Heap::from_f32_shortest(f32::NEG_INFINITY, mode)).is_err());
+      assert!(allocates!(0, 0; Heap::shortest_from_f32(f32::NEG_INFINITY, mode)).is_err());
       assert!(allocates!(0, 0; HeapNarrow::round_from_f32(1e38, mode)).is_err());
-      assert!(allocates!(0, 0; HeapNarrow::from_f32_shortest(1e38, mode)).is_err());
+      assert!(allocates!(0, 0; HeapNarrow::shortest_from_f32(1e38, mode)).is_err());
       assert!(
-        allocates!(0, 0; <HeapNarrow as DecimalFloat>::from_f32_shortest(1e38, mode)).is_err()
+        allocates!(0, 0; <HeapNarrow as DecimalFloat>::shortest_from_f32(1e38, mode)).is_err()
       );
     }
 
@@ -5611,13 +5611,13 @@ mod fixed_hash {
       allocates!(0, 0; a.common_prefix_len(&b));
       allocates!(0, 0; a.ct_eq(&b));
 
-      // `into_option` moves without allocating (dropping on zero).
+      // `into_nonzero` moves without allocating (dropping on zero).
       let (nz, _) = pair();
       let addr_nz = std::ptr::from_ref(nz.as_words());
-      let kept = allocates!(0, 0; nz.into_option()).unwrap();
+      let kept = allocates!(0, 0; nz.into_nonzero()).unwrap();
       assert_eq!(std::ptr::from_ref(kept.as_words()), addr_nz);
       let z = BoxH256::zero();
-      assert!(allocates!(0, 1; z.into_option()).is_none());
+      assert!(allocates!(0, 1; z.into_nonzero()).is_none());
 
       // Owned operators reuse Box in place.
       let (a, b) = pair();
@@ -6030,9 +6030,9 @@ mod fixed_hash {
           allocates!(0, 0; a.ct_eq(&b));
 
           let z = SharedH256::zero();
-          assert!(allocates!(0, 1; z.into_option()).is_none());
+          assert!(allocates!(0, 1; z.into_nonzero()).is_none());
           let keep = a.clone();
-          let kept = allocates!(0, 0; keep.into_option()).unwrap();
+          let kept = allocates!(0, 0; keep.into_nonzero()).unwrap();
           assert_eq!(std::ptr::from_ref(kept.as_words()), addr_a);
 
           let ptr = black_box($pointer::new([1u64, 2, 3, 4]));
@@ -6215,12 +6215,12 @@ mod decimal_maths {
     assert!(allocates!(0, 0; x.try_cos(m)).is_ok());
     assert!(allocates!(0, 0; x.try_tan(m)).is_ok());
     assert!(allocates!(0, 0; x.try_sin_cos(m)).is_ok());
-    assert!(allocates!(0, 0; Big::try_pi(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_tau(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_e(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_ln2(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_ln10(m)).is_some());
-    assert!(allocates!(0, 0; Big::try_sqrt2(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_pi(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_tau(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_e(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_ln2(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_ln10(m)).is_some());
+    assert!(allocates!(0, 0; Big::checked_sqrt2(m)).is_some());
   }
 
   macro_rules! heap_maths {
@@ -6256,7 +6256,7 @@ mod decimal_maths {
           assert!(allocates!(1, 0; pos.try_cos(m)).is_ok());
           assert!(allocates!(1, 0; pos.try_tan(m)).is_ok());
           assert!(allocates!(2, 0; pos.try_sin_cos(m)).is_ok());
-          assert!(allocates!(1, 0; HeapD::try_pi(m)).is_some());
+          assert!(allocates!(1, 0; HeapD::checked_pi(m)).is_some());
 
           // Error / None paths: 0 allocations, 0 frees.
           assert!(allocates!(0, 0; neg.try_sqrt(m)).is_err());
@@ -6270,7 +6270,7 @@ mod decimal_maths {
           assert!(allocates!(0, 0; huge.try_exp_m1(m)).is_err());
           assert!(allocates!(0, 0; z_frac.try_cos(m)).is_err());
           assert!(allocates!(0, 0; z_frac.try_sin_cos(m)).is_err());
-          assert!(allocates!(0, 0; ZeroIntD::try_pi(m)).is_none());
+          assert!(allocates!(0, 0; ZeroIntD::checked_pi(m)).is_none());
         }
       }
     };
@@ -6855,7 +6855,7 @@ mod zeroize_allocations {
     let mut dec = black_box(BoxDec::from_repr(BoxI256::from(raw_dec)).unwrap());
     allocates!(0, 0; dec.zeroize());
     assert!(dec.is_zero());
-    assert_eq!(address(&dec.repr()), addr);
+    assert_eq!(address(&dec.into_repr()), addr);
 
     let raw_scaled = black_box(Box::new([222_333u64, 444, 0, 0]));
     let addr = std::ptr::from_ref(&*raw_scaled);
@@ -6866,7 +6866,7 @@ mod zeroize_allocations {
     allocates!(0, 0; scaled.zeroize());
     assert!(scaled.value().is_zero());
     assert_eq!(scaled.scale(), 0);
-    assert_eq!(address(&scaled.into_value().repr()), addr);
+    assert_eq!(address(&scaled.into_value().into_repr()), addr);
 
     let raw_rounded = black_box(Box::new([555_666u64, 777, 0, 0]));
     let addr = std::ptr::from_ref(&*raw_rounded);
@@ -6875,7 +6875,7 @@ mod zeroize_allocations {
     ));
     allocates!(0, 0; rounded.zeroize());
     assert!(rounded.as_inner().is_zero());
-    assert_eq!(address(&rounded.into_inner().repr()), addr);
+    assert_eq!(address(&rounded.into_inner().into_repr()), addr);
 
     let mut wrap = black_box(Wrapping(BoxU256::from_limbs([9, 8, 7, 6])));
     let addr = address(&wrap.0);
@@ -7247,9 +7247,9 @@ mod zeroize_allocations {
           );
           assert_eq!(
             freed_at_least(520, || {
-              std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+              catch_silent_panic(|| {
                 let _ = raw_bytes::required::deserialize::<B, _>(SeqDe(200, true));
-              }))
+              })
               .unwrap_err()
             }),
             [1, 0]
@@ -7310,9 +7310,9 @@ mod zeroize_allocations {
                 limit: 200,
                 do_panic: true,
               };
-              std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+              catch_silent_panic(|| {
                 let _ = B::deserialize_reader(&mut r);
-              }))
+              })
               .unwrap_err()
             }),
             [1, 0]
@@ -7365,19 +7365,19 @@ mod zeroize_allocations {
 
     // Replacement during clone_from and += growth wipes the superseded 1-word guarded block.
     let wider =
-      black_box(G4096::from_words_le(true, &[0x1111, 0x2222, 0x3333, 0x4444], 2).unwrap());
+      black_box(G4096::from_le_words(&[0x1111, 0x2222, 0x3333, 0x4444], true, 2).unwrap());
     assert_eq!(
       freed(|| {
-        let mut small = G4096::from_words_le(false, &[0xdead_beef_cafe_babe], 1).unwrap();
+        let mut small = G4096::from_le_words(&[0xdead_beef_cafe_babe], false, 1).unwrap();
         small.clone_from(&wider);
         small
       }),
       [1, 0]
     );
-    let big_add = black_box(G4096::from_words_le(false, &[1, 2, 3, 4], 1).unwrap());
+    let big_add = black_box(G4096::from_le_words(&[1, 2, 3, 4], false, 1).unwrap());
     assert_eq!(
       freed(|| {
-        let mut small = G4096::from_words_le(false, &[0xdead_beef_cafe_babe], 1).unwrap();
+        let mut small = G4096::from_le_words(&[0xdead_beef_cafe_babe], false, 1).unwrap();
         small += &big_add;
         small
       }),
@@ -7387,7 +7387,7 @@ mod zeroize_allocations {
     // Error path: moving an out-of-range Growing into a narrower budget drops and wipes it.
     assert_eq!(
       freed(|| {
-        let big = G4096::from_words_le(true, &[0x1111, 0x2222, 0x3333], 0).unwrap();
+        let big = G4096::from_le_words(&[0x1111, 0x2222, 0x3333], true, 0).unwrap();
         let (coeff, _) = big.into_parts();
         let err = G20::from_parts(coeff, 0).err();
         assert_eq!(err, Some(DynamicDecimalError::OutOfRange));
@@ -7417,7 +7417,7 @@ mod zeroize_allocations {
     let with_secret = freed(|| {
       let caught = catch_unwind(AssertUnwindSafe(|| {
         let secret =
-          G4096::from_words_le(true, &[0xdead_beef, 0xcafe_babe, 0x1357_9bdf], 4).unwrap();
+          G4096::from_le_words(&[0xdead_beef, 0xcafe_babe, 0x1357_9bdf], true, 4).unwrap();
         black_box(&secret);
         resume_unwind(payload);
       }));
@@ -8059,7 +8059,7 @@ fn dynamic_rust_decimal_adapter_allocations() {
   // Heap export allocates nothing on success or failure.
   let _ = allocates!(0, 0; Rd::try_from(&boxed)).unwrap();
   let _ = allocates!(0, 0; Rd::try_from(&shared)).unwrap();
-  let third_word = black_box(BoxWide::from_words_le(false, &[0, 0, 1], 0).unwrap());
+  let third_word = black_box(BoxWide::from_le_words(&[0, 0, 1], false, 0).unwrap());
   assert_eq!(
     allocates!(0, 0; Rd::try_from(&third_word)),
     Err(DynamicDecimalError::OutOfRange)
@@ -8227,23 +8227,23 @@ fn dynamic_decimal_float_input_allocations() {
   type BoxU28 = DynamicDecimal<U28, Uint<U96, Box<[u32; 3]>>>;
 
   // Inline never allocates.
-  let _ = allocates!(0, 0; D76::from_f64_exact(black_box(0.1))).unwrap();
+  let _ = allocates!(0, 0; D76::exact_from_f64(black_box(0.1))).unwrap();
   assert_eq!(
-    allocates!(0, 0; D76::from_f64_exact(black_box(f64::NAN))),
+    allocates!(0, 0; D76::exact_from_f64(black_box(f64::NAN))),
     Err(DynamicDecimalError::NotFinite)
   );
 
   // Fixed heap allocates only the returned storage on success and zero on failure.
-  let _ = allocates!(1, 0; BoxWide::from_f64_exact(black_box(0.1))).unwrap();
-  let _ = allocates!(1, 0; BoxWide::from_f64_shortest(black_box(1000.0))).unwrap();
+  let _ = allocates!(1, 0; BoxWide::exact_from_f64(black_box(0.1))).unwrap();
+  let _ = allocates!(1, 0; BoxWide::shortest_from_f64(black_box(1000.0))).unwrap();
   let _ =
     allocates!(1, 0; BoxWide::round_from_f64(black_box(1.005), 2, RoundingMode::HalfUp)).unwrap();
   assert_eq!(
-    allocates!(0, 0; BoxWide::from_f64_exact(black_box(f64::INFINITY))),
+    allocates!(0, 0; BoxWide::exact_from_f64(black_box(f64::INFINITY))),
     Err(DynamicDecimalError::NotFinite)
   );
   assert_eq!(
-    allocates!(0, 0; BoxU28::from_f64_exact(black_box(0.1))),
+    allocates!(0, 0; BoxU28::exact_from_f64(black_box(0.1))),
     Err(DynamicDecimalError::OutOfRange)
   );
   assert_eq!(
@@ -8252,21 +8252,21 @@ fn dynamic_decimal_float_input_allocations() {
   );
 
   // Float exports (exact, shortest, rounded) allocate nothing on inline or fixed heap storages.
-  let heap_exact = black_box(BoxWide::from_f64_exact(0.1).unwrap());
-  let heap_short = black_box(BoxWide::from_f64_shortest(0.1).unwrap());
+  let heap_exact = black_box(BoxWide::exact_from_f64(0.1).unwrap());
+  let heap_short = black_box(BoxWide::shortest_from_f64(0.1).unwrap());
   let heap_over = black_box(BoxWide::parse("1e500").unwrap());
   assert_eq!(
-    allocates!(0, 0; heap_exact.to_f64_exact())
+    allocates!(0, 0; heap_exact.exact_to_f64())
       .unwrap()
       .to_bits(),
     0.1_f64.to_bits()
   );
   assert_eq!(
-    allocates!(0, 0; heap_exact.to_f64_shortest()),
+    allocates!(0, 0; heap_exact.shortest_to_f64()),
     Err(DynamicDecimalError::Inexact)
   );
   assert_eq!(
-    allocates!(0, 0; heap_short.to_f64_shortest())
+    allocates!(0, 0; heap_short.shortest_to_f64())
       .unwrap()
       .to_bits(),
     0.1_f64.to_bits()
@@ -8494,11 +8494,11 @@ fn growing_decimal_storage_allocations_and_reuse() {
 
   // Zero allocates nothing, even at the maximum 1,048,576-digit budget.
   let z = allocates!(0, 0; GMax::zero());
-  let z_neg = allocates!(0, 0; GMax::from_words_le(true, &[0, 0, 0], -5)).unwrap();
+  let z_neg = allocates!(0, 0; GMax::from_le_words(&[0, 0, 0], true, -5)).unwrap();
   assert!(z.is_zero() && z_neg.is_zero());
 
   // Nonzero value allocates exactly one guarded block.
-  let mut val = allocates!(1, 0; GMax::from_words_le(false, &[42], 2)).unwrap();
+  let mut val = allocates!(1, 0; GMax::from_le_words(&[42], false, 2)).unwrap();
   let small_clone = allocates!(1, 0; val.clone());
   let zero_clone = allocates!(0, 0; z.clone());
   assert_eq!(small_clone.magnitude_len(), 1);
@@ -8507,14 +8507,14 @@ fn growing_decimal_storage_allocations_and_reuse() {
   // Huge out-of-range slice is rejected before any allocation.
   let huge = [u64::MAX; 64];
   assert_eq!(
-    allocates!(0, 0; G20::from_words_le(false, &huge, 0)).err(),
+    allocates!(0, 0; G20::from_le_words(&huge, false, 0)).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
 
   // Growing via clone_from replaces the block (1 alloc, 1 free); shrinking and zeroing retain
   // reserve (0 allocs, 0 frees); re-growing within reserve reuses it (0 allocs, 0 frees).
-  let four = black_box(GMax::from_words_le(true, &[1, 2, 3, 4], 7).unwrap());
-  let two = black_box(GMax::from_words_le(false, &[5, 6], 3).unwrap());
+  let four = black_box(GMax::from_le_words(&[1, 2, 3, 4], true, 7).unwrap());
+  let two = black_box(GMax::from_le_words(&[5, 6], false, 3).unwrap());
   allocates!(1, 1; val.clone_from(&four));
   allocates!(0, 0; val.clone_from(&two));
   allocates!(0, 0; val.clone_from(&z));
@@ -8553,7 +8553,7 @@ fn growing_decimal_storage_allocations_and_reuse() {
   let lhs = black_box(G4096::parse("400001.1234").unwrap());
   let rhs = black_box(G4096::parse("500002.43").unwrap());
   let factor = black_box(G4096::parse("3").unwrap());
-  let mut dst = black_box(G4096::from_words_le(false, &[1, 2, 3, 4], 4).unwrap());
+  let mut dst = black_box(G4096::from_le_words(&[1, 2, 3, 4], false, 4).unwrap());
   for _ in 0..8 {
     allocates!(0, 0; {
       dst.clone_from(&lhs);
@@ -8569,6 +8569,20 @@ fn growing_decimal_storage_allocations_and_reuse() {
   assert_eq!(owned_sum.to_string(), "-800002.2468");
   let owned_sub = allocates!(0, 0; &lhs - owned_sum);
   assert_eq!(owned_sub.to_string(), "1200003.3702");
+
+  // Checked sum of 1,000 growing decimals keeps a single accumulator with at most 4 allocations.
+  let items: Vec<G4096> = (1..=1000)
+    .map(|i| G4096::parse(&format!("{i}.25")).unwrap())
+    .collect();
+  let (sum, [allocs, _frees]) = counted(|| G4096::try_sum(items.iter()).unwrap());
+  assert_eq!(sum.to_string(), "500750.00");
+  assert!(allocs <= 4, "try_sum allocated {allocs} blocks (max 4)");
+  let (checked, [allocs_checked, _]) = counted(|| G4096::checked_sum(items.iter()).unwrap());
+  assert_eq!(checked.to_string(), "500750.00");
+  assert!(
+    allocs_checked <= 4,
+    "checked_sum allocated {allocs_checked} blocks (max 4)"
+  );
 }
 
 /// Above the 512-byte staging limit (`U4160` = 520 bytes and `U8192` = 1024 bytes), every

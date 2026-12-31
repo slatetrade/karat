@@ -176,11 +176,49 @@ pub(crate) fn pow10_words(exp: u32) -> Result<(WorkBuf<u64>, usize), DynamicDeci
   Ok((buf, used))
 }
 
+/// Compares a trimmed nonzero unsigned magnitude `words` against `10^k` using the leading 256
+/// bits of `5^k` from [`crate::float::power::wide::power`].
+///
+/// Returns `Some(true)` if `words < 10^k`, `Some(false)` if `words >= 10^k`, or `None` when
+/// `k > 4967` or the leading 256 bits fall inside the narrow undecided band.
+pub(crate) fn less_than_pow10_fast(words: &[u64], k: u32) -> Option<bool> {
+  if k > 4967 {
+    return None;
+  }
+  let bits = bit_length(words);
+  let pow_bits = (crate::float::power::floor_log2_pow5(k as i32) + k as i32 + 1) as u64;
+  match bits.cmp(&pow_bits) {
+    Ordering::Less => return Some(true),
+    Ordering::Greater => return Some(false),
+    Ordering::Equal => {}
+  }
+  let n = words.len();
+  let shift = words[n - 1].leading_zeros();
+  let mut v = [0_u64; 4];
+  for j in 0..4 {
+    let hi = if j < n { words[n - 1 - j] } else { 0 };
+    let lo = if j + 1 < n { words[n - 2 - j] } else { 0 };
+    v[3 - j] = if shift == 0 {
+      hi
+    } else {
+      (hi << shift) | (lo >> (64 - shift))
+    };
+  }
+  let p = crate::float::power::wide::power(k as i32);
+  if !matches!(int::unsigned::b64::cmp(&v, &p), Ordering::Less) {
+    return Some(false);
+  }
+  let (v_plus_4, carry) = int::unsigned::b64::overflowing_add(&v, &[4, 0, 0, 0]);
+  if !carry && !matches!(int::unsigned::b64::cmp(&v_plus_4, &p), Ordering::Greater) {
+    return Some(true);
+  }
+  None
+}
+
 /// Tests whether an unsigned magnitude `words` satisfies `words < 10^max_digits`.
 ///
-/// Uses bit-length fast paths (`floor(3321 * D / 1000)` certain fit, `ceil(3322 * D / 1000)`
-/// certain rejection) and constructs exact `10^D` in guarded words only in the narrow undecided
-/// band.
+/// Uses bit-length and 256-bit leading-word fast paths, constructing exact `10^D` in guarded
+/// words only when `max_digits > 4967` or the leading bits fall in the narrow undecided band.
 pub(crate) fn fits_decimal(words: &[u64], max_digits: u32) -> Result<bool, DynamicDecimalError> {
   let words = trim_slice(words);
   if words.is_empty() {
@@ -205,6 +243,9 @@ pub(crate) fn fits_decimal(words: &[u64], max_digits: u32) -> Result<bool, Dynam
       u128::from(words[0]) | (u128::from(words[1]) << 64)
     };
     return Ok(val < int::u128::pow10(max_digits));
+  }
+  if let Some(less) = less_than_pow10_fast(words, max_digits) {
+    return Ok(less);
   }
   let (ten_d, ten_used) = pow10_words(max_digits)?;
   Ok(matches!(cmp_mag(words, &ten_d[..ten_used]), Ordering::Less))
@@ -245,4 +286,90 @@ pub(crate) fn format_mag_digits(
   }
 
   Ok((out, pos))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn sub_one(words: &[u64]) -> std::vec::Vec<u64> {
+    let mut out = words.to_vec();
+    for w in &mut out {
+      let (next, borrow) = w.overflowing_sub(1);
+      *w = next;
+      if !borrow {
+        break;
+      }
+    }
+    while out.last() == Some(&0) {
+      out.pop();
+    }
+    out
+  }
+
+  fn add_one(words: &[u64]) -> std::vec::Vec<u64> {
+    let mut out = words.to_vec();
+    let mut carry = true;
+    for w in &mut out {
+      let (next, c) = w.overflowing_add(1);
+      *w = next;
+      carry = c;
+      if !carry {
+        break;
+      }
+    }
+    if carry {
+      out.push(1);
+    }
+    out
+  }
+
+  #[test]
+  fn fits_decimal_matches_exact_at_boundaries_and_midpoints() {
+    let widths: &[u32] = if cfg!(miri) {
+      &[100, 1000]
+    } else {
+      &[100, 1000, 4096, 4968]
+    };
+    for &d in widths {
+      let (ten_d, used) = pow10_words(d).unwrap();
+      let exact = &ten_d[..used];
+      let below = sub_one(exact);
+      let above = add_one(exact);
+
+      assert!(fits_decimal(&below, d).unwrap(), "10^{d} - 1 must fit");
+      assert!(!fits_decimal(exact, d).unwrap(), "10^{d} must not fit");
+      assert!(!fits_decimal(&above, d).unwrap(), "10^{d} + 1 must not fit");
+
+      let (b_text, b_start) = format_mag_digits(&below).unwrap();
+      assert_eq!(b_text.len() - b_start, d as usize);
+      let (e_text, e_start) = format_mag_digits(exact).unwrap();
+      assert_eq!(e_text.len() - e_start, d as usize + 1);
+      let (a_text, a_start) = format_mag_digits(&above).unwrap();
+      assert_eq!(a_text.len() - a_start, d as usize + 1);
+
+      // Values with the same bit length as 10^d on both sides of the boundary.
+      let mut probe = exact.to_vec();
+      let len = probe.len();
+      let step_count = if cfg!(miri) { 4 } else { 32 };
+      for step in 1_u64..=step_count {
+        let low_delta = step.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        probe.copy_from_slice(exact);
+        probe[0] ^= low_delta;
+        if len >= 2 {
+          probe[len - 2] = probe[len - 2].wrapping_sub(step);
+        }
+        let expected = matches!(cmp_mag(trim_slice(&probe), exact), Ordering::Less);
+        assert_eq!(fits_decimal(&probe, d).unwrap(), expected);
+
+        probe.copy_from_slice(exact);
+        probe[0] ^= low_delta;
+        if len >= 2 {
+          probe[len - 2] = probe[len - 2].wrapping_add(step);
+        }
+        let expected = matches!(cmp_mag(trim_slice(&probe), exact), Ordering::Less);
+        assert_eq!(fits_decimal(&probe, d).unwrap(), expected);
+      }
+    }
+  }
 }

@@ -56,7 +56,7 @@ fn budgets_defaults_parts_and_sign_predicates() {
   assert_eq!(format!("{:?}", one.as_repr()), "1");
 
   // Tiny value under maximum budget U1048576 stays 1 word.
-  let tiny = GMax::from_words_le(true, &[42, 0, 0, 0], -7).unwrap();
+  let tiny = GMax::from_le_words(&[42, 0, 0, 0], true, -7).unwrap();
   assert!(tiny.is_negative());
   assert!(!tiny.is_positive());
   assert!(!tiny.is_zero());
@@ -69,7 +69,7 @@ fn budgets_defaults_parts_and_sign_predicates() {
   );
 
   // Negative zero clears sign and keeps scale without allocating words.
-  let neg_zero = G1::from_words_le(true, &[0, 0], i32::MIN).unwrap();
+  let neg_zero = G1::from_le_words(&[0, 0], true, i32::MIN).unwrap();
   assert!(neg_zero.is_zero());
   assert!(!neg_zero.is_negative());
   assert_eq!(neg_zero.scale(), i32::MIN);
@@ -84,10 +84,10 @@ fn decimal_cap_boundaries_m_minus_one_and_m_plus_one() {
   type G4096 = DynamicDecimal<U4096, Growing>;
 
   // D = 1: M = 9 fits, 10 fails.
-  assert!(G1::from_words_le(false, &[9], 0).is_ok());
-  assert!(G1::from_words_le(true, &[9], 0).is_ok());
+  assert!(G1::from_le_words(&[9], false, 0).is_ok());
+  assert!(G1::from_le_words(&[9], true, 0).is_ok());
   assert_eq!(
-    G1::from_words_le(false, &[10], 0).err(),
+    G1::from_le_words(&[10], false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
 
@@ -95,13 +95,13 @@ fn decimal_cap_boundaries_m_minus_one_and_m_plus_one() {
   let ten20 = BigUint::from(10_u32).pow(20);
   let m20 = biguint_to_le_words(&(&ten20 - 1_u32));
   let over20 = biguint_to_le_words(&ten20);
-  let v20 = G20::from_words_le(true, &m20, 4).unwrap();
+  let v20 = G20::from_le_words(&m20, true, 4).unwrap();
   assert_eq!(
     format!("{:?}", v20.as_repr()),
     format!("-{}", "9".repeat(20))
   );
   assert_eq!(
-    G20::from_words_le(false, &over20, 0).err(),
+    G20::from_le_words(&over20, false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
 
@@ -109,10 +109,10 @@ fn decimal_cap_boundaries_m_minus_one_and_m_plus_one() {
   let ten309 = BigUint::from(10_u32).pow(309);
   let m309 = biguint_to_le_words(&(&ten309 - 1_u32));
   let over309 = biguint_to_le_words(&ten309);
-  let v309 = G309::from_words_le(false, &m309, 12).unwrap();
+  let v309 = G309::from_le_words(&m309, false, 12).unwrap();
   assert_eq!(format!("{:?}", v309.as_repr()), "9".repeat(309));
   assert_eq!(
-    G309::from_words_le(false, &over309, 0).err(),
+    G309::from_le_words(&over309, false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
 
@@ -120,7 +120,7 @@ fn decimal_cap_boundaries_m_minus_one_and_m_plus_one() {
   let ten4096 = BigUint::from(10_u32).pow(4096);
   let m4096 = biguint_to_le_words(&(&ten4096 - 1_u32));
   let over4096 = biguint_to_le_words(&ten4096);
-  let v4096 = G4096::from_words_le(false, &m4096, 0).unwrap();
+  let v4096 = G4096::from_le_words(&m4096, false, 0).unwrap();
   assert_eq!(v4096.magnitude_len(), m4096.len());
   let mut out = vec![0xdead_beef_u64; m4096.len() + 2];
   assert_eq!(v4096.copy_magnitude_to(&mut out), Ok(m4096.len()));
@@ -136,7 +136,7 @@ fn decimal_cap_boundaries_m_minus_one_and_m_plus_one() {
   );
   assert!(short.iter().all(|&w| w == 0x5a5a));
   assert_eq!(
-    G4096::from_words_le(false, &over4096, 0).err(),
+    G4096::from_le_words(&over4096, false, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
 
@@ -146,7 +146,7 @@ fn decimal_cap_boundaries_m_minus_one_and_m_plus_one() {
     G20::from_parts(big_coeff, 0).err(),
     Some(DynamicDecimalError::OutOfRange)
   );
-  let (small_coeff, _) = G4096::from_words_le(true, &[9], 3).unwrap().into_parts();
+  let (small_coeff, _) = G4096::from_le_words(&[9], true, 3).unwrap().into_parts();
   let reused = G1::from_parts(small_coeff, 3).unwrap();
   assert_eq!(format!("{:?}", reused.as_repr()), "-9");
   assert_eq!(reused.scale(), 3);
@@ -156,8 +156,8 @@ fn decimal_cap_boundaries_m_minus_one_and_m_plus_one() {
 fn clone_independence_reserve_retention_and_eq_hash() {
   type G4096 = DynamicDecimal<U4096, Growing>;
 
-  let large = G4096::from_words_le(true, &[1, 2, 3, 4], 5).unwrap();
-  let small = G4096::from_words_le(false, &[99], 2).unwrap();
+  let large = G4096::from_le_words(&[1, 2, 3, 4], true, 5).unwrap();
+  let small = G4096::from_le_words(&[99], false, 2).unwrap();
   let zero = G4096::zero();
 
   // Clone is independent.
@@ -193,14 +193,14 @@ fn zeroize_wipes_growing_and_decimal() {
 
   type G4096 = DynamicDecimal<U4096, Growing>;
 
-  let mut dec = G4096::from_words_le(true, &[0x1111, 0x2222, 0x3333], -9).unwrap();
+  let mut dec = G4096::from_le_words(&[0x1111, 0x2222, 0x3333], true, -9).unwrap();
   dec.zeroize();
   assert!(dec.is_zero());
   assert!(!dec.is_negative());
   assert_eq!(dec.scale(), 0);
   assert_eq!(dec.magnitude_len(), 0);
 
-  let (mut coeff, _) = G4096::from_words_le(true, &[0xabcd, 0xef01], 4)
+  let (mut coeff, _) = G4096::from_le_words(&[0xabcd, 0xef01], true, 4)
     .unwrap()
     .into_parts();
   coeff.zeroize();

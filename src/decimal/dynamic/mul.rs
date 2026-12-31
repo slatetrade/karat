@@ -11,82 +11,22 @@ use std::{boxed::Box, rc::Rc};
 
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
-use typenum::{B1, IsLessOrEqual, NonZero, U0, Unsigned};
+use typenum::U0;
 
 use super::{
   DynamicDecimal, DynamicDecimalError,
+  lens::with_lens,
   round::{
     cut_b32, cut_b64, cut_u128, expand_b32, expand_b64, expand_u128, increment_b32, increment_b64,
     increment_u128,
   },
-  rows::dynamic_rows,
+  rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
   storage::{
-    finish_b32, finish_b64, finish_u128, load_signed_u32_small, load_signed_u64_small,
-    load_unsigned_u32_small, load_unsigned_u64_small, pack_b32, pack_b64, pack_u32_small,
-    pack_u64_small,
+    finish_b32, finish_b64, finish_u128, load_small_u32, load_small_u64, pack_b32, pack_b64,
+    pack_u32_small, pack_u64_small,
   },
 };
-#[cfg(any(
-  feature = "std",
-  feature = "alloc",
-  all(feature = "triomphe", target_has_atomic = "ptr")
-))]
-use crate::integer::{ArrayInteger, FromLimbs};
-use crate::{
-  Int, RoundingMode, Uint, int,
-  layout::Layout,
-  width::{Canonical, FillsRepr},
-};
-
-/// Returns `true` if any limb in `limbs[N..N2]` is nonzero.
-#[inline]
-const fn high_nonzero_u32<const N: usize, const N2: usize>(limbs: &[u32; N2]) -> bool {
-  let mut i = N;
-  while i < N2 {
-    if limbs[i] != 0 {
-      return true;
-    }
-    i += 1;
-  }
-  false
-}
-
-/// Returns the low `N` limbs of an `N2 = 2 * N` `u32` array.
-#[inline]
-const fn low_half_u32<const N: usize, const N2: usize>(limbs: &[u32; N2]) -> [u32; N] {
-  let mut out = [0_u32; N];
-  let mut i = 0;
-  while i < N {
-    out[i] = limbs[i];
-    i += 1;
-  }
-  out
-}
-
-/// Returns `true` if any limb in `limbs[N..N2]` is nonzero.
-#[inline]
-const fn high_nonzero_u64<const N: usize, const N2: usize>(limbs: &[u64; N2]) -> bool {
-  let mut i = N;
-  while i < N2 {
-    if limbs[i] != 0 {
-      return true;
-    }
-    i += 1;
-  }
-  false
-}
-
-/// Returns the low `N` limbs of an `N2 = 2 * N` `u64` array.
-#[inline]
-const fn low_half_u64<const N: usize, const N2: usize>(limbs: &[u64; N2]) -> [u64; N] {
-  let mut out = [0_u64; N];
-  let mut i = 0;
-  while i < N {
-    out[i] = limbs[i];
-    i += 1;
-  }
-  out
-}
+use crate::{Int, RoundingMode, Uint, int, layout::Layout, width::FillsRepr};
 
 /// Exact `u128`-backed product at `lhs.2 + rhs.2`.
 #[inline]
@@ -109,84 +49,6 @@ pub(super) const fn product_u128(
   match a_mag.checked_mul(b_mag) {
     Some(prod) => finish_u128(neg, prod, scale, signed, max_mag),
     None => Err(DynamicDecimalError::OutOfRange),
-  }
-}
-
-/// Exact wide `u32` limb product at `lhs.1 + rhs.1`.
-#[inline]
-pub(super) const fn product_b32<const N: usize>(
-  signed: bool,
-  lhs: (&[u32; N], i32),
-  rhs: (&[u32; N], i32),
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  let scale = a_scale as i64 + b_scale as i64;
-  if scale < i32::MIN as i64 || scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  if int::unsigned::b32::is_zero(a_limbs) || int::unsigned::b32::is_zero(b_limbs) {
-    return Ok(([0; N], scale as i32));
-  }
-  let a_neg = signed && int::signed::b32::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b32::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let b_neg = signed && int::signed::b32::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b32::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let (low, high) = int::unsigned::b32::widening_mul(&a_mag, &b_mag);
-  if !int::unsigned::b32::is_zero(&high) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  match finish_b32(a_neg ^ b_neg, &low, scale, signed, max_mag) {
-    Ok((neg, out_scale)) => Ok((pack_b32(neg, &low), out_scale)),
-    Err(err) => Err(err),
-  }
-}
-
-/// Exact wide `u64` limb product at `lhs.1 + rhs.1`.
-#[inline]
-pub(super) const fn product_b64<const N: usize>(
-  signed: bool,
-  lhs: (&[u64; N], i32),
-  rhs: (&[u64; N], i32),
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  let scale = a_scale as i64 + b_scale as i64;
-  if scale < i32::MIN as i64 || scale > i32::MAX as i64 {
-    return Err(DynamicDecimalError::ScaleOutOfRange);
-  }
-  if int::unsigned::b64::is_zero(a_limbs) || int::unsigned::b64::is_zero(b_limbs) {
-    return Ok(([0; N], scale as i32));
-  }
-  let a_neg = signed && int::signed::b64::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b64::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let b_neg = signed && int::signed::b64::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b64::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let (low, high) = int::unsigned::b64::widening_mul(&a_mag, &b_mag);
-  if !int::unsigned::b64::is_zero(&high) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  match finish_b64(a_neg ^ b_neg, &low, scale, signed, max_mag) {
-    Ok((neg, out_scale)) => Ok((pack_b64(neg, &low), out_scale)),
-    Err(err) => Err(err),
   }
 }
 
@@ -252,133 +114,201 @@ pub(super) const fn mul_round_u128(
   }
 }
 
-/// Single-rounded wide `u32` limb product at `target_scale`, retaining the exact `N2 = 2 * N`
-/// product before cutting and narrowing.
-#[inline]
-pub(super) const fn mul_round_b32<const N: usize, const N2: usize>(
-  signed: bool,
-  lhs: (&[u32; N], i32),
-  rhs: (&[u32; N], i32),
-  target_scale: i32,
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u32; N],
-) -> Result<([u32; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  if int::unsigned::b32::is_zero(a_limbs) || int::unsigned::b32::is_zero(b_limbs) {
-    return Ok(([0; N], target_scale));
-  }
-  let a_neg = signed && int::signed::b32::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b32::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let b_neg = signed && int::signed::b32::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b32::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let neg = a_neg ^ b_neg;
-  let shift = target_scale as i64 - a_scale as i64 - b_scale as i64;
-  let mut prod = [0_u32; N2];
-  int::unsigned::b32::multiply_basecase(&mut prod, &a_mag, &b_mag);
-  if shift >= 0 {
-    if high_nonzero_u32::<N, N2>(&prod) {
-      return Err(DynamicDecimalError::OutOfRange);
+macro_rules! impl_wide_mul_kernels {
+  (
+    $limb:ident, $mod:ident, $cut:ident, $expand:ident, $increment:ident,
+    $finish:ident, $pack:ident,
+    $high_nonzero:ident, $low_half:ident, $product:ident, $mul_round_in:ident, $mul_round:ident
+  ) => {
+    /// Returns `true` if any limb in `limbs[N..N2]` is nonzero.
+    #[inline]
+    const fn $high_nonzero<const N: usize, const N2: usize>(limbs: &[$limb; N2]) -> bool {
+      let mut i = N;
+      while i < N2 {
+        if limbs[i] != 0 {
+          return true;
+        }
+        i += 1;
+      }
+      false
     }
-    let low = low_half_u32::<N, N2>(&prod);
-    expand_b32(
-      neg,
-      &low,
-      shift as u64,
-      target_scale as i64,
-      signed,
-      max_digits,
-      max_mag,
-    )
-  } else {
-    let (q2n, lost, half) = cut_b32::<N2>(prod, (-shift) as u64, 2 * max_digits);
-    if high_nonzero_u32::<N, N2>(&q2n) {
-      return Err(DynamicDecimalError::OutOfRange);
+
+    /// Returns the low `N` limbs of an `N2 = 2 * N` limb array.
+    #[inline]
+    const fn $low_half<const N: usize, const N2: usize>(limbs: &[$limb; N2]) -> [$limb; N] {
+      let mut out = [0; N];
+      let mut i = 0;
+      while i < N {
+        out[i] = limbs[i];
+        i += 1;
+      }
+      out
     }
-    let q = low_half_u32::<N, N2>(&q2n);
-    increment_b32(
-      neg,
-      (q, lost, half),
-      mode,
-      signed,
-      max_mag,
-      target_scale as i64,
-    )
-  }
+
+    /// Exact wide limb product at `lhs.1 + rhs.1`.
+    #[inline]
+    pub(super) const fn $product<const N: usize>(
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let (a_limbs, a_scale) = lhs;
+      let (b_limbs, b_scale) = rhs;
+      let scale = a_scale as i64 + b_scale as i64;
+      if scale < i32::MIN as i64 || scale > i32::MAX as i64 {
+        return Err(DynamicDecimalError::ScaleOutOfRange);
+      }
+      if int::unsigned::$mod::is_zero(a_limbs) || int::unsigned::$mod::is_zero(b_limbs) {
+        return Ok(([0; N], scale as i32));
+      }
+      let a_neg = signed && int::signed::$mod::is_negative(a_limbs);
+      let a_mag = if a_neg {
+        int::signed::$mod::unsigned_abs(a_limbs)
+      } else {
+        *a_limbs
+      };
+      let b_neg = signed && int::signed::$mod::is_negative(b_limbs);
+      let b_mag = if b_neg {
+        int::signed::$mod::unsigned_abs(b_limbs)
+      } else {
+        *b_limbs
+      };
+      let (low, high) = int::unsigned::$mod::widening_mul(&a_mag, &b_mag);
+      if !int::unsigned::$mod::is_zero(&high) {
+        return Err(DynamicDecimalError::OutOfRange);
+      }
+      match $finish(a_neg ^ b_neg, &low, scale, signed, max_mag) {
+        Ok((neg, out_scale)) => Ok(($pack(neg, &low), out_scale)),
+        Err(err) => Err(err),
+      }
+    }
+
+    /// Single-rounded wide limb product at `target_scale`, retaining the exact `N2 = 2 * N`
+    /// product before cutting and narrowing.
+    #[inline]
+    const fn $mul_round_in<const N: usize, const N2: usize>(
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      target_scale: i32,
+      mode: RoundingMode,
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let (a_limbs, a_scale) = lhs;
+      let (b_limbs, b_scale) = rhs;
+      if int::unsigned::$mod::is_zero(a_limbs) || int::unsigned::$mod::is_zero(b_limbs) {
+        return Ok(([0; N], target_scale));
+      }
+      let a_neg = signed && int::signed::$mod::is_negative(a_limbs);
+      let a_mag = if a_neg {
+        int::signed::$mod::unsigned_abs(a_limbs)
+      } else {
+        *a_limbs
+      };
+      let b_neg = signed && int::signed::$mod::is_negative(b_limbs);
+      let b_mag = if b_neg {
+        int::signed::$mod::unsigned_abs(b_limbs)
+      } else {
+        *b_limbs
+      };
+      let neg = a_neg ^ b_neg;
+      let shift = target_scale as i64 - a_scale as i64 - b_scale as i64;
+      let mut prod: [$limb; N2] = [0; N2];
+      let la = int::unsigned::$mod::significant_limbs(&a_mag);
+      let lb = int::unsigned::$mod::significant_limbs(&b_mag);
+      let (out, _) = prod.split_at_mut(la + lb);
+      let (a_used, _) = a_mag.split_at(la);
+      let (b_used, _) = b_mag.split_at(lb);
+      if la >= lb {
+        int::unsigned::$mod::multiply_basecase(out, a_used, b_used);
+      } else {
+        int::unsigned::$mod::multiply_basecase(out, b_used, a_used);
+      }
+      if shift >= 0 {
+        if $high_nonzero::<N, N2>(&prod) {
+          return Err(DynamicDecimalError::OutOfRange);
+        }
+        let low = $low_half::<N, N2>(&prod);
+        $expand(
+          neg,
+          &low,
+          shift as u64,
+          target_scale as i64,
+          signed,
+          max_digits,
+          max_mag,
+        )
+      } else {
+        let (q2n, lost, half) = $cut::<N2>(prod, (-shift) as u64, 2 * max_digits);
+        if $high_nonzero::<N, N2>(&q2n) {
+          return Err(DynamicDecimalError::OutOfRange);
+        }
+        let q = $low_half::<N, N2>(&q2n);
+        $increment(
+          neg,
+          (q, lost, half),
+          mode,
+          signed,
+          max_mag,
+          target_scale as i64,
+        )
+      }
+    }
+
+    /// Single-rounded wide limb product at `target_scale`.
+    #[inline]
+    pub(super) const fn $mul_round<const N: usize>(
+      signed: bool,
+      lhs: (&[$limb; N], i32),
+      rhs: (&[$limb; N], i32),
+      target_scale: i32,
+      mode: RoundingMode,
+      max_digits: u32,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      with_lens!($limb, N, |K| $mul_round_in::<N, { 2 * K }>(
+        signed,
+        lhs,
+        rhs,
+        target_scale,
+        mode,
+        max_digits,
+        max_mag,
+      ))
+    }
+  };
 }
 
-/// Single-rounded wide `u64` limb product at `target_scale`, retaining the exact `N2 = 2 * N`
-/// product before cutting and narrowing.
-#[inline]
-pub(super) const fn mul_round_b64<const N: usize, const N2: usize>(
-  signed: bool,
-  lhs: (&[u64; N], i32),
-  rhs: (&[u64; N], i32),
-  target_scale: i32,
-  mode: RoundingMode,
-  max_digits: u32,
-  max_mag: &[u64; N],
-) -> Result<([u64; N], i32), DynamicDecimalError> {
-  let (a_limbs, a_scale) = lhs;
-  let (b_limbs, b_scale) = rhs;
-  if int::unsigned::b64::is_zero(a_limbs) || int::unsigned::b64::is_zero(b_limbs) {
-    return Ok(([0; N], target_scale));
-  }
-  let a_neg = signed && int::signed::b64::is_negative(a_limbs);
-  let a_mag = if a_neg {
-    int::signed::b64::unsigned_abs(a_limbs)
-  } else {
-    *a_limbs
-  };
-  let b_neg = signed && int::signed::b64::is_negative(b_limbs);
-  let b_mag = if b_neg {
-    int::signed::b64::unsigned_abs(b_limbs)
-  } else {
-    *b_limbs
-  };
-  let neg = a_neg ^ b_neg;
-  let shift = target_scale as i64 - a_scale as i64 - b_scale as i64;
-  let mut prod = [0_u64; N2];
-  int::unsigned::b64::multiply_basecase(&mut prod, &a_mag, &b_mag);
-  if shift >= 0 {
-    if high_nonzero_u64::<N, N2>(&prod) {
-      return Err(DynamicDecimalError::OutOfRange);
-    }
-    let low = low_half_u64::<N, N2>(&prod);
-    expand_b64(
-      neg,
-      &low,
-      shift as u64,
-      target_scale as i64,
-      signed,
-      max_digits,
-      max_mag,
-    )
-  } else {
-    let (q2n, lost, half) = cut_b64::<N2>(prod, (-shift) as u64, 2 * max_digits);
-    if high_nonzero_u64::<N, N2>(&q2n) {
-      return Err(DynamicDecimalError::OutOfRange);
-    }
-    let q = low_half_u64::<N, N2>(&q2n);
-    increment_b64(
-      neg,
-      (q, lost, half),
-      mode,
-      signed,
-      max_mag,
-      target_scale as i64,
-    )
-  }
-}
+impl_wide_mul_kernels!(
+  u32,
+  b32,
+  cut_b32,
+  expand_b32,
+  increment_b32,
+  finish_b32,
+  pack_b32,
+  high_nonzero_u32,
+  low_half_u32,
+  product_b32,
+  mul_round_b32_in,
+  mul_round_b32
+);
+impl_wide_mul_kernels!(
+  u64,
+  b64,
+  cut_b64,
+  expand_b64,
+  increment_b64,
+  finish_b64,
+  pack_b64,
+  high_nonzero_u64,
+  low_half_u64,
+  product_b64,
+  mul_round_b64_in,
+  mul_round_b64
+);
 
 macro_rules! impl_native_mul {
   ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(
@@ -474,249 +404,134 @@ macro_rules! impl_native_mul {
   }};
 }
 
+macro_rules! impl_fixed_mul {
+  (
+    $(#[$doc_cfg:meta])* [$($c:tt)*], $kind:ident, $repr:ty, $inline:ty,
+    $limb:ident, $mod:ident
+  ) => {
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      /// Computes the exact product `self * rhs` at `self.scale() + rhs.scale()`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::ScaleOutOfRange`] or [`DynamicDecimalError::OutOfRange`].
+      #[inline]
+      pub $($c)* fn try_mul(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
+        let a = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        let b = row_op!(@as_limbs $kind, $repr, &rhs.coefficient);
+        let (limbs, scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (a_neg, a_mag) = impl_fixed_mul!(@load_small $limb, Self::SIGNED, a, B::U32);
+          let (b_neg, b_mag) = impl_fixed_mul!(@load_small $limb, Self::SIGNED, b, B::U32);
+          let (neg, mag, scale) = row_op!(
+            @try [$($c)*],
+            product_u128(
+              (a_neg, a_mag, self.scale),
+              (b_neg, b_mag, rhs.scale),
+              Self::SIGNED,
+              Self::MAX_SMALL,
+            )
+          );
+          (impl_fixed_mul!(@pack_small $limb, neg, mag), scale)
+        } else {
+          row_op!(
+            @try [$($c)*],
+            impl_fixed_mul!(
+              @product_wide $mod, Self::SIGNED, (a, self.scale), (b, rhs.scale), &Self::MAX_WIDE
+            )
+          )
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), scale))
+      }
+
+      /// Returns `Some(self * rhs)` or `None` if exact multiplication fails.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn checked_mul(&self, rhs: &Self) -> Option<Self> {
+        row_op!(@ok [$($c)*], self.try_mul(rhs))
+      }
+
+      /// Multiplies `self` and `rhs` at full precision and rounds the exact product once to `scale`
+      /// under `mode`.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::OutOfRange`] if the rounded product exceeds `DIGITS`
+      /// coefficient digits.
+      #[inline]
+      pub $($c)* fn mul_round(
+        &self,
+        rhs: &Self,
+        scale: i32,
+        mode: RoundingMode,
+      ) -> Result<Self, DynamicDecimalError> {
+        let a = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        let b = row_op!(@as_limbs $kind, $repr, &rhs.coefficient);
+        let (limbs, out_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (a_neg, a_mag) = impl_fixed_mul!(@load_small $limb, Self::SIGNED, a, B::U32);
+          let (b_neg, b_mag) = impl_fixed_mul!(@load_small $limb, Self::SIGNED, b, B::U32);
+          let (neg, mag, out_scale) = row_op!(
+            @try [$($c)*],
+            mul_round_u128(
+              (a_neg, a_mag, self.scale),
+              (b_neg, b_mag, rhs.scale),
+              scale,
+              mode,
+              Self::SIGNED,
+              Self::DIGITS,
+              Self::MAX_SMALL,
+            )
+          );
+          (impl_fixed_mul!(@pack_small $limb, neg, mag), out_scale)
+        } else {
+          row_op!(
+            @try [$($c)*],
+            impl_fixed_mul!(
+              @mul_round_wide $mod, Self::SIGNED, (a, self.scale), (b, rhs.scale),
+              scale, mode, Self::DIGITS, &Self::MAX_WIDE
+            )
+          )
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), out_scale))
+      }
+    }
+  };
+  (@load_small u32, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u32($signed, $limbs, $bits)
+  };
+  (@load_small u64, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u64($signed, $limbs, $bits)
+  };
+  (@pack_small u32, $neg:expr, $mag:expr) => {
+    pack_u32_small::<N>($neg, $mag)
+  };
+  (@pack_small u64, $neg:expr, $mag:expr) => {
+    pack_u64_small::<N>($neg, $mag)
+  };
+  (@product_wide b32, $signed:expr, $lhs:expr, $rhs:expr, $max:expr) => {
+    product_b32::<N>($signed, $lhs, $rhs, $max)
+  };
+  (@product_wide b64, $signed:expr, $lhs:expr, $rhs:expr, $max:expr) => {
+    product_b64::<N>($signed, $lhs, $rhs, $max)
+  };
+  (@mul_round_wide b32, $signed:expr, $lhs:expr, $rhs:expr, $scale:expr, $mode:expr, $digits:expr, $max:expr) => {
+    mul_round_b32::<N>($signed, $lhs, $rhs, $scale, $mode, $digits, $max)
+  };
+  (@mul_round_wide b64, $signed:expr, $lhs:expr, $rhs:expr, $scale:expr, $mode:expr, $digits:expr, $max:expr) => {
+    mul_round_b64::<N>($signed, $lhs, $rhs, $scale, $mode, $digits, $max)
+  };
+}
+
 macro_rules! impl_array_mul {
-  ($(
-    $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-    $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-  )+) => {$(
-    impl_array_mul!(@row $bound, $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+  ($($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+) => {$(
+    impl_fixed_mul!(
+      [const], inline, $int<B, [$limb; N]>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (
-    @row layout, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal, $cap:ident
-  ) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, [$limb; $n]>>,
-    {
-      impl_array_mul!(@body $sign, $int, $bits, $limb, $tier, $n, $n2);
-    }
-  };
-  (
-    @row cap, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal, $cap:ident
-  ) => {
-    impl<D, B> DynamicDecimal<D, $int<B, [$limb; $n]>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_array_mul!(@body $sign, $int, $bits, $limb, $tier, $n, $n2);
-    }
-  };
-  (
-    @body $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident, $n:literal, $n2:literal
-  ) => {
-    /// Computes the exact product `self * rhs` at `self.scale() + rhs.scale()`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::ScaleOutOfRange`] or [`DynamicDecimalError::OutOfRange`].
-    #[inline]
-    pub const fn try_mul(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-      match impl_array_mul!(
-        @product $tier, $sign, $limb, $bits, $n,
-        self.coefficient.as_limbs(), self.scale, rhs.coefficient.as_limbs(), rhs.scale,
-        Self::MAX_MAG
-      ) {
-        Ok((limbs, scale)) => Ok(Self::from_valid_parts(
-          $int::<B, [$limb; $n]>::from_limbs(limbs),
-          scale,
-        )),
-        Err(err) => Err(err),
-      }
-    }
-
-    /// Returns `Some(self * rhs)` or `None` if exact multiplication fails.
-    #[must_use]
-    #[inline]
-    pub const fn checked_mul(&self, rhs: &Self) -> Option<Self> {
-      match self.try_mul(rhs) {
-        Ok(value) => Some(value),
-        Err(_) => None,
-      }
-    }
-
-    /// Multiplies `self` and `rhs` at full precision and rounds the exact product once to `scale`
-    /// under `mode`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] if the rounded product exceeds `DIGITS`
-    /// coefficient digits.
-    #[inline]
-    pub const fn mul_round(
-      &self,
-      rhs: &Self,
-      scale: i32,
-      mode: RoundingMode,
-    ) -> Result<Self, DynamicDecimalError> {
-      match impl_array_mul!(
-        @mul_round $tier, $sign, $limb, $bits, $n, $n2,
-        self.coefficient.as_limbs(), self.scale, rhs.coefficient.as_limbs(), rhs.scale,
-        scale, mode, Self::DIGITS, Self::MAX_MAG
-      ) {
-        Ok((limbs, out_scale)) => Ok(Self::from_valid_parts(
-          $int::<B, [$limb; $n]>::from_limbs(limbs),
-          out_scale,
-        )),
-        Err(err) => Err(err),
-      }
-    }
-  };
-  (
-    @product small, signed, u32, $bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u32_small($b, $bits);
-    match product_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), true, $max_mag) {
-      Ok((neg, mag, scale)) => Ok((pack_u32_small::<$n>(neg, mag), scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @product small, unsigned, u32, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u32_small($a);
-    let (b_neg, b_mag) = load_unsigned_u32_small($b);
-    match product_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), false, $max_mag) {
-      Ok((neg, mag, scale)) => Ok((pack_u32_small::<$n>(neg, mag), scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @product small, signed, u64, $bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u64_small($b, $bits);
-    match product_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), true, $max_mag) {
-      Ok((neg, mag, scale)) => Ok((pack_u64_small::<$n>(neg, mag), scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @product small, unsigned, u64, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u64_small($a);
-    let (b_neg, b_mag) = load_unsigned_u64_small($b);
-    match product_u128((a_neg, a_mag, $as), (b_neg, b_mag, $bs), false, $max_mag) {
-      Ok((neg, mag, scale)) => Ok((pack_u64_small::<$n>(neg, mag), scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @product wide, $sign:ident, u32, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {
-    product_b32::<$n>(
-      impl_array_mul!(@is_signed $sign),
-      ($a, $as),
-      ($b, $bs),
-      &$max_mag,
-    )
-  };
-  (
-    @product wide, $sign:ident, u64, $_bits:literal, $n:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $max_mag:expr
-  ) => {
-    product_b64::<$n>(
-      impl_array_mul!(@is_signed $sign),
-      ($a, $as),
-      ($b, $bs),
-      &$max_mag,
-    )
-  };
-  (
-    @mul_round small, signed, u32, $bits:literal, $n:literal, $_n2:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u32_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u32_small($b, $bits);
-    match mul_round_u128(
-      (a_neg, a_mag, $as), (b_neg, b_mag, $bs), $scale, $mode, true, $digits, $max_mag,
-    ) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @mul_round small, unsigned, u32, $_bits:literal, $n:literal, $_n2:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u32_small($a);
-    let (b_neg, b_mag) = load_unsigned_u32_small($b);
-    match mul_round_u128(
-      (a_neg, a_mag, $as), (b_neg, b_mag, $bs), $scale, $mode, false, $digits, $max_mag,
-    ) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u32_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @mul_round small, signed, u64, $bits:literal, $n:literal, $_n2:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_signed_u64_small($a, $bits);
-    let (b_neg, b_mag) = load_signed_u64_small($b, $bits);
-    match mul_round_u128(
-      (a_neg, a_mag, $as), (b_neg, b_mag, $bs), $scale, $mode, true, $digits, $max_mag,
-    ) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @mul_round small, unsigned, u64, $_bits:literal, $n:literal, $_n2:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {{
-    let (a_neg, a_mag) = load_unsigned_u64_small($a);
-    let (b_neg, b_mag) = load_unsigned_u64_small($b);
-    match mul_round_u128(
-      (a_neg, a_mag, $as), (b_neg, b_mag, $bs), $scale, $mode, false, $digits, $max_mag,
-    ) {
-      Ok((neg, mag, out_scale)) => Ok((pack_u64_small::<$n>(neg, mag), out_scale)),
-      Err(err) => Err(err),
-    }
-  }};
-  (
-    @mul_round wide, $sign:ident, u32, $_bits:literal, $n:literal, $n2:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {
-    mul_round_b32::<$n, $n2>(
-      impl_array_mul!(@is_signed $sign),
-      ($a, $as),
-      ($b, $bs),
-      $scale,
-      $mode,
-      $digits,
-      &$max_mag,
-    )
-  };
-  (
-    @mul_round wide, $sign:ident, u64, $_bits:literal, $n:literal, $n2:literal,
-    $a:expr, $as:expr, $b:expr, $bs:expr, $scale:expr, $mode:expr, $digits:expr, $max_mag:expr
-  ) => {
-    mul_round_b64::<$n, $n2>(
-      impl_array_mul!(@is_signed $sign),
-      ($a, $as),
-      ($b, $bs),
-      $scale,
-      $mode,
-      $digits,
-      &$max_mag,
-    )
-  };
-  (@is_signed signed) => {
-    true
-  };
-  (@is_signed unsigned) => {
-    false
-  };
 }
 
 #[cfg(any(
@@ -727,113 +542,29 @@ macro_rules! impl_array_mul {
 macro_rules! impl_heap_mul {
   (
     $pointer:ident, [$cfg:meta];
-    $(
-      $bound:ident, $sign:ident, $int:ident, $bits_ty:ident, $bits:literal,
-      $limb:ident, $mod:ident, $tier:ident, $n:literal, $n1:literal, $n2:literal, $cap:ident;
-    )+
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
   ) => {$(
-    impl_heap_mul!(@row $pointer, [$cfg], $bound, $sign, $int, $bits, $limb, $tier, $n, $n2, $cap);
+    impl_fixed_mul!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
   )+};
-  (
-    @row $pointer:ident, [$cfg:meta], layout, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $n2:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      (D, U0): Layout<$int<B, $pointer<[$limb; $n]>>>,
-    {
-      impl_heap_mul!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2);
-    }
-  };
-  (
-    @row $pointer:ident, [$cfg:meta], cap, $sign:ident, $int:ident, $bits:literal,
-    $limb:ident, $tier:ident, $n:literal, $n2:literal, $cap:ident
-  ) => {
-    #[cfg_attr(docsrs, doc(cfg($cfg)))]
-    impl<D, B> DynamicDecimal<D, $int<B, $pointer<[$limb; $n]>>>
-    where
-      B: FillsRepr<[$limb; $n]>,
-      D: Unsigned + Canonical + NonZero + IsLessOrEqual<typenum::consts::$cap, Output = B1>,
-    {
-      impl_heap_mul!(@body $pointer, $sign, $int, $bits, $limb, $tier, $n, $n2);
-    }
-  };
-  (
-    @body $pointer:ident, $sign:ident, $int:ident, $bits:literal, $limb:ident, $tier:ident,
-    $n:literal, $n2:literal
-  ) => {
-    /// Computes the exact product `self * rhs` at `self.scale() + rhs.scale()`, allocating only on
-    /// success.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::ScaleOutOfRange`] or [`DynamicDecimalError::OutOfRange`]
-    /// without allocating.
-    #[inline]
-    pub fn try_mul(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-      let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      let (out, scale) = impl_array_mul!(
-        @product $tier, $sign, $limb, $bits, $n,
-        a, self.scale, b, rhs.scale, Self::MAX_MAG
-      )?;
-      Ok(Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
-        scale,
-      ))
-    }
-
-    /// Returns `Some(self * rhs)` or `None` if exact multiplication fails.
-    #[must_use]
-    #[inline]
-    pub fn checked_mul(&self, rhs: &Self) -> Option<Self> {
-      self.try_mul(rhs).ok()
-    }
-
-    /// Multiplies `self` and `rhs` at full precision and rounds the exact product once to `scale`
-    /// under `mode`, allocating only on success.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DynamicDecimalError::OutOfRange`] without allocating if the rounded product
-    /// exceeds `DIGITS` coefficient digits.
-    #[inline]
-    pub fn mul_round(
-      &self,
-      rhs: &Self,
-      scale: i32,
-      mode: RoundingMode,
-    ) -> Result<Self, DynamicDecimalError> {
-      let a = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&self.coefficient);
-      let b = <$int<B, $pointer<[$limb; $n]>> as ArrayInteger>::as_limbs(&rhs.coefficient);
-      let (out, out_scale) = impl_array_mul!(
-        @mul_round $tier, $sign, $limb, $bits, $n, $n2,
-        a, self.scale, b, rhs.scale, scale, mode, Self::DIGITS, Self::MAX_MAG
-      )?;
-      Ok(Self::from_valid_parts(
-        <$int<B, $pointer<[$limb; $n]>> as FromLimbs>::from_limbs(out),
-        out_scale,
-      ))
-    }
-  };
 }
 
 dynamic_rows!(@natives impl_native_mul);
-dynamic_rows!(@arrays impl_array_mul);
+dynamic_array_shapes!(impl_array_mul);
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_mul, Box, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_mul, Box, [any(feature = "std", feature = "alloc")];);
 #[cfg(any(feature = "std", feature = "alloc"))]
-dynamic_rows!(@arrays_with impl_heap_mul, Rc, [any(feature = "std", feature = "alloc")];);
+dynamic_array_shapes!(impl_heap_mul, Rc, [any(feature = "std", feature = "alloc")];);
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_mul,
+dynamic_array_shapes!(
+  impl_heap_mul,
   Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
 );
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-dynamic_rows!(
-  @arrays_with impl_heap_mul,
+dynamic_array_shapes!(
+  impl_heap_mul,
   TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
 );

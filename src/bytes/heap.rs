@@ -577,7 +577,7 @@ macro_rules! heap_bytes_storage {
       /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
       #[must_use]
       #[inline]
-      pub fn into_option(self) -> Option<Self> {
+      pub fn into_nonzero(self) -> Option<Self> {
         if self.is_zero() { None } else { Some(self) }
       }
 
