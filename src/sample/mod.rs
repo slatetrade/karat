@@ -26,6 +26,8 @@ use crate::{
 #[cfg(any(feature = "proptest", feature = "quickcheck"))]
 use crate::{Decimal, FixedBytes};
 
+pub(crate) mod integer;
+
 /// A source of random choices: the bytes of `arbitrary`, or the random number generator of
 /// `proptest` or `quickcheck`.
 pub(crate) trait Source {
@@ -318,9 +320,9 @@ where
   bytes_generate::<R::Inline>(source, B::U32)
 }
 
-/// Structured boundary kinds for `FixedBytes` and `FixedHash`.
+/// Structured boundary kinds for `FixedBytes`, `FixedHash`, and `FixedBits`.
 #[derive(Clone, Copy)]
-enum BytesEdge {
+pub(super) enum BytesEdge {
   /// All zero bits (`ZERO`).
   Zero,
   /// All active bits set (`!ZERO`).
@@ -339,7 +341,7 @@ enum BytesEdge {
 }
 
 impl BytesEdge {
-  const ALL: [Self; 7] = [
+  pub(super) const ALL: [Self; 7] = [
     Self::Zero,
     Self::AllOnes,
     Self::SingleBit,
@@ -349,7 +351,7 @@ impl BytesEdge {
     Self::TrailingZeroBytes,
   ];
 
-  const fn applies(self, byte_len: usize) -> bool {
+  pub(super) const fn applies(self, byte_len: usize) -> bool {
     match self {
       Self::LeadingZeroBytes | Self::TrailingZeroBytes => byte_len >= 2,
       _ => true,
