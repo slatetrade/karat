@@ -2597,15 +2597,31 @@ macro_rules! heap_storage {
         bits: u32,
         token: Token,
       ) -> Option<Self> {
-        <[L; N] as UintCore>::mul_redc_bits(
-          self.borrow(),
-          rhs.borrow(),
-          modulus.borrow(),
-          inv,
-          bits,
-          token,
-        )
-        .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::mul_redc_bits(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            inv,
+            bits,
+            token,
+          )
+          .map(Box::new);
+        });
+        if !<[L; N]>::montgomery_ready(modulus.borrow(), inv, bits) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::mul_redc_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            (inv, bits),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
@@ -2616,65 +2632,210 @@ macro_rules! heap_storage {
         bits: u32,
         token: Token,
       ) -> Option<Self> {
-        <[L; N] as UintCore>::square_redc_bits(self.borrow(), modulus.borrow(), inv, bits, token)
-          .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::square_redc_bits(
+            self.borrow(),
+            modulus.borrow(),
+            inv,
+            bits,
+            token,
+          )
+          .map(Box::new);
+        });
+        if !<[L; N]>::montgomery_ready(modulus.borrow(), inv, bits) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::square_redc_row_into::<true>(
+            out,
+            self.borrow(),
+            modulus.borrow(),
+            (inv, bits),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as UintCore>::add_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::add_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as UintCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::add_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as UintCore>::sub_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::sub_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as UintCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::sub_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as UintCore>::mul_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::mul_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as UintCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::mul_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as UintCore>::neg_mod(self.borrow(), modulus.borrow(), token).map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::neg_mod(self.borrow(), modulus.borrow(), token)
+            .map(Box::new);
+        });
+        if <[L; N] as UintCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::neg_mod_row_into::<true>(out, self.borrow(), modulus.borrow(), token.place());
+        })
+        .0)
       }
 
       #[inline]
       fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as UintCore>::pow_mod(self.borrow(), exp.borrow(), modulus.borrow(), token)
-          .map(uint)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as UintCore>::pow_mod(
+            self.borrow(),
+            exp.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as UintCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::pow_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            exp.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
-        <[L; N] as UintCore>::inv_mod(self.borrow(), modulus.borrow(), token)
-          .map(|inverse| inverse.map(uint))
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::inv_mod(self.borrow(), modulus.borrow(), token)
+            .map(|inverse| inverse.map(Self::new));
+        });
+        L::inv_mod_at_with::<N, false, _>(
+          self.borrow(),
+          modulus.borrow(),
+          token.place(),
+          || $zero(),
+          |value| $build(L::ZERO, |out| L::write_u128_into(out, value)).0,
+          |limbs| $build(L::ZERO, |out| out[..limbs.len()].copy_from_slice(limbs)).0,
+        )
       }
 
       #[inline]
-      fn abs_diff(&self, rhs: &Self, token: Token) -> Self {
-        uint(<[L; N] as UintCore>::abs_diff(
-          self.borrow(),
-          rhs.borrow(),
-          token,
-        ))
+      fn abs_diff(&self, rhs: &Self, _: Token) -> Self {
+        $build(L::ZERO, |out| <[L; N]>::abs_diff_into(out, self.borrow(), rhs.borrow(), false)).0
       }
 
       #[inline]
       fn gcd(&self, rhs: &Self, token: Token) -> Self {
-        uint(<[L; N] as UintCore>::gcd(self.borrow(), rhs.borrow(), token))
+        if <[L; N] as UintCore>::is_zero(rhs.borrow(), Token::new()) {
+          return heap_storage!(@copy $kind, self.borrow());
+        }
+        if <[L; N] as UintCore>::is_zero(self.borrow(), Token::new()) {
+          return heap_storage!(@copy $kind, rhs.borrow());
+        }
+        heap_storage!(@short_gcd $kind, {
+          return Box::new(<[L; N] as UintCore>::gcd(self.borrow(), rhs.borrow(), token));
+        });
+        $build(L::ZERO, |out| {
+          <[L; N]>::gcd_into_at::<false, true>(out, self.borrow(), rhs.borrow(), token.place());
+        })
+        .0
       }
 
       #[inline]
       fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-        match <[L; N] as UintCore>::checked_lcm_bits(self.borrow(), rhs.borrow(), bits, token) {
-          Some(lcm) => Some(uint(lcm)),
-          None => None,
-        }
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::checked_lcm_bits(
+            self.borrow(), rhs.borrow(), bits, token,
+          )
+          .map(Self::new);
+        });
+        L::checked_lcm_at_with::<N, false, _>(
+          self.borrow(),
+          rhs.borrow(),
+          bits,
+          token.place(),
+          || $zero(),
+          |words| $build(L::ZERO, |out| L::write_words4_into(out, words)).0,
+          |limbs, at| {
+            $build(L::ZERO, |out| {
+              out[at..at + limbs.len()].copy_from_slice(limbs);
+            })
+            .0
+          },
+        )
       }
 
       #[inline]
@@ -2682,9 +2843,19 @@ macro_rules! heap_storage {
         &self,
         rhs: &Self,
         token: Token,
-      ) -> (Self::Inline, Self::Complement, Self::Complement) {
-        let (gcd, x, y) = <[L; N] as UintCore>::extended_gcd(self.borrow(), rhs.borrow(), token);
-        (gcd, int(x), int(y))
+      ) -> (Self, Self::Complement, Self::Complement) {
+        heap_storage!(@short_gcd_triple $kind, {
+          let (gcd, x, y) = <[L; N] as UintCore>::extended_gcd(self.borrow(), rhs.borrow(), token);
+          return (Box::new(gcd), Box::new(x), Box::new(y));
+        });
+        heap_storage!(@triple $kind, $zero, $pointer, |gcd, x, y| {
+          <[L; N]>::extended_gcd_into_at::<false, true>(
+            (gcd, x, y),
+            self.borrow(),
+            rhs.borrow(),
+            token.place(),
+          );
+        })
       }
 
       #[inline]
@@ -2693,10 +2864,25 @@ macro_rules! heap_storage {
       }
 
       #[inline]
-      fn next_power_of_two_bits(&self, bits: u32, token: Token) -> (Self, bool) {
-        let (value, overflow) =
-          <[L; N] as UintCore>::next_power_of_two_bits(self.borrow(), bits, token);
-        (uint(value), overflow)
+      fn next_power_of_two_bits(&self, bits: u32, _: Token) -> (Self, bool) {
+        let exp = <[L; N]>::next_exponent(self.borrow());
+        $build(L::ZERO, |out| {
+          if exp < bits {
+            <[L; N]>::set_bit_assign(out, exp, true, bits, false);
+          }
+          exp >= bits
+        })
+      }
+
+      #[inline]
+      fn checked_next_power_bits(&self, bits: u32, _: Token) -> Option<Self> {
+        let exp = <[L; N]>::next_exponent(self.borrow());
+        if exp >= bits {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::set_bit_assign(out, exp, true, bits, false);
+        }).0)
       }
 
       #[inline]
@@ -2707,7 +2893,21 @@ macro_rules! heap_storage {
         bits: u32,
         token: Token,
       ) -> Option<Self> {
-        <[L; N] as UintCore>::checked_read_digits(digits, big_endian, radix, bits, token).map(uint)
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::checked_read_digits(
+            digits, big_endian, radix, bits, token,
+          )
+          .map(Self::new);
+        });
+        L::checked_read_digits_at_with::<N, Self>(
+          digits,
+          big_endian,
+          radix,
+          bits,
+          token.place(),
+          $zero,
+          heap_storage!(@payload_mut $kind),
+        )
       }
 
       #[inline]
@@ -2718,7 +2918,18 @@ macro_rules! heap_storage {
         bits: u32,
         token: Token,
       ) -> Option<Self> {
-        <[L; N] as UintCore>::read_base(digits, base, be, bits, token).map(uint)
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::read_base(digits, base, be, bits, token).map(Self::new);
+        });
+        L::read_base_at_with::<N, I, Self>(
+          digits,
+          base,
+          be,
+          bits,
+          token.place(),
+          $zero,
+          heap_storage!(@payload_mut $kind),
+        )
       }
 
       #[inline]
@@ -2738,7 +2949,19 @@ macro_rules! heap_storage {
         fill: impl FnOnce(&mut [u8]) -> Result<(), E>,
         token: Token,
       ) -> Result<Self, E> {
-        <[L; N] as UintCore>::try_from_be_bytes_with(bits, fill, token).map(uint)
+        heap_storage!(@short_late {
+          return <[L; N] as UintCore>::try_from_be_bytes_with(bits, fill, token).map(Self::new);
+        });
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        {
+          let mut buf = crate::int::work::WorkBuf::new(vec![0u8; crate::integer::byte_count(bits)]);
+          fill(&mut buf)?;
+          Ok($build(L::ZERO, |out| <[L; N]>::read_bytes_into(out, &buf, true, 0)).0)
+        }
+        #[cfg(not(any(feature = "std", feature = "alloc")))]
+        {
+          <[L; N] as UintCore>::try_from_be_bytes_with(bits, fill, token).map(Self::new)
+        }
       }
 
       #[inline]
@@ -2765,9 +2988,14 @@ macro_rules! heap_storage {
 
       #[inline]
       fn div_rem_u64(&self, divisor: u64, token: Token) -> (Self, u64) {
-        let (quotient, remainder) =
-          <[L; N] as UintCore>::div_rem_u64(self.borrow(), divisor, token);
-        (uint(quotient), remainder)
+        assert!(divisor != 0, "attempt to divide by zero");
+        let value: &[L; N] = self.borrow();
+        let words = <[L; N] as UintCore>::checked_ilog2(value, token)
+          .map_or(0, |top| (top / 64) as usize + 1);
+        $build(L::ZERO, |out| {
+          out.copy_from_slice(value);
+          <[L; N] as UintCore>::take_chunk(out, words, divisor, Token::new()).1
+        })
       }
 
       #[inline]
@@ -2792,22 +3020,54 @@ macro_rules! heap_storage {
       type Magnitude = Self;
       type NonZeroStorage = Self;
       type Inline = [L; N];
-      type ProductWork = <[L; N] as IntCore>::ProductWork;
 
       const HEAP: bool = true;
 
       #[cfg(feature = "parity-scale-codec")]
       const HEAP_BYTES: Option<usize> = <Self as UintCore>::HEAP_BYTES;
 
-      heap_rows!(IntCore, int, $zero);
+      heap_rows!(IntCore, int, $zero, $build, $kind, true);
 
       #[cfg(feature = "async-graphql")]
       #[inline]
       fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
-        <[L; N] as IntCore>::negative_hex(digits, bits, token).map(int)
+        heap_storage!(@short_late {
+          return <[L; N] as IntCore>::negative_hex(digits, bits, token).map(Self::new);
+        });
+        L::negative_hex_at_with::<N, Self>(
+          digits,
+          bits,
+          false,
+          $zero,
+          heap_storage!(@payload_mut $kind),
+        )
       }
 
-      heap_storage!(@writes $kind, IntCore, cast_unsigned_bits, saturating_cast_unsigned_bits);
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn negative_hex_nonzero(
+        digits: &[u8],
+        bits: u32,
+        token: Token,
+      ) -> Result<Self, ParseIntError> {
+        heap_storage!(@short_late {
+          let value = <[L; N] as IntCore>::negative_hex(digits, bits, token)?;
+          if <[L; N] as IntCore>::is_zero(&value, Token::new()) {
+            return Err(crate::int::parse_errors::ZERO);
+          }
+          return Ok(Self::new(value));
+        });
+        L::negative_hex_at_with::<N, Self>(
+          digits,
+          bits,
+          true,
+          $zero,
+          heap_storage!(@payload_mut $kind),
+        )
+      }
+
+      heap_storage!(@writes $kind, IntCore, true);
+      heap_storage!(@casts $kind, $zero, $build, signed);
 
       #[inline]
       fn fmt_pow2(
@@ -2833,13 +3093,28 @@ macro_rules! heap_storage {
 
       #[inline]
       fn signum(&self, token: Token) -> Self {
-        int(<[L; N] as IntCore>::signum(self.borrow(), token))
+        if self.is_negative(token) {
+          $build(L::ONES, |_| ()).0
+        } else if <Self as IntCore>::is_zero(self, Token::new()) {
+          $zero()
+        } else {
+          <Self as IntCore>::one_value(Token::new())
+        }
+      }
+
+      #[inline]
+      fn saturating_neg_bits(&self, bits: u32, _: Token) -> Self {
+        $build(L::ZERO, |out| {
+          if <[L; N]>::add_sub_bits_into::<true, true>(out, None, self.borrow(), false, bits) {
+            <[L; N]>::bound_into(out, bits, true, true);
+          }
+        }).0
       }
 
       // The magnitudes are unsigned storages, which are the pointer too.
       #[inline]
-      fn unsigned_abs(&self, token: Token) -> Self {
-        uint(<[L; N] as IntCore>::unsigned_abs(self.borrow(), token))
+      fn unsigned_abs(&self, _: Token) -> Self {
+        $build(L::ZERO, |out| <[L; N]>::magnitude_into(out, self.borrow())).0
       }
 
       #[inline]
@@ -2847,9 +3122,34 @@ macro_rules! heap_storage {
         &self,
         rhs: &Self::Magnitude,
         bits: u32,
-        token: Token,
-      ) -> (Self::Inline, bool) {
-        <[L; N] as IntCore>::add_unsigned_bits(self.borrow(), rhs.borrow(), bits, token)
+        _: Token,
+      ) -> (Self, bool) {
+        let (value, order) = $build(L::ZERO, |out| {
+          <[L; N]>::mixed_into::<false, true>(Some(out), self.borrow(), rhs.borrow(), bits)
+        });
+        (value, !order.is_eq())
+      }
+
+      #[inline]
+      fn checked_add_unsigned_bits(
+        &self, rhs: &Self::Magnitude, bits: u32, token: Token,
+      ) -> Option<Self> {
+        if <[L; N]>::mixed_into::<false, true>(None, self.borrow(), rhs.borrow(), bits).is_eq() {
+          Some(self.add_unsigned_bits(rhs, bits, token).0)
+        } else {
+          None
+        }
+      }
+
+      #[inline]
+      fn saturating_add_unsigned_bits(&self, rhs: &Self::Magnitude, bits: u32, _: Token) -> Self {
+        $build(L::ZERO, |out| {
+          let order =
+            <[L; N]>::mixed_into::<false, true>(Some(out), self.borrow(), rhs.borrow(), bits);
+          if !order.is_eq() {
+            <[L; N]>::bound_into(out, bits, true, order.is_gt());
+          }
+        }).0
       }
 
       #[inline]
@@ -2857,13 +3157,36 @@ macro_rules! heap_storage {
         &self,
         rhs: &Self::Magnitude,
         bits: u32,
-        token: Token,
-      ) -> (Self::Inline, bool) {
-        <[L; N] as IntCore>::sub_unsigned_bits(self.borrow(), rhs.borrow(), bits, token)
+        _: Token,
+      ) -> (Self, bool) {
+        let (value, order) = $build(L::ZERO, |out| {
+          <[L; N]>::mixed_into::<true, true>(Some(out), self.borrow(), rhs.borrow(), bits)
+        });
+        (value, !order.is_eq())
       }
 
-      // The low half is a magnitude in an allocation of its own, as `unsigned_abs` returns it, and
-      // the high half the array, which the integer of the row wraps.
+      #[inline]
+      fn checked_sub_unsigned_bits(
+        &self, rhs: &Self::Magnitude, bits: u32, token: Token,
+      ) -> Option<Self> {
+        if <[L; N]>::mixed_into::<true, true>(None, self.borrow(), rhs.borrow(), bits).is_eq() {
+          Some(self.sub_unsigned_bits(rhs, bits, token).0)
+        } else {
+          None
+        }
+      }
+
+      #[inline]
+      fn saturating_sub_unsigned_bits(&self, rhs: &Self::Magnitude, bits: u32, _: Token) -> Self {
+        $build(L::ZERO, |out| {
+          let order =
+            <[L; N]>::mixed_into::<true, true>(Some(out), self.borrow(), rhs.borrow(), bits);
+          if !order.is_eq() {
+            <[L; N]>::bound_into(out, bits, true, order.is_gt());
+          }
+        }).0
+      }
+
       #[inline]
       fn carrying_mul_bits(
         &self,
@@ -2871,15 +3194,13 @@ macro_rules! heap_storage {
         carry: &Self,
         bits: u32,
         token: Token,
-      ) -> (Self::Magnitude, Self::Inline) {
-        let (low, high) = <[L; N] as IntCore>::carrying_mul_bits(
-          self.borrow(),
-          rhs.borrow(),
-          carry.borrow(),
-          bits,
-          token,
-        );
-        (uint(low), high)
+      ) -> (Self::Magnitude, Self) {
+        heap_storage!(@pair $kind, $build, |low, high| {
+          <[L; N]>::carry_into_at::<true>(
+            low, high, self.borrow(), rhs.borrow(),
+            (carry.borrow(), None), bits, token.place(),
+          );
+        })
       }
 
       #[inline]
@@ -2890,83 +3211,237 @@ macro_rules! heap_storage {
         add: &Self,
         bits: u32,
         token: Token,
-      ) -> (Self::Magnitude, Self::Inline) {
-        let (low, high) = <[L; N] as IntCore>::carrying_mul_add_bits(
-          self.borrow(),
-          rhs.borrow(),
-          carry.borrow(),
-          add.borrow(),
-          bits,
-          token,
-        );
-        (uint(low), high)
+      ) -> (Self::Magnitude, Self) {
+        heap_storage!(@pair $kind, $build, |low, high| {
+          <[L; N]>::carry_into_at::<true>(
+            low, high, self.borrow(), rhs.borrow(),
+            (carry.borrow(), Some(add.borrow())), bits, token.place(),
+          );
+        })
       }
 
       #[inline]
-      fn abs_diff(&self, rhs: &Self, token: Token) -> Self {
-        uint(<[L; N] as IntCore>::abs_diff(
-          self.borrow(),
-          rhs.borrow(),
-          token,
-        ))
+      fn abs_diff(&self, rhs: &Self, _: Token) -> Self {
+        $build(L::ZERO, |out| <[L; N]>::abs_diff_into(out, self.borrow(), rhs.borrow(), true)).0
       }
 
       #[inline]
       fn gcd(&self, rhs: &Self, token: Token) -> Self {
-        uint(<[L; N] as IntCore>::gcd(self.borrow(), rhs.borrow(), token))
+        heap_storage!(@short_gcd $kind, {
+          return Box::new(<[L; N] as IntCore>::gcd(self.borrow(), rhs.borrow(), token));
+        });
+        if <[L; N] as IntCore>::is_zero(rhs.borrow(), Token::new()) {
+          return <Self as IntCore>::unsigned_abs(self, Token::new());
+        }
+        if <[L; N] as IntCore>::is_zero(self.borrow(), Token::new()) {
+          return <Self as IntCore>::unsigned_abs(rhs, Token::new());
+        }
+        $build(L::ZERO, |out| {
+          <[L; N]>::gcd_into_at::<true, true>(out, self.borrow(), rhs.borrow(), token.place());
+        })
+        .0
       }
 
       #[inline]
       fn checked_lcm_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-        match <[L; N] as IntCore>::checked_lcm_bits(self.borrow(), rhs.borrow(), bits, token) {
-          Some(lcm) => Some(uint(lcm)),
-          None => None,
-        }
+        heap_storage!(@short_late {
+          return <[L; N] as IntCore>::checked_lcm_bits(
+            self.borrow(), rhs.borrow(), bits, token,
+          )
+          .map(Self::new);
+        });
+        L::checked_lcm_at_with::<N, true, _>(
+          self.borrow(),
+          rhs.borrow(),
+          bits,
+          token.place(),
+          || $zero(),
+          |words| $build(L::ZERO, |out| L::write_words4_into(out, words)).0,
+          |limbs, at| {
+            $build(L::ZERO, |out| {
+              out[at..at + limbs.len()].copy_from_slice(limbs);
+            })
+            .0
+          },
+        )
       }
 
       #[inline]
-      fn extended_gcd(
-        &self,
-        rhs: &Self,
-        token: Token,
-      ) -> (Self::Magnitude, Self::Inline, Self::Inline) {
-        let (gcd, x, y) = <[L; N] as IntCore>::extended_gcd(self.borrow(), rhs.borrow(), token);
-        (uint(gcd), x, y)
+      fn extended_gcd(&self, rhs: &Self, token: Token) -> (Self::Magnitude, Self, Self) {
+        heap_storage!(@short_gcd_triple $kind, {
+          let (gcd, x, y) = <[L; N] as IntCore>::extended_gcd(self.borrow(), rhs.borrow(), token);
+          return (Box::new(gcd), Box::new(x), Box::new(y));
+        });
+        heap_storage!(@triple $kind, $zero, $pointer, |gcd, x, y| {
+          <[L; N]>::extended_gcd_into_at::<true, true>(
+            (gcd, x, y),
+            self.borrow(),
+            rhs.borrow(),
+            token.place(),
+          );
+        })
       }
 
       #[inline]
       fn add_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as IntCore>::add_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(int)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as IntCore>::add_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as IntCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::signed_add_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn sub_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as IntCore>::sub_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(int)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as IntCore>::sub_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as IntCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::signed_sub_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn mul_mod(&self, rhs: &Self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as IntCore>::mul_mod(self.borrow(), rhs.borrow(), modulus.borrow(), token)
-          .map(int)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as IntCore>::mul_mod(
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(Box::new);
+        });
+        if <[L; N] as IntCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::signed_mul_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            rhs.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn neg_mod(&self, modulus: &Self, token: Token) -> Option<Self> {
-        <[L; N] as IntCore>::neg_mod(self.borrow(), modulus.borrow(), token).map(int)
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as IntCore>::neg_mod(self.borrow(), modulus.borrow(), token)
+            .map(Box::new);
+        });
+        if <[L; N] as IntCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        Some($build(L::ZERO, |out| {
+          <[L; N]>::signed_neg_mod_row_into::<true>(
+            out,
+            self.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0)
       }
 
       #[inline]
       fn pow_mod(&self, exp: &Self, modulus: &Self, token: Token) -> Option<Option<Self>> {
-        <[L; N] as IntCore>::pow_mod(self.borrow(), exp.borrow(), modulus.borrow(), token)
-          .map(|power| power.map(int))
+        if <[L; N] as IntCore>::is_zero(modulus.borrow(), Token::new()) {
+          return None;
+        }
+        if <[L; N] as IntCore>::is_negative(exp.borrow(), Token::new()) {
+          heap_storage!(@short_late {
+            return <[L; N] as IntCore>::pow_mod(
+              self.borrow(),
+              exp.borrow(),
+              modulus.borrow(),
+              token,
+            )
+            .map(|power| power.map(Self::new));
+          });
+          return L::signed_pow_mod_neg_at_with::<N, _>(
+            self.borrow(),
+            exp.borrow(),
+            modulus.borrow(),
+            token.place(),
+            || $zero(),
+            || <Self as IntCore>::one_value(Token::new()),
+            || $build(L::ZERO, |out| L::signed_mag_minus_one_into(out, modulus.borrow())).0,
+            |value| $build(L::ZERO, |out| L::write_u128_into(out, value)).0,
+            |limbs| $build(L::ZERO, |out| out[..limbs.len()].copy_from_slice(limbs)).0,
+          );
+        }
+        heap_storage!(@short_mod $kind, {
+          return <[L; N] as IntCore>::pow_mod(
+            self.borrow(),
+            exp.borrow(),
+            modulus.borrow(),
+            token,
+          )
+          .map(|power| power.map(Box::new));
+        });
+        Some(Some($build(L::ZERO, |out| {
+          <[L; N]>::signed_pow_mod_nonneg_row_into::<true>(
+            out,
+            self.borrow(),
+            exp.borrow(),
+            modulus.borrow(),
+            token.place(),
+          );
+        })
+        .0))
       }
 
       #[inline]
       fn inv_mod(&self, modulus: &Self, token: Token) -> Option<Option<Self>> {
-        <[L; N] as IntCore>::inv_mod(self.borrow(), modulus.borrow(), token)
-          .map(|inverse| inverse.map(int))
+        heap_storage!(@short_late {
+          return <[L; N] as IntCore>::inv_mod(self.borrow(), modulus.borrow(), token)
+            .map(|inverse| inverse.map(Self::new));
+        });
+        L::inv_mod_at_with::<N, true, _>(
+          self.borrow(),
+          modulus.borrow(),
+          token.place(),
+          || $zero(),
+          |value| $build(L::ZERO, |out| L::write_u128_into(out, value)).0,
+          |limbs| $build(L::ZERO, |out| out[..limbs.len()].copy_from_slice(limbs)).0,
+        )
       }
 
       #[inline]
@@ -2997,39 +3472,238 @@ macro_rules! heap_storage {
 
     heap_storage!(@mutable $kind, $pointer, [$cfg]);
   };
-  // A pointer that holds its value in place stores a value in its allocation, and the casts between
-  // the signs, the saturating ones among them, whose storage is the pointer again, store their
-  // result in the allocation that they consume.
-  (@writes in_place, $core:ident, $($cast:ident),+) => {
+  // A fixed array kernel can provide the staged box itself. Its returned
+  // array replaces the builder's initialized local. Only the result moves,
+  // and the input storage still selects the working-space policy.
+  (@short in_place, $enabled:expr, $body:block) => {
+    if const { $enabled && size_of::<[L; N]>() <= 128 && stages_box::<[L; N]>() } $body
+  };
+  (@short shared, $enabled:expr, $body:block) => {};
+  (@short_late $body:block) => {
+    if const { stages_box::<[L; N]>() } $body
+  };
+  (@short_div_small $body:block) => {
+    if const { size_of::<[L; N]>() <= 64 && stages_box::<[L; N]>() } $body
+  };
+  (@add_sub_fit in_place, $build:ident, $sub:literal, $a:ident, $b:ident) => {
+    L::boxed_add_sub_fit::<N, $sub>($a, $b)
+  };
+  (@add_sub_fit shared, $build:ident, $sub:literal, $a:ident, $b:ident) => {
+    $build(L::ZERO, |out| <[L; N]>::add_sub_fit_into::<$sub>(out, $a, $b)).0
+  };
+  (@neg_fit in_place, $build:ident, $a:ident) => {
+    L::boxed_neg_fit::<N>($a)
+  };
+  (@neg_fit shared, $build:ident, $a:ident) => {
+    $build(L::ZERO, |out| <[L; N]>::neg_fit_into(out, $a)).0
+  };
+  (@payload_mut in_place) => {
+    |ptr: &mut Self| &mut **ptr
+  };
+  (@payload_mut shared) => {
+    |ptr: &mut Self| Self::get_mut(ptr).expect("fresh result is unique")
+  };
+  (@short_div in_place, $body:block) => {
+    if const { stages_box::<[L; N]>() } $body
+  };
+  (@short_div shared, $body:block) => {
+    if const { size_of::<[L; N]>() <= 64 } $body
+  };
+  (@short_div_pair in_place, $body:block) => {
+    if const {
+      size_of::<[L; N]>() <= 128 && size_of::<[L; N]>().saturating_mul(2) <= BOX_INLINE_BYTES
+    } $body
+  };
+  (@short_div_pair shared, $body:block) => {
+    if const { size_of::<[L; N]>() <= 64 } $body
+  };
+  (@div_wrap in_place, $new:ident, $value:expr) => {
+    Box::new($value)
+  };
+  (@div_wrap shared, $new:ident, $value:expr) => {
+    $new($value)
+  };
+  (@from_inline in_place, $build:ident, $value:expr) => {
+    boxed_copy($value)
+  };
+  (@from_inline shared, $build:ident, $value:expr) => {
+    $build(L::ZERO, |out| out.copy_from_slice($value)).0
+  };
+  (@copy in_place, $value:expr) => {
+    boxed_copy($value)
+  };
+  (@copy shared, $value:expr) => {
+    <Self as UintCore>::from_inline($value, Token::new())
+  };
+  (@short_gcd in_place, $body:block) => {
+    if const { size_of::<[L; N]>() <= 64 && stages_box::<[L; N]>() } $body
+  };
+  (@short_gcd shared, $body:block) => {};
+  (@short_mod in_place, $body:block) => {
+    if const { size_of::<[L; N]>() <= 64 && stages_box::<[L; N]>() } $body
+  };
+  (@short_mod shared, $body:block) => {};
+  (@short_gcd_triple in_place, $body:block) => {
+    if const {
+      size_of::<[L; N]>() <= 16 && size_of::<[L; N]>().saturating_mul(3) <= BOX_INLINE_BYTES
+    } $body
+  };
+  (@short_gcd_triple shared, $body:block) => {};
+  (@pair in_place, $build:ident, $($args:tt)*) => {
+    heap_storage!(@both boxed_in_place, $build, $($args)*)
+  };
+  (@pair shared, $build:ident, $($args:tt)*) => {
+    heap_storage!(@both $build, $build, $($args)*)
+  };
+  (@both $outer:ident, $inner:ident, |$lo:ident, $hi:ident| $body:block) => {
+    $outer(L::ZERO, |$lo| $inner(L::ZERO, |$hi| $body).0)
+  };
+  (@triple in_place, $zero:ident, $pointer:ident, |$a:ident, $b:ident, $c:ident| $body:block) => {
+    boxed_triple(|$a, $b, $c| $body)
+  };
+  (@triple shared, $zero:ident, $pointer:ident, |$a:ident, $b:ident, $c:ident| $body:block) => {{
+    let mut a = $zero();
+    let mut b = $zero();
+    let mut c = $zero();
+    {
+      let $a = $pointer::get_mut(&mut a).expect("fresh result is unique");
+      let $b = $pointer::get_mut(&mut b).expect("fresh result is unique");
+      let $c = $pointer::get_mut(&mut c).expect("fresh result is unique");
+      $body
+    }
+    (a, b, c)
+  }};
+
+  // A pointer that holds its value in place stores a value in its allocation, lends it for
+  // in-place updates, and mutates it directly on casts between the signs.
+  (@writes in_place, $core:ident, $signed:literal) => {
     #[inline]
-    fn set_inline(&mut self, value: [L; N], _: Token) {
-      *BorrowMut::<[L; N]>::borrow_mut(self) = value;
+    fn put_bit(&mut self, index: u32, set: bool, bits: u32, _: Token) {
+      <[L; N]>::set_bit_assign(self.borrow_mut(), index, set, bits, $signed);
     }
 
-    $(
-      #[inline]
-      fn $cast(mut self, bits: u32, token: Token) -> Self {
-        let array: &mut [L; N] = self.borrow_mut();
-        *array = <[L; N] as $core>::$cast(*array, bits, token);
-        self
+    #[cfg(feature = "num-traits")]
+    #[inline]
+    fn set_small(&mut self, one: bool, _: Token) {
+      let out: &mut [L; N] = self.borrow_mut();
+      out.fill(L::ZERO);
+      if one {
+        <[L; N]>::set_bit_assign(out, 0, true, 1, false);
       }
-    )+
+    }
+
+    #[inline]
+    fn set_inline(&mut self, value: &[L; N], _: Token) {
+      BorrowMut::<[L; N]>::borrow_mut(self).copy_from_slice(value);
+    }
+
+    #[inline(always)]
+    fn inline_mut(&mut self, _: Token) -> Option<&mut [L; N]> {
+      Some(BorrowMut::<[L; N]>::borrow_mut(self))
+    }
+
+    #[inline(always)]
+    fn update_nonzero<T>(
+      nonzero: &mut Self,
+      body: impl FnOnce(&mut [L; N]) -> T,
+      _: Token,
+    ) -> Option<T> {
+      Some(body(BorrowMut::<[L; N]>::borrow_mut(nonzero)))
+    }
   };
   // A shared pointer never writes the array that it holds, which other owners may read: a value
-  // replaces the pointer with a new allocation, and so does the result of each cast.
-  (@writes shared, $core:ident, $($cast:ident),+) => {
+  // replaces the pointer with a new allocation, and `update` refuses in-place mutation.
+  (@writes shared, $core:ident, $signed:literal) => {
     #[inline]
-    fn set_inline(&mut self, value: [L; N], _: Token) {
-      *self = Self::new(value);
+    fn set_inline(&mut self, value: &[L; N], token: Token) {
+      *self = <Self as $core>::from_inline(value, token);
     }
 
-    $(
-      #[inline]
-      fn $cast(self, bits: u32, token: Token) -> Self {
-        let array: &[L; N] = self.borrow();
-        Self::new(<[L; N] as $core>::$cast(*array, bits, token))
+    #[inline(always)]
+    fn inline_mut(&mut self, _: Token) -> Option<&mut [L; N]> {
+      None
+    }
+
+    #[inline(always)]
+    fn update_nonzero<T>(
+      _: &mut Self,
+      _: impl FnOnce(&mut [L; N]) -> T,
+      _: Token,
+    ) -> Option<T> {
+      None
+    }
+  };
+  (@casts in_place, $_zero:ident, $_build:ident, unsigned) => {
+    #[inline]
+    fn cast_signed_bits(mut self, bits: u32, _: Token) -> Self {
+      <[L; N]>::extend_assign(self.borrow_mut(), bits, true);
+      self
+    }
+
+    #[inline]
+    fn saturating_cast_signed_bits(mut self, bits: u32, token: Token) -> Self {
+      if bits > 0 && <[L; N] as UintCore>::bit(self.borrow(), bits - 1, bits, token) {
+        <[L; N]>::bound_into(self.borrow_mut(), bits, true, true);
       }
-    )+
+      self
+    }
+  };
+  (@casts shared, $_zero:ident, $build:ident, unsigned) => {
+    #[inline]
+    fn cast_signed_bits(self, bits: u32, _: Token) -> Self {
+      let array: &[L; N] = self.borrow();
+      $build(L::ZERO, |out| {
+        out.copy_from_slice(array);
+        <[L; N]>::extend_assign(out, bits, true);
+      })
+      .0
+    }
+
+    #[inline]
+    fn saturating_cast_signed_bits(self, bits: u32, token: Token) -> Self {
+      let array: &[L; N] = self.borrow();
+      if bits > 0 && <[L; N] as UintCore>::bit(array, bits - 1, bits, token) {
+        $build(L::ZERO, |out| <[L; N]>::bound_into(out, bits, true, true)).0
+      } else {
+        $build(L::ZERO, |out| out.copy_from_slice(array)).0
+      }
+    }
+  };
+  (@casts in_place, $_zero:ident, $_build:ident, signed) => {
+    #[inline]
+    fn cast_unsigned_bits(mut self, bits: u32, _: Token) -> Self {
+      <[L; N]>::extend_assign(self.borrow_mut(), bits, false);
+      self
+    }
+
+    #[inline]
+    fn saturating_cast_unsigned_bits(mut self, _: u32, token: Token) -> Self {
+      if <[L; N] as IntCore>::is_negative(self.borrow(), token) {
+        BorrowMut::<[L; N]>::borrow_mut(&mut self).fill(L::ZERO);
+      }
+      self
+    }
+  };
+  (@casts shared, $zero:ident, $build:ident, signed) => {
+    #[inline]
+    fn cast_unsigned_bits(self, bits: u32, _: Token) -> Self {
+      let array: &[L; N] = self.borrow();
+      $build(L::ZERO, |out| {
+        out.copy_from_slice(array);
+        <[L; N]>::extend_assign(out, bits, false);
+      })
+      .0
+    }
+
+    #[inline]
+    fn saturating_cast_unsigned_bits(self, _: u32, token: Token) -> Self {
+      let array: &[L; N] = self.borrow();
+      if <[L; N] as IntCore>::is_negative(array, token) {
+        $zero()
+      } else {
+        $build(L::ZERO, |out| out.copy_from_slice(array)).0
+      }
+    }
   };
   (@mutable in_place, $pointer:ident, [$cfg:meta]) => {
     impl<L: ArrayLimb, const N: usize> MutableRepr for $pointer<[L; N]>
@@ -3050,12 +3724,266 @@ macro_rules! heap_storage {
     impl<L: ArrayLimb, const N: usize> IntReprMut for $pointer<[L; N]> where [L; N]: ArrayRepr {}
   };
   (@mutable shared, $pointer:ident, [$cfg:meta]) => {};
+  (@folds in_place, $core:ident, $zero:ident, $build:ident, $signed:literal) => {
+    #[inline]
+    #[track_caller]
+    fn sum_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self {
+      let Some(mut first) = iter.next() else {
+        return $zero();
+      };
+      let acc: &mut [L; N] = BorrowMut::<[L; N]>::borrow_mut(&mut first);
+      for value in iter {
+        L::sum_assign_step::<N, $signed>(
+          acc,
+          <Self as Borrow<[L; N]>>::borrow(&value),
+          bits,
+          mode,
+        );
+        drop(value);
+      }
+      first
+    }
+
+    #[inline]
+    #[track_caller]
+    fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return $zero();
+      };
+      if const { stages_box::<[L; N]>() } {
+        let mut acc: [L; N] = *<Self as Borrow<[L; N]>>::borrow(first);
+        for value in iter {
+          L::sum_assign_step::<N, $signed>(
+            &mut acc,
+            <Self as Borrow<[L; N]>>::borrow(value),
+            bits,
+            mode,
+          );
+        }
+        return Box::new(acc);
+      }
+      let mut pending = PendingLimbs::new(
+        boxed_copy(<Self as Borrow<[L; N]>>::borrow(first)),
+        heap_storage!(@payload_mut in_place),
+      );
+      for value in iter {
+        L::sum_assign_step::<N, $signed>(
+          pending.limbs_mut(),
+          <Self as Borrow<[L; N]>>::borrow(value),
+          bits,
+          mode,
+        );
+      }
+      pending.commit()
+    }
+
+    #[inline]
+    #[track_caller]
+    fn product_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self {
+      let Some(mut first) = iter.next() else {
+        return <Self as $core>::one_value(token);
+      };
+      L::product_fold_owned_at::<N, $signed, _, _>(
+        BorrowMut::<[L; N]>::borrow_mut(&mut first),
+        iter,
+        bits,
+        mode,
+        token.place(),
+      );
+      first
+    }
+
+    #[inline]
+    #[track_caller]
+    fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      if const { size_of::<[L; N]>() <= LINEAR_INLINE_BYTES } {
+        let Some(first) = iter.next() else {
+          return <Self as $core>::one_value(Token::new());
+        };
+        let mut acc: [L; N] = *<Self as Borrow<[L; N]>>::borrow(first);
+        let heap = token.place().is_heap();
+        for value in iter {
+          <[L; N] as $core>::mul_assign_bits(
+            &mut acc,
+            <Self as Borrow<[L; N]>>::borrow(value),
+            bits,
+            mode,
+            Token::with_heap(heap),
+          );
+        }
+        return Box::new(acc);
+      }
+      L::product_fold_at_with::<N, $signed, _, _, Self>(
+        iter.map(|v: &'a Self| <Self as Borrow<[L; N]>>::borrow(v)),
+        bits,
+        mode,
+        token.place(),
+        || <Self as $core>::one_value(Token::new()),
+        $zero,
+        heap_storage!(@payload_mut in_place),
+      )
+    }
+  };
+  (@folds shared, $core:ident, $zero:ident, $build:ident, $signed:literal) => {
+    #[inline]
+    #[track_caller]
+    fn sum_owned_bits<I: Iterator<Item = Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self {
+      let Some(first) = iter.next() else {
+        return $zero();
+      };
+      if const { stages_box::<[L; N]>() } {
+        let mut acc: [L; N] = *<Self as Borrow<[L; N]>>::borrow(&first);
+        drop(first);
+        for value in iter {
+          L::sum_assign_step::<N, $signed>(
+            &mut acc,
+            <Self as Borrow<[L; N]>>::borrow(&value),
+            bits,
+            mode,
+          );
+          drop(value);
+        }
+        return $build(L::ZERO, |out| out.copy_from_slice(&acc)).0;
+      }
+      let first_limbs: &[L; N] = <Self as Borrow<[L; N]>>::borrow(&first);
+      let mut pending = PendingLimbs::new(
+        $build(L::ZERO, |out| out.copy_from_slice(first_limbs)).0,
+        heap_storage!(@payload_mut shared),
+      );
+      drop(first);
+      for value in iter {
+        L::sum_assign_step::<N, $signed>(
+          pending.limbs_mut(),
+          <Self as Borrow<[L; N]>>::borrow(&value),
+          bits,
+          mode,
+        );
+        drop(value);
+      }
+      pending.commit()
+    }
+
+    #[inline]
+    #[track_caller]
+    fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      mut iter: I,
+      bits: u32,
+      mode: AssignMode,
+      _: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      let Some(first) = iter.next() else {
+        return $zero();
+      };
+      if const { stages_box::<[L; N]>() } {
+        let mut acc: [L; N] = *<Self as Borrow<[L; N]>>::borrow(first);
+        for value in iter {
+          L::sum_assign_step::<N, $signed>(
+            &mut acc,
+            <Self as Borrow<[L; N]>>::borrow(value),
+            bits,
+            mode,
+          );
+        }
+        return $build(L::ZERO, |out| out.copy_from_slice(&acc)).0;
+      }
+      let first_limbs: &[L; N] = <Self as Borrow<[L; N]>>::borrow(first);
+      let mut pending = PendingLimbs::new(
+        $build(L::ZERO, |out| out.copy_from_slice(first_limbs)).0,
+        heap_storage!(@payload_mut shared),
+      );
+      for value in iter {
+        L::sum_assign_step::<N, $signed>(
+          pending.limbs_mut(),
+          <Self as Borrow<[L; N]>>::borrow(value),
+          bits,
+          mode,
+        );
+      }
+      pending.commit()
+    }
+
+    #[inline]
+    #[track_caller]
+    fn product_owned_bits<I: Iterator<Item = Self>>(
+      iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self {
+      L::product_fold_at_with::<N, $signed, _, _, Self>(
+        iter,
+        bits,
+        mode,
+        token.place(),
+        || <Self as $core>::one_value(Token::new()),
+        $zero,
+        heap_storage!(@payload_mut shared),
+      )
+    }
+
+    #[inline]
+    #[track_caller]
+    fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+      iter: I,
+      bits: u32,
+      mode: AssignMode,
+      token: Token,
+    ) -> Self
+    where
+      Self: 'a,
+    {
+      L::product_fold_at_with::<N, $signed, _, _, Self>(
+        iter.map(|v: &'a Self| <Self as Borrow<[L; N]>>::borrow(v)),
+        bits,
+        mode,
+        token.place(),
+        || <Self as $core>::one_value(Token::new()),
+        $zero,
+        heap_storage!(@payload_mut shared),
+      )
+    }
+  };
 }
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 heap_storage!(
   Box,
   boxed_zero,
+  boxed_build,
   in_place,
   [any(feature = "std", feature = "alloc")]
 );
@@ -3063,6 +3991,7 @@ heap_storage!(
 heap_storage!(
   Rc,
   rc_zero,
+  rc_build,
   shared,
   [any(feature = "std", feature = "alloc")]
 );
@@ -3070,6 +3999,7 @@ heap_storage!(
 heap_storage!(
   Arc,
   arc_zero,
+  arc_build,
   shared,
   [all(
     any(feature = "std", feature = "alloc"),
@@ -3080,6 +4010,7 @@ heap_storage!(
 heap_storage!(
   TriompheArc,
   triomphe_zero,
+  triomphe_build,
   shared,
   [all(feature = "triomphe", target_has_atomic = "ptr")]
 );
