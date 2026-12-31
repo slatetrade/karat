@@ -11,8 +11,8 @@ use core::{
 
 use super::{
   ConstDecimalOne, ConstFixedDecimal, ConvertError, ConvertTo, DecimalAssign, DecimalFloat,
-  DecimalOne, DivRound, DivideError, ExactMul, FixedDecimal, ParseError, QuantizeError,
-  SignedFixedDecimal, UnsignedFixedDecimal, WidenTo, float, format, ops::overflow,
+  DecimalOne, DivRound, DivideError, FixedDecimal, ParseError, QuantizeError, SignedFixedDecimal,
+  UnsignedFixedDecimal, WidenTo, WideningMul, float, format, ops::overflow,
 };
 use crate::{
   BinaryFloat, FloatSource, FromFloatError,
@@ -102,7 +102,7 @@ mod tests;
 /// Every decimal trait of this crate is implemented for `Scaled<D>` once, for every decimal `D`
 /// that implements it: [`FixedDecimal`], [`DecimalAssign`], [`ConstFixedDecimal`],
 /// [`SignedFixedDecimal`], [`UnsignedFixedDecimal`], [`DecimalOne`], [`ConstDecimalOne`] and
-/// [`DecimalFloat`], and between `Scaled` types [`ExactMul`], [`WidenTo`], [`ConvertTo`] and
+/// [`DecimalFloat`], and between `Scaled` types [`WideningMul`], [`WidenTo`], [`ConvertTo`] and
 /// [`DivRound`]. Generic code bounded by them takes a `Scaled` and a bare decimal alike. The
 /// operators `+`, `-`, `+=` and `-=` and [`Sum`](core::iter::Sum) are implemented as for a decimal,
 /// and panic where `checked_add` and `checked_sub` return `None`; the methods of a `Scaled` are
@@ -135,8 +135,8 @@ mod tests;
 /// - negation and [`abs`](SignedFixedDecimal::abs) keep the scale;
 /// - [`round_from_f64`](DecimalFloat::round_from_f64), its `f32` form and
 ///   [`round_from_float`](DecimalFloat::round_from_float) take the fraction digits of the type, and
-///   [`from_f64_shortest`](DecimalFloat::from_f64_shortest), its `f32` form and
-///   [`from_float_shortest`](DecimalFloat::from_float_shortest) the fraction digits of the shortest
+///   [`shortest_from_f64`](DecimalFloat::shortest_from_f64), its `f32` form and
+///   [`shortest_from_float`](DecimalFloat::shortest_from_float) the fraction digits of the shortest
 ///   text, at most those of the type, so that `0.5` has scale 1;
 /// - zero, the limits, one and a value made by [`from_repr`](FixedDecimal::from_repr) have scale
 ///   0, and `Scaled::new` gives a coefficient another scale.
@@ -150,7 +150,7 @@ mod tests;
 /// ```
 /// use karat::{
 ///   Decimal, Scaled,
-///   traits::{ExactMul, FixedDecimal},
+///   traits::{WideningMul, FixedDecimal},
 ///   typenum::{U8, U10, U12},
 /// };
 ///
@@ -169,7 +169,7 @@ mod tests;
 ///
 /// // A product takes the sum of the scales.
 /// let quantity: Quantity = "0.0015".parse()?;
-/// assert_eq!(prices[0].exact_mul(&quantity).to_string(), "96.37575");
+/// assert_eq!(prices[0].widening_mul(&quantity).to_string(), "96.37575");
 ///
 /// // Code generic over the decimal names the bound of the `Scaled`.
 /// fn doubled<D>(value: D, scale: u16) -> Option<Scaled<D>>
@@ -357,7 +357,7 @@ where
   /// rounded or truncated.
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     // The coefficient of the inline twin, which is a copy: the decimal is not cloned.
-    let coeff = self.value.to_inline().repr().twin(Token::new());
+    let coeff = self.value.to_inline().into_repr().twin(Token::new());
     let mut buf = DigitBuf::<<<D::Inline as FixedDecimal>::Repr as Storage>::Inline>::default();
     let start = coeff.write_digits(&mut buf, Token::new());
     let scale = usize::from(self.scale);
@@ -423,8 +423,14 @@ where
 
   /// Returns the coefficient of the decimal, which does not depend on the scale.
   #[inline]
-  fn repr(self) -> D::Repr {
-    self.value.repr()
+  fn into_repr(self) -> D::Repr {
+    self.value.into_repr()
+  }
+
+  /// Returns the coefficient of the decimal by reference, which does not depend on the scale.
+  #[inline]
+  fn as_repr(&self) -> &D::Repr {
+    self.value().as_repr()
   }
 
   /// Creates a value from its coefficient with scale 0, or returns `None` if the coefficient is
@@ -432,6 +438,21 @@ where
   #[inline]
   fn from_repr(repr: D::Repr) -> Option<Self> {
     D::from_repr(repr).map(Self::from)
+  }
+
+  /// Fills the whole of `buf` with the coefficient of the decimal, least significant byte first,
+  /// ignoring the scale; or returns `None`, and leaves `buf` unchanged, if the coefficient does
+  /// not fit in `buf.len()` bytes.
+  #[inline]
+  fn checked_copy_coefficient_le(&self, buf: &mut [u8]) -> Option<()> {
+    self.value.checked_copy_coefficient_le(buf)
+  }
+
+  /// Creates a value with scale 0 from the integer coefficient in `bytes`, least significant byte
+  /// first, or returns `None` if it is outside the range of `D`.
+  #[inline]
+  fn checked_from_coefficient_le(bytes: &[u8]) -> Option<Self> {
+    D::checked_from_coefficient_le(bytes).map(Self::from)
   }
 
   /// Returns zero with scale 0.
@@ -920,10 +941,10 @@ where
   /// the fraction digits of the text as its scale, at most those of `D`: `0.5` has scale 1 and
   /// `1e21` scale 0, `1.9999` into two fraction digits is `2.00` with scale 2, and `-0.0` is zero
   /// with scale 0.
-  fn from_f64_shortest(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
+  fn shortest_from_f64(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
     // `D` reports NaN and the infinities first: only a finite float has a text to take the scale
     // from.
-    let decimal = D::from_f64_shortest(value, mode)?;
+    let decimal = D::shortest_from_f64(value, mode)?;
     Ok(Self::new(
       decimal,
       text_scale::<Self>(float::shortest(value).1),
@@ -932,10 +953,10 @@ where
 
   /// Converts the decimal that the shortest text of `value` names as `D` does. The result takes
   /// the fraction digits of the text of the `f32` as its scale, at most those of `D`.
-  fn from_f32_shortest(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
+  fn shortest_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
     // `D` reports NaN and the infinities first: only a finite float has a text to take the scale
     // from.
-    let decimal = D::from_f32_shortest(value, mode)?;
+    let decimal = D::shortest_from_f32(value, mode)?;
     Ok(Self::new(
       decimal,
       text_scale::<Self>(float::shortest(value).1),
@@ -946,13 +967,13 @@ where
   /// the fraction digits of the text of `value`'s own format as its scale, at most those of `D`:
   /// `f16` `0x2e66` gives `0.1` with scale 1, `65504` gives `65500` with scale 0, and `-0` is zero
   /// with scale 0.
-  fn from_float_shortest<S: BinaryFloat>(
+  fn shortest_from_float<S: BinaryFloat>(
     value: S,
     mode: RoundingMode,
   ) -> Result<Self, FromFloatError> {
     // `D` reports NaN and the infinities first: only a finite float has a text to take the scale
     // from.
-    let decimal = D::from_float_shortest(value, mode)?;
+    let decimal = D::shortest_from_float(value, mode)?;
     Ok(Self::new(
       decimal,
       text_scale::<Self>(value.shortest(Token::new()).exponent),
@@ -964,21 +985,21 @@ where
 // anything but a decimal of this crate, such as a `Scaled<Scaled<D>>`, has none of the traits
 // between decimal types. Bounds on the inner decimals alone would hold one level further out too,
 // because each `Scaled<D>` relates as its `D` does.
-impl<D, D2> ExactMul<Scaled<D2>> for Scaled<D>
+impl<D, D2> WideningMul<Scaled<D2>> for Scaled<D>
 where
-  D: ExactMul<D2>,
+  D: WideningMul<D2>,
   Self: FixedDecimal,
   Scaled<D2>: FixedDecimal,
-  Scaled<<D as ExactMul<D2>>::Output>: FixedDecimal,
+  Scaled<<D as WideningMul<D2>>::Output>: FixedDecimal,
 {
-  type Output = Scaled<<D as ExactMul<D2>>::Output>;
+  type Output = Scaled<<D as WideningMul<D2>>::Output>;
 
   /// Multiplies exactly. The product takes the sum of the two scales, saturating at 65535; its
   /// value is never rounded.
   #[inline]
-  fn exact_mul(&self, rhs: &Scaled<D2>) -> Self::Output {
+  fn widening_mul(&self, rhs: &Scaled<D2>) -> Self::Output {
     Scaled::new(
-      self.value.exact_mul(&rhs.value),
+      self.value.widening_mul(&rhs.value),
       self.scale.saturating_add(rhs.scale),
     )
   }

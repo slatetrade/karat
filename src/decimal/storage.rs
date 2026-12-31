@@ -161,13 +161,28 @@ macro_rules! storage_decimal {
       }
 
       #[inline]
-      fn repr(self) -> $repr {
-        Self::repr(self)
+      fn into_repr(self) -> $repr {
+        Self::into_repr(self)
+      }
+
+      #[inline]
+      fn as_repr(&self) -> &$repr {
+        Self::as_repr(self)
       }
 
       #[inline]
       fn from_repr(repr: $repr) -> Option<Self> {
         Self::from_repr(repr)
+      }
+
+      #[inline]
+      fn checked_copy_coefficient_le(&self, buf: &mut [u8]) -> Option<()> {
+        super::traits::checked_copy_coefficient_le(self, buf)
+      }
+
+      #[inline]
+      fn checked_from_coefficient_le(bytes: &[u8]) -> Option<Self> {
+        super::traits::checked_from_coefficient_le(bytes)
       }
 
       #[inline]
@@ -355,21 +370,21 @@ macro_rules! storage_decimal {
       }
 
       #[inline]
-      fn from_f64_shortest(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
-        Self::from_f64_shortest(value, mode)
+      fn shortest_from_f64(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError> {
+        Self::shortest_from_f64(value, mode)
       }
 
       #[inline]
-      fn from_f32_shortest(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
-        Self::from_f32_shortest(value, mode)
+      fn shortest_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError> {
+        Self::shortest_from_f32(value, mode)
       }
 
       #[inline]
-      fn from_float_shortest<S: BinaryFloat>(
+      fn shortest_from_float<S: BinaryFloat>(
         value: S,
         mode: RoundingMode,
       ) -> Result<Self, FromFloatError> {
-        Self::from_float_shortest(value, mode)
+        Self::shortest_from_float(value, mode)
       }
     }
 
@@ -485,7 +500,7 @@ macro_rules! storage_decimal {
       /// `c / 10^Fraction`.
       #[must_use]
       #[inline]
-      pub const fn repr(self) -> $repr {
+      pub const fn into_repr(self) -> $repr {
         self.repr
       }
 
@@ -677,8 +692,8 @@ macro_rules! storage_decimal {
         if !int::$repr::is_positive($($by)* step.repr) {
           return Err(QuantizeError::InvalidStep);
         }
-        let (_, remainder, away) =
-          int::$repr::round_div($($by)* self.repr, $($by)* step.repr, mode);
+        let (remainder, away) =
+          int::$repr::rounded_remainder($($by)* self.repr, $($by)* step.repr, mode);
         // The remainder has the sign of `self` and a smaller magnitude, so the multiple toward
         // zero, `self - remainder`, exists and is in range. Only the step away from zero can leave
         // the storage or the decimal range.
@@ -712,8 +727,7 @@ macro_rules! storage_decimal {
         }
         // A coefficient is never `MIN`, so the division does not overflow, even for a step of
         // `-1`.
-        let (_, remainder) = int::$repr::div_rem($($by)* self.repr, $($by)* step.repr);
-        int::$repr::is_zero($($by)* remainder)
+        int::$repr::divides_evenly($($by)* self.repr, $($by)* step.repr)
       }
 
       /// Returns `-self`. Never fails, because the range is symmetric.
@@ -879,7 +893,7 @@ macro_rules! storage_decimal {
       /// `c / 10^Fraction`.
       #[must_use]
       #[inline]
-      pub const fn repr(self) -> $repr {
+      pub const fn into_repr(self) -> $repr {
         self.repr
       }
 
@@ -1066,8 +1080,8 @@ macro_rules! storage_decimal {
         if !int::$repr::is_positive($($by)* step.repr) {
           return Err(QuantizeError::InvalidStep);
         }
-        let (_, remainder, away) =
-          int::$repr::round_div($($by)* self.repr, $($by)* step.repr, mode);
+        let (remainder, away) =
+          int::$repr::rounded_remainder($($by)* self.repr, $($by)* step.repr, mode);
         // The remainder is at most `self`, so the multiple below, `self - remainder`, exists and is
         // in range. Only the step up can leave the storage or the decimal range.
         let rounded = match int::$repr::checked_sub($($by)* self.repr, $($by)* remainder) {
@@ -1091,8 +1105,7 @@ macro_rules! storage_decimal {
         if int::$repr::is_zero($($by)* step.repr) {
           return int::$repr::is_zero($($by)* self.repr);
         }
-        let (_, remainder) = int::$repr::div_rem($($by)* self.repr, $($by)* step.repr);
-        int::$repr::is_zero($($by)* remainder)
+        int::$repr::divides_evenly($($by)* self.repr, $($by)* step.repr)
       }
 
       /// The magnitude of the coefficient in the scratch of the conversions with a float of any
@@ -1173,7 +1186,8 @@ macro_rules! storage_decimal {
         // Both values have `Fraction` digits, so the remainder of the coefficients is that of the
         // values. A coefficient is never the `MIN` of a signed storage, so the division does not
         // overflow, even for a divisor of `-1`.
-        let (_, remainder) = int::$repr::div_rem($($by)* self.repr, $($by)* rhs.repr);
+        let (remainder, _) =
+          int::$repr::rounded_remainder($($by)* self.repr, $($by)* rhs.repr, RoundingMode::Down);
         Some(Self::from_coeff(remainder))
       }
 
@@ -1375,8 +1389,8 @@ macro_rules! storage_decimal {
           return Ok(*self);
         }
         let place = len - digits.get();
-        let (rounded, _, _) =
-          int::$repr::round_div($($by)* self.repr, $($by)* int::$repr::pow10(place), mode);
+        let rounded =
+          int::$repr::rounded_quotient($($by)* self.repr, $($by)* int::$repr::pow10(place), mode);
         // The product is at most `10^(Integral + Fraction)` in magnitude, which the storage holds:
         // only the range of the type rejects a carry.
         let coeff = int::$repr::mul_pow10($($by)* rounded, place);
@@ -1506,7 +1520,7 @@ macro_rules! storage_decimal {
 
       /// Converts the exact binary value of `value`, rounded once with `mode` to the fraction
       /// digits of the type. `-0.0` converts to zero, and a negative value that rounds to zero
-      /// converts to zero. [`from_f64_shortest`](Self::from_f64_shortest) reads the shortest text
+      /// converts to zero. [`shortest_from_f64`](Self::shortest_from_f64) reads the shortest text
       /// of the float instead.
       ///
       /// For interchange and display, not for arithmetic that must be exact.
@@ -1565,10 +1579,10 @@ macro_rules! storage_decimal {
 
   // A native coefficient compares with an integer literal, a wide one through its text.
   (@coeff native $coeff:literal) => {
-    concat!(".repr(), ", $coeff)
+    concat!(".into_repr(), ", $coeff)
   };
   (@coeff wide $coeff:literal) => {
-    concat!(".repr().to_string(), \"", $coeff, "\"")
+    concat!(".into_repr().to_string(), \"", $coeff, "\"")
   };
 
   // The limbs of a coefficient, which the float module reads: a native coefficient converts to

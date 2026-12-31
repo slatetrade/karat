@@ -1586,43 +1586,43 @@ where
   /// Returns `pi` rounded to `D` under `P::MODE`, or `None` if it does not fit in `D`.
   #[must_use]
   #[inline]
-  pub fn try_pi() -> Option<Self> {
-    D::try_pi(P::MODE).map(Self::new)
+  pub fn checked_pi() -> Option<Self> {
+    D::checked_pi(P::MODE).map(Self::new)
   }
 
   /// Returns `tau = 2 * pi` rounded to `D` under `P::MODE`, or `None` if it does not fit in `D`.
   #[must_use]
   #[inline]
-  pub fn try_tau() -> Option<Self> {
-    D::try_tau(P::MODE).map(Self::new)
+  pub fn checked_tau() -> Option<Self> {
+    D::checked_tau(P::MODE).map(Self::new)
   }
 
   /// Returns Euler's number `e` rounded to `D` under `P::MODE`, or `None` if it does not fit in
   /// `D`.
   #[must_use]
   #[inline]
-  pub fn try_e() -> Option<Self> {
-    D::try_e(P::MODE).map(Self::new)
+  pub fn checked_e() -> Option<Self> {
+    D::checked_e(P::MODE).map(Self::new)
   }
 
   /// Returns `ln(2)` rounded to `D` under `P::MODE`, or `None` if it does not fit in `D`.
   #[must_use]
   #[inline]
-  pub fn try_ln2() -> Option<Self> {
-    D::try_ln2(P::MODE).map(Self::new)
+  pub fn checked_ln2() -> Option<Self> {
+    D::checked_ln2(P::MODE).map(Self::new)
   }
 
   /// Returns `ln(10)` rounded to `D` under `P::MODE`, or `None` if it does not fit in `D`.
   #[must_use]
   #[inline]
-  pub fn try_ln10() -> Option<Self> {
-    D::try_ln10(P::MODE).map(Self::new)
+  pub fn checked_ln10() -> Option<Self> {
+    D::checked_ln10(P::MODE).map(Self::new)
   }
 
   /// Returns `sqrt(2)` rounded to `D` under `P::MODE`, or `None` if it does not fit in `D`.
   #[must_use]
   #[inline]
-  pub fn try_sqrt2() -> Option<Self> {
-    D::try_sqrt2(P::MODE).map(Self::new)
+  pub fn checked_sqrt2() -> Option<Self> {
+    D::checked_sqrt2(P::MODE).map(Self::new)
   }
 }

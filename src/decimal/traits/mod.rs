@@ -3,8 +3,8 @@
 //! The traits on one decimal type form two layers. The general layer, [`FixedDecimal`], the sign
 //! traits and [`DecimalOne`], requires `Clone` but not `Copy`, and has zero, the limits and one as
 //! the functions `zero`, `max_value`, `min_value` and `one`. Over an inline storage they return the
-//! inherent constants `ZERO`, `MAX`, `MIN` and `ONE`, and the other items mirror inherent items of
-//! the same names, which concrete types reach without the trait. The const layer,
+//! inherent constants `ZERO`, `MAX`, `MIN` and `ONE`. The arithmetic mirrors inherent methods.
+//! The coefficient byte methods belong to [`FixedDecimal`] on every storage. The const layer,
 //! [`ConstFixedDecimal`] and [`ConstDecimalOne`], adds `Copy` and the constants themselves, which
 //! are the inherent constants and which a generic `const fn` can read. Each of these traits has
 //! one implementation for each inline storage, which `storage_decimal!` emits next to the inherent
@@ -12,7 +12,7 @@
 //! storage too, and mirrors the inherent functions of the same names. A heap storage has the
 //! general layer and the conversions with the floats, in the implementations of each pointer and
 //! sign, whose items compute in the inline twin through its trait and store a result once, and no
-//! const layer and no inherent item but those generic over the storage. [`ExactMul`], [`WidenTo`],
+//! const layer and no inherent item but those generic over the storage. [`WideningMul`], [`WidenTo`],
 //! [`ConvertTo`] and [`DivRound`], which relate two or three decimal types, mirror inherent methods
 //! of the same names, and each has a single implementation for every combination of them, with the
 //! bounds of the inherent method it calls.
@@ -52,6 +52,7 @@ use crate::{
   aliases::f128,
   layout::{DivIntermediate, Layout, MutableStorage, Pick, Storage, Widen, WidenRepr},
   rounding::RoundingMode,
+  traits::IntegerBytes,
 };
 
 mod sealed {
@@ -91,12 +92,13 @@ mod sealed {
 /// decimal.
 ///
 /// Over an inline storage, [`zero`](Self::zero), [`max_value`](Self::max_value) and
-/// [`min_value`](Self::min_value) return the inherent constants `ZERO`, `MAX` and `MIN`, and have
-/// no inherent counterparts; the other constants and methods are the inherent items of the same
-/// names, which a concrete type reaches without this trait, also in constant contexts. A decimal
-/// over a heap storage has no constants, and reaches these items through this trait, each computed
-/// in its inline twin. This trait requires `Clone` rather than `Copy`, so generic code bounded by
-/// it alone clones a value that it uses again, or computes with it in
+/// [`min_value`](Self::min_value) return the inherent constants `ZERO`, `MAX` and `MIN`.
+/// The coefficient byte methods [`checked_copy_coefficient_le`](Self::checked_copy_coefficient_le)
+/// and [`checked_from_coefficient_le`](Self::checked_from_coefficient_le) require this trait
+/// even on inline decimals. A heap decimal computes arithmetic in its inline twin.
+/// [`as_repr`](Self::as_repr) borrows the coefficient in its original storage.
+/// This trait requires `Clone`, so generic code bounded by it alone clones a value
+/// that it uses again, or computes with it in
 /// [`to_inline`](Self::to_inline), which is `Copy`, and stores the result once with
 /// [`from_inline`](Self::from_inline); [`ConstFixedDecimal`] adds `Copy` and the constants `ZERO`,
 /// `MAX` and `MIN`. Generic code reaches the items through this trait, which `Decimal<I, F, R>`
@@ -210,12 +212,29 @@ pub trait FixedDecimal:
 
   /// Returns the coefficient: the stored integer `c` such that the value is `c / 10^Fraction`.
   #[must_use]
-  fn repr(self) -> Self::Repr;
+  fn into_repr(self) -> Self::Repr;
+
+  /// Returns the coefficient by reference: the stored integer `c` such that the value is
+  /// `c / 10^Fraction`, without moving or cloning the storage.
+  #[must_use]
+  fn as_repr(&self) -> &Self::Repr;
 
   /// Creates a value from its coefficient `repr`, meaning `repr / 10^Fraction`, or returns `None`
   /// if `repr` is outside the range of the type.
   #[must_use]
   fn from_repr(repr: Self::Repr) -> Option<Self>;
+
+  /// Fills the whole of `buf` with the coefficient, least significant byte first, in two's
+  /// complement if [`SIGNED`](Self::SIGNED), extended by zeros or by the sign; or returns `None`,
+  /// and leaves `buf` unchanged, if the coefficient does not fit in `buf.len()` bytes.
+  #[must_use]
+  fn checked_copy_coefficient_le(&self, buf: &mut [u8]) -> Option<()>;
+
+  /// The value whose coefficient is the integer in `bytes`, least significant byte first, of any
+  /// length, in two's complement if [`SIGNED`](Self::SIGNED); or `None` if it has more than
+  /// [`DIGITS`](Self::DIGITS) digits.
+  #[must_use]
+  fn checked_from_coefficient_le(bytes: &[u8]) -> Option<Self>;
 
   /// Returns zero.
   #[must_use]
@@ -337,6 +356,58 @@ pub trait FixedDecimal:
   ) -> Result<Self, ConvertError>;
 }
 
+/// Writes the coefficient of `value` into the whole of `buf`, least significant byte first, in
+/// two's complement if `D::SIGNED`, extended by zeros or by the sign; returns `None` and leaves
+/// `buf` unchanged if the coefficient does not fit in `buf.len()` bytes.
+pub(super) fn checked_copy_coefficient_le<D>(value: &D, buf: &mut [u8]) -> Option<()>
+where
+  D: FixedDecimal,
+  D::Repr: IntegerBytes,
+{
+  let repr = value.as_repr();
+  let repr_words = <D::Repr as IntegerBytes>::BYTES.div_ceil(8);
+  let ext = IntegerBytes::word(repr, repr_words);
+  if buf.is_empty() {
+    return (ext == 0 && (0..repr_words).all(|k| IntegerBytes::word(repr, k) == 0)).then_some(());
+  }
+  let top_byte = buf.len() - 1;
+  let top_word = top_byte / 8;
+  let top_bits = 8 * (top_byte % 8 + 1) as u32;
+  let w = IntegerBytes::word(repr, top_word);
+  let top_fits = if D::SIGNED {
+    ((w as i64) >> (top_bits - 1)) as u64 == ext
+  } else {
+    w.unbounded_shr(top_bits) == 0
+  };
+  if !top_fits {
+    return None;
+  }
+  for k in top_word + 1..repr_words {
+    if IntegerBytes::word(repr, k) != ext {
+      return None;
+    }
+  }
+  let written = buf.len().min(repr_words.saturating_mul(8));
+  let (head, tail) = buf.split_at_mut(written);
+  for (i, chunk) in head.chunks_mut(8).enumerate() {
+    let bytes = IntegerBytes::word(repr, i).to_le_bytes();
+    chunk.copy_from_slice(&bytes[..chunk.len()]);
+  }
+  tail.fill(ext as u8);
+  Some(())
+}
+
+/// Builds `D` from the integer in `bytes`, least significant byte first, in two's complement if
+/// `D::SIGNED`, or returns `None` if it is outside the range of `D`.
+pub(super) fn checked_from_coefficient_le<D>(bytes: &[u8]) -> Option<D>
+where
+  D: FixedDecimal,
+  D::Repr: IntegerBytes,
+{
+  let repr = <D::Repr as IntegerBytes>::checked_from_le_slice(bytes)?;
+  D::from_repr(repr)
+}
+
 /// A decimal number whose storage holds the coefficient in place: [`Decimal`] over a
 /// [`MutableStorage`](crate::MutableStorage), as every inline storage and a wide integer whose
 /// limbs are in a `Box` are, or [`Scaled`] over such a decimal.
@@ -409,9 +480,9 @@ where
 ///   [T::MIN, T::ZERO, T::MAX]
 /// }
 ///
-/// // The coefficient and the value, which `Copy` keeps after `repr` takes it.
+/// // The coefficient and the value, which `Copy` keeps after `into_repr` takes it.
 /// fn with_repr<T: ConstFixedDecimal>(value: T) -> (T::Repr, T) {
-///   (value.repr(), value)
+///   (value.into_repr(), value)
 /// }
 ///
 /// type Price = Decimal<U10, U8>;
@@ -607,8 +678,8 @@ pub trait ConstDecimalOne: DecimalOne + ConstFixedDecimal {
 /// [`to_f128`](Self::to_f128), which round to the nearest float, ties to even;
 /// [`round_from_f64`](Self::round_from_f64) and [`round_from_float`](Self::round_from_float),
 /// which read the exact binary value of a float, and
-/// [`from_f64_shortest`](Self::from_f64_shortest) and
-/// [`from_float_shortest`](Self::from_float_shortest), which read its shortest text, each rounded
+/// [`shortest_from_f64`](Self::shortest_from_f64) and
+/// [`shortest_from_float`](Self::shortest_from_float), which read its shortest text, each rounded
 /// once with a [`RoundingMode`] to the fraction digits of the type; and the `f32` form of each
 /// reading. A decimal is a [`FloatSource`](crate::FloatSource), so generic code converts it into
 /// any float, `T::round_from(&x, mode)`. Over an inline storage they are the inherent functions of
@@ -637,7 +708,7 @@ pub trait ConstDecimalOne: DecimalOne + ConstFixedDecimal {
 ///
 /// // A measurement read by its shortest text into any decimal type.
 /// fn reading<T: DecimalFloat>(value: f64) -> Result<T, FromFloatError> {
-///   T::from_f64_shortest(value, RoundingMode::HalfEven)
+///   T::shortest_from_f64(value, RoundingMode::HalfEven)
 /// }
 ///
 /// type Price = Decimal<U10, U8>;
@@ -705,7 +776,7 @@ pub trait DecimalFloat: FixedDecimal + FloatSource {
   -> Result<Self, FromFloatError>;
 
   /// Converts the decimal that the shortest text of `value` names, rounded once with `mode` to the
-  /// fraction digits of the type, as [`Decimal::from_f64_shortest`] describes.
+  /// fraction digits of the type, as [`Decimal::shortest_from_f64`] describes.
   ///
   /// # Errors
   ///
@@ -714,10 +785,10 @@ pub trait DecimalFloat: FixedDecimal + FloatSource {
   /// [`PosOverflow`](FromFloatError::PosOverflow) above it and
   /// [`NegOverflow`](FromFloatError::NegOverflow) below it.
   #[doc(alias = "from_f64")]
-  fn from_f64_shortest(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError>;
+  fn shortest_from_f64(value: f64, mode: RoundingMode) -> Result<Self, FromFloatError>;
 
   /// Converts the decimal that the shortest text of `value` names, rounded once with `mode` to the
-  /// fraction digits of the type, as [`Decimal::from_f32_shortest`] describes.
+  /// fraction digits of the type, as [`Decimal::shortest_from_f32`] describes.
   ///
   /// # Errors
   ///
@@ -726,10 +797,10 @@ pub trait DecimalFloat: FixedDecimal + FloatSource {
   /// [`PosOverflow`](FromFloatError::PosOverflow) above it and
   /// [`NegOverflow`](FromFloatError::NegOverflow) below it.
   #[doc(alias = "from_f32")]
-  fn from_f32_shortest(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError>;
+  fn shortest_from_f32(value: f32, mode: RoundingMode) -> Result<Self, FromFloatError>;
 
   /// Converts the decimal that the shortest text of `value`, a float of any format, names, rounded
-  /// once with `mode` to the fraction digits of the type, as [`Decimal::from_float_shortest`]
+  /// once with `mode` to the fraction digits of the type, as [`Decimal::shortest_from_float`]
   /// describes.
   ///
   /// # Errors
@@ -738,15 +809,15 @@ pub trait DecimalFloat: FixedDecimal + FloatSource {
   /// infinity, and for a rounded value outside the range of the type,
   /// [`PosOverflow`](FromFloatError::PosOverflow) above it and
   /// [`NegOverflow`](FromFloatError::NegOverflow) below it.
-  fn from_float_shortest<S: BinaryFloat>(
+  fn shortest_from_float<S: BinaryFloat>(
     value: S,
     mode: RoundingMode,
   ) -> Result<Self, FromFloatError>;
 }
 
-/// The exact product of two decimal numbers: [`Decimal::exact_mul`].
+/// The exact product of two decimal numbers: [`Decimal::widening_mul`].
 ///
-/// `exact_mul` is the inherent method of the same name, which a concrete type reaches without this
+/// `widening_mul` is the inherent method of the same name, which a concrete type reaches without this
 /// trait. [`Decimal`] implements this trait for every pair of decimal types whose product has at
 /// most 307 digits, or 308 when both operand storages are unsigned, with the bounds of the inherent
 /// method, which generic code then does not repeat. `Output` has the integral and fraction digits
@@ -759,14 +830,14 @@ pub trait DecimalFloat: FixedDecimal + FloatSource {
 /// ```
 /// use karat::{
 ///   Decimal,
-///   traits::{ExactMul, FixedDecimal},
+///   traits::{WideningMul, FixedDecimal},
 ///   typenum::{U8, U10, U12, U16, U22},
 /// };
 ///
 /// // The total of the products of the pairs, or `None` if it is outside the range of the product.
-/// fn notional<P: ExactMul<Q>, Q>(fills: &[(P, Q)]) -> Option<P::Output> {
+/// fn notional<P: WideningMul<Q>, Q>(fills: &[(P, Q)]) -> Option<P::Output> {
 ///   fills.iter().try_fold(P::Output::zero(), |sum, (price, quantity)| {
-///     sum.checked_add(&price.exact_mul(quantity))
+///     sum.checked_add(&price.widening_mul(quantity))
 ///   })
 /// }
 ///
@@ -783,14 +854,14 @@ pub trait DecimalFloat: FixedDecimal + FloatSource {
 /// ```
 ///
 /// This trait is sealed and cannot be implemented outside this crate.
-pub trait ExactMul<Rhs = Self>: SealedPair<Rhs> {
+pub trait WideningMul<Rhs = Self>: SealedPair<Rhs> {
   /// The type of the product.
   type Output: FixedDecimal;
 
   /// Multiplies two decimal numbers exactly. The product always fits `Output` and is never
   /// rounded.
   #[must_use]
-  fn exact_mul(&self, rhs: &Rhs) -> Self::Output;
+  fn widening_mul(&self, rhs: &Rhs) -> Self::Output;
 }
 
 /// A conversion that never fails, to a decimal type with at least as many integral and fraction
@@ -934,7 +1005,7 @@ pub trait DivRound<Rhs, Out>: SealedTriple<Rhs, Out> {
 
 // Each implementation has the bounds of the inherent method that it calls, those of its impl block
 // first, and calls it through `Self::`, which names the inherent method before the trait's.
-impl<I, F, R, I2, F2, R2> ExactMul<Decimal<I2, F2, R2>> for Decimal<I, F, R>
+impl<I, F, R, I2, F2, R2> WideningMul<Decimal<I2, F2, R2>> for Decimal<I, F, R>
 where
   R: Storage,
   R2: Storage,
@@ -956,8 +1027,8 @@ where
   >;
 
   #[inline]
-  fn exact_mul(&self, rhs: &Decimal<I2, F2, R2>) -> Self::Output {
-    Self::exact_mul(self, rhs)
+  fn widening_mul(&self, rhs: &Decimal<I2, F2, R2>) -> Self::Output {
+    Self::widening_mul(self, rhs)
   }
 }
 
