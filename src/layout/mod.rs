@@ -464,7 +464,7 @@ pub trait MutableStorage: Storage + InPlace {}
 /// | 289-307 | [`i1024`](crate::i1024) | [`u1024`](crate::u1024) |
 ///
 /// Implemented for `U1` through `U307`. [`Decimal`](crate::Decimal) uses `Signed` as its default
-/// storage, and [`exact_mul`](crate::Decimal::exact_mul) stores a product of two unsigned storages
+/// storage, and [`widening_mul`](crate::Decimal::widening_mul) stores a product of two unsigned storages
 /// in `Unsigned`. No signed storage holds 308 digits, which only a [`u1024`](crate::u1024) does, so
 /// `U308` has no `DigitCount`: such a type names its storage, as in `Decimal<U308, U0, u1024>`. A
 /// product of 308 digits has a storage only when both operands have unsigned storages, a `u1024`,
@@ -572,7 +572,7 @@ where
 ///
 /// Implemented for the `typenum` bits: for `U1` through `U307`, `B0` picks [`DigitCount::Signed`]
 /// and `B1` picks [`DigitCount::Unsigned`], and for `U308` only `B1` picks a storage, a
-/// [`u1024`](crate::u1024). [`Decimal::exact_mul`](crate::Decimal::exact_mul) picks with `B1` when
+/// [`u1024`](crate::u1024). [`Decimal::widening_mul`](crate::Decimal::widening_mul) picks with `B1` when
 /// both operands have unsigned storages and with `B0` otherwise, so a product of 308 digits has a
 /// storage only when both are unsigned. This trait is sealed and cannot be implemented outside this
 /// crate.
@@ -775,15 +775,7 @@ macro_rules! impl_storage {
 
         #[inline]
         fn round_div(&self, divisor: &Self, mode: RoundingMode, _: Token) -> Self {
-          // As for a native storage, negating both operands makes the divisor positive.
-          let (value, divisor) = (self.as_limbs(), divisor.as_limbs());
-          let (rounded, _, _) = if int::signed::b64::is_negative(divisor) {
-            let (value, divisor) = (int::signed::b64::neg(value), int::signed::b64::neg(divisor));
-            int::signed::b64::round_div(&value, &divisor, mode)
-          } else {
-            int::signed::b64::round_div(value, divisor, mode)
-          };
-          Self::from_limbs(rounded)
+          int::$int::rounded_quotient(self, divisor, mode)
         }
 
         #[inline]
@@ -817,9 +809,7 @@ macro_rules! impl_storage {
 
         #[inline]
         fn round_div(&self, divisor: &Self, mode: RoundingMode, _: Token) -> Self {
-          let (rounded, _, _) =
-            int::unsigned::b64::round_div(self.as_limbs(), divisor.as_limbs(), mode);
-          Self::from_limbs(rounded)
+          int::$uint::rounded_quotient(self, divisor, mode)
         }
 
         #[inline]
@@ -963,11 +953,9 @@ macro_rules! impl_storage {
     }
 
     #[inline]
-    fn round_div_pow10(&self, exp: u32, mode: RoundingMode, _: Token) -> Self {
-      // `10^exp` is positive, as the rounding step requires of the divisor.
-      let divisor = int::$sign::b64::pow10(exp);
-      let (rounded, _, _) = int::$sign::b64::round_div(self.as_limbs(), &divisor, mode);
-      Self::from_limbs(rounded)
+    fn round_div_pow10(&self, exp: u32, mode: RoundingMode, token: Token) -> Self {
+      let divisor = Self::from_limbs(int::$sign::b64::pow10(exp));
+      self.round_div(&divisor, mode, token)
     }
 
     #[inline]

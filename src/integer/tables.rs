@@ -26,21 +26,23 @@
 //!   arguments; the inherent callback takes the type from its arguments;
 //! - `= prim name(operands; arguments) as result { body }` binds what `name` returns for the
 //!   operands and the scalar arguments, such as `Self::BITS`, to `result`, and returns `body`. It
-//!   is the one form whose body sees the raw storages, which it wraps with `Self::of` and tests for
-//!   zero with `Self::holds_zero`, for the results that a derived body, generic over the storage,
-//!   cannot compute: it can neither test a divisor for zero nor read the constant one. A generic
-//!   implementation computes `name` on the inline storages that the operands lend, so that the row
+//!   works with inline results, which it copies with `Self::of(&value)`.
+//!   A generic implementation computes `name` on the inline storages the operands lend, so it
 //!   builds only the storage that it returns. Without a return type, as in
 //!   `fn set_bit(&mut self, ..) = prim name(self; ..) as result { body }`, the method returns
 //!   nothing, and its body may store a value with `self.store`.
 //! - `= prim storage name(operands; arguments) as result { body }` binds what the row `name` of
 //!   the storage itself returns for the storages of the operands, where the form above computes on
 //!   the inline storages that they lend: for a row whose operands or results are of both signs,
-//!   whose inline storages no bound relates. Such a row returns the inline storage for a value of
-//!   its own sign, which the body wraps with `Self::of`, a storage for a value of the other sign,
-//!   which the body wraps with `Self::complement`, or an unsigned magnitude storage, which the body
-//!   wraps with `Self::magnitude`, so that a heap storage builds only what the method returns and a
-//!   native integer passes the value straight through.
+//!   whose inline storages no bound relates. `Self::complement` and `Self::magnitude` move
+//!   results of the other sign and unsigned magnitudes. Use `Self::of` only for an inline part
+//!   of a tuple that still needs storage.
+//!
+//! A row may put `=> storage { ... }` before its usual body or primitive. Only the generic
+//! implementation takes this arm. It calls the sealed storage directly and moves each finished
+//! storage into `Self::wrap`. The inherent and native implementations keep the inline computation.
+//! A row may instead put `=> heap { ... }`, which only the generic implementation takes when
+//! `Self::HEAP` holds, leaving inline types on the exact `= prim` body.
 //!
 //! A derived body calls the inherent `const fn`s of the storage in an inherent block, and the trait
 //! methods, which must be in scope, in a generic implementation; a derived row may also state a
@@ -49,11 +51,8 @@
 //! implementations so that the trait declaration enforces it. A row writes `Self::bound(max)` for
 //! the largest value if `max` and the smallest otherwise, `self.duplicate()` for a copy of the
 //! value, and `Self::field(source, start, source_bits)` for a bit field of a native source: an
-//! inherent block defines these, `of`, `store` and `holds_zero` as `const fn`s that read the
-//! constants, copy the value, extract the field, write the storage and test a storage for zero,
-//! and the generic implementations reach them through the helper trait `Rows` of `integer::traits`,
-//! which computes the limits from their words, clones the value, extracts into the storage and
-//! tests the inline storage.
+//! inherent block defines these, `of`, `store` and `zero_result` as `const fn`s. Generic
+//! implementations reach the corresponding storage operations through `Rows` in `integer::traits`.
 //!
 //! An unchecked row, `unsafe fn name(..) -> Self = unchecked method(operands), "message";`,
 //! declares an unsafe method whose caller guarantees that `method`, the overflowing method of the
@@ -109,6 +108,22 @@ macro_rules! signed_query_table {
 // The parameters and the operands both come from the table: macro hygiene would keep a `self`
 // written in this macro apart from the `self` parameter of a signature written in the table.
 macro_rules! inherent_items {
+  (
+    $args:tt
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) $(-> $ret:ty)? => storage $direct:block
+    $($rest:tt)*
+  ) => {
+    inherent_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);
+  };
+  (
+    $args:tt
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) $(-> $ret:ty)? => heap $direct:block
+    $($rest:tt)*
+  ) => {
+    inherent_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);
+  };
   // The call of the layer function `$prim` on the storages of the operands, followed by the
   // arguments in `$extra`.
   (
@@ -416,6 +431,22 @@ macro_rules! inherent_items {
 
 /// Emits the rows of a method table as the declarations of a trait.
 macro_rules! trait_items {
+  (
+    $args:tt
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) $(-> $ret:ty)? => storage $direct:block
+    $($rest:tt)*
+  ) => {
+    trait_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);
+  };
+  (
+    $args:tt
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) $(-> $ret:ty)? => heap $direct:block
+    $($rest:tt)*
+  ) => {
+    trait_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);
+  };
   ([]) => {};
   (
     []
@@ -540,6 +571,44 @@ macro_rules! trait_items {
 /// Emits the rows of a method table as the methods of a trait implementation that is generic over
 /// the storage, which call the storage through its sealed trait.
 macro_rules! generic_items {
+  (
+    []
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) $(-> $ret:ty)? => storage $direct:block
+      $(= prim $($prim:ident)+ ($($args:tt)*) as $result:ident)? $inline:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) $(-> $ret)? $direct
+
+    generic_items!([] $($rest)*);
+  };
+  (
+    []
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) -> $ret:ty => heap $direct:block
+      = prim $prim:ident($receiver:ident $(, $operand:ident)* $(; $($arg:expr),+)?)
+      as $result:ident $inline:block
+    $($rest:tt)*
+  ) => {
+    $(#[$meta])*
+    #[inline]
+    fn $name($($param)*) -> $ret {
+      if const { Self::HEAP } {
+        $direct
+      } else {
+        let $result = $receiver.repr.inline(Token::new()).$prim(
+          $($operand.repr.inline(Token::new()),)*
+          $($($arg,)+)?
+          Token::with_heap(Self::HEAP)
+        );
+        $inline
+      }
+    }
+
+    generic_items!([] $($rest)*);
+  };
   ([]) => {};
   (
     []
@@ -858,6 +927,22 @@ macro_rules! generic_items {
 /// calling the sealed storage trait `$core` (`UintCore` or `IntCore`) by qualified path so that
 /// method probing never hits an inherent method of the native integer.
 macro_rules! native_items {
+  (
+    $args:tt
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) $(-> $ret:ty)? => storage $direct:block
+    $($rest:tt)*
+  ) => {
+    native_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);
+  };
+  (
+    $args:tt
+    $(#[$meta:meta])*
+    fn $name:ident($($param:tt)*) $(-> $ret:ty)? => heap $direct:block
+    $($rest:tt)*
+  ) => {
+    native_items!($args $(#[$meta])* fn $name($($param)*) $(-> $ret)? $($rest)*);
+  };
   ([$core:ident]) => {};
   (
     [$core:ident]
