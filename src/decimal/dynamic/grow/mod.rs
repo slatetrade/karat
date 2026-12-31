@@ -268,14 +268,14 @@ impl Growing {
   }
 
   /// Allocates `n` zeroed `u64` words wrapped in a guarded [`WorkBuf`].
-  #[cfg(feature = "borsh")]
+  #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
   #[inline]
   pub(crate) fn alloc_words(n: usize) -> Result<WorkBuf<u64>, DynamicDecimalError> {
     space(n)
   }
 
   /// Ensures `buf` holds at least `need` guarded `u64` words, preserving `buf[..used]`.
-  #[cfg(feature = "borsh")]
+  #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
   #[inline]
   pub(crate) fn ensure_words(
     buf: &mut WorkBuf<u64>,
@@ -286,10 +286,44 @@ impl Growing {
   }
 
   /// Tests whether unsigned little-endian `words` satisfies `words < 10^max_digits`.
-  #[cfg(feature = "borsh")]
+  #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
   #[inline]
   pub(crate) fn fits_digits(words: &[u64], max_digits: u32) -> Result<bool, DynamicDecimalError> {
     fits_decimal(words, max_digits)
+  }
+
+  /// Exact maximum minimal byte length of a `digits`-digit unsigned decimal integer
+  /// (`10^digits - 1`) for every `1 <= digits <= 1_048_576`.
+  #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+  #[inline]
+  pub(crate) const fn max_mag_bytes(digits: u32) -> u32 {
+    // `floor(log2(10) * 2^64)`. Across `1..=1_048_576`, `digits * log2(10)` never approaches an
+    // integer closer than `2^-21`, while truncation error is below `2^-44`.
+    const LOG2_10_Q64: u128 = 61_278_757_397_652_712_441;
+    let bits = (((digits as u128) * LOG2_10_Q64) >> 64) as u32 + 1;
+    bits.div_ceil(8)
+  }
+
+  /// Minimal little-endian byte length of a trimmed `u64` magnitude slice (`0` for empty/zero).
+  #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+  #[inline]
+  pub(crate) fn mag_byte_len(live: &[u64]) -> usize {
+    let Some(&top) = live.last() else {
+      return 0;
+    };
+    let top_bytes = 8 - (top.leading_zeros() / 8) as usize;
+    (live.len() - 1) * 8 + top_bytes
+  }
+
+  /// Packs little-endian `bytes` into `dst` (`dst.len() == bytes.len().div_ceil(8)`).
+  #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
+  #[inline]
+  pub(crate) fn pack_le_bytes(bytes: &[u8], dst: &mut [u64]) {
+    for (slot, chunk) in dst.iter_mut().zip(bytes.chunks(8)) {
+      let mut word = [0u8; 8];
+      word[..chunk.len()].copy_from_slice(chunk);
+      *slot = u64::from_le_bytes(word);
+    }
   }
 }
 
@@ -424,7 +458,7 @@ where
   }
 
   /// Builds a growing decimal from already-validated `(coefficient, scale)` parts.
-  #[cfg(feature = "borsh")]
+  #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
   #[inline]
   pub(crate) fn from_validated_growing(coefficient: Growing, scale: i32) -> Self {
     Self::from_valid_parts(coefficient, scale)

@@ -1,5 +1,6 @@
-//! Fixed-width SCALE, with the same layout and validity checks as Borsh. The size of an
-//! integer is its wire width, whereas a decimal uses the full width of the coefficient.
+//! Fixed-width SCALE (plus variable-length `GrowingDecimal`), with the same layout and validity
+//! checks as Borsh. The size of an integer is its wire width, whereas a fixed decimal uses the
+//! full width of the coefficient.
 
 use parity_scale_codec::{
   Decode, DecodeWithMemTracking, Encode, EncodeLike, Error, Input, MaxEncodedLen, Output,
@@ -14,6 +15,8 @@ use crate::{
   layout::{InlineCore, Token},
   width::{IntCore, UintCore},
 };
+
+pub(crate) mod dynamic;
 
 // Validate first, then charge the result before constructing it. Balance a successful descent
 // even when the input refuses the allocation.

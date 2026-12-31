@@ -8,9 +8,13 @@ pub use grow::{Growing, GrowingDecimal};
 pub use parse::DecimalLimits;
 #[cfg(feature = "zeroize")]
 pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
-#[cfg(any(feature = "postgres-types", feature = "borsh"))]
+#[cfg(any(
+  feature = "postgres-types",
+  feature = "borsh",
+  feature = "parity-scale-codec"
+))]
 pub(crate) use traits::sealed::FixedRow;
-#[cfg(feature = "borsh")]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
 pub(crate) use traits::sealed::Sealed;
 pub use traits::{ConstVariableScale, VariableScale};
 

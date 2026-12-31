@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Writes little-endian `u32` limbs into `dst` (`dst.len() == 4 * N`).
-#[cfg(feature = "borsh")]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
 #[inline]
 pub(super) fn write_limbs_u32<const N: usize>(limbs: &[u32; N], dst: &mut [u8]) {
   for (part, &limb) in dst.chunks_exact_mut(4).zip(limbs.iter()) {
@@ -24,7 +24,7 @@ pub(super) fn write_limbs_u32<const N: usize>(limbs: &[u32; N], dst: &mut [u8]) 
 }
 
 /// Writes little-endian `u64` limbs into `dst` (`dst.len() == 8 * N`).
-#[cfg(feature = "borsh")]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
 #[inline]
 pub(super) fn write_limbs_u64<const N: usize>(limbs: &[u64; N], dst: &mut [u8]) {
   for (part, &limb) in dst.chunks_exact_mut(8).zip(limbs.iter()) {
@@ -33,14 +33,14 @@ pub(super) fn write_limbs_u64<const N: usize>(limbs: &[u64; N], dst: &mut [u8]) 
 }
 
 /// Reads `N` little-endian `u32` limbs from the first `4 * N` bytes of `bytes`.
-#[cfg(feature = "borsh")]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
 #[inline]
 pub(super) fn read_limbs_u32<const N: usize>(bytes: &[u8]) -> [u32; N] {
   core::array::from_fn(|i| u32::from_le_bytes(core::array::from_fn(|j| bytes[4 * i + j])))
 }
 
 /// Reads `N` little-endian `u64` limbs from the first `8 * N` bytes of `bytes`.
-#[cfg(feature = "borsh")]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
 #[inline]
 pub(super) fn read_limbs_u64<const N: usize>(bytes: &[u8]) -> [u64; N] {
   core::array::from_fn(|i| u64::from_le_bytes(core::array::from_fn(|j| bytes[8 * i + j])))
@@ -897,23 +897,62 @@ macro_rules! impl_native_dynamic {
       fn borsh_deserialize_row<Rd: ::borsh::io::Read>(reader: &mut Rd) -> ::borsh::io::Result<Self> {
         crate::borsh::dynamic::deserialize_fixed(reader)
       }
+
+      #[cfg(feature = "parity-scale-codec")]
+      #[inline]
+      fn scale_fixed_size() -> Option<usize> {
+        Some(<Self as sealed::FixedRow>::COEFF_BYTES + 4)
+      }
+
+      #[cfg(feature = "parity-scale-codec")]
+      #[inline]
+      fn scale_encoded_size(&self) -> usize {
+        <Self as sealed::FixedRow>::COEFF_BYTES + 4
+      }
+
+      #[cfg(feature = "parity-scale-codec")]
+      #[inline]
+      fn scale_encode_to<O: ::parity_scale_codec::Output + ?Sized>(&self, out: &mut O) {
+        crate::scale::dynamic::encode_to_fixed(self, out);
+      }
+
+      #[cfg(feature = "parity-scale-codec")]
+      #[inline]
+      fn scale_using_encoded<T, F: FnOnce(&[u8]) -> T>(&self, f: F) -> T {
+        crate::scale::dynamic::using_encoded_fixed(self, f)
+      }
+
+      #[cfg(feature = "parity-scale-codec")]
+      #[inline]
+      fn scale_decode_row<I: ::parity_scale_codec::Input>(
+        input: &mut I,
+      ) -> Result<Self, ::parity_scale_codec::Error> {
+        crate::scale::dynamic::decode_fixed(input)
+      }
     }
 
-    #[cfg(any(feature = "postgres-types", feature = "borsh"))]
+    #[cfg(any(
+      feature = "postgres-types",
+      feature = "borsh",
+      feature = "parity-scale-codec"
+    ))]
     impl<D> sealed::FixedRow for DynamicDecimal<D, $repr>
     where
       (D, U0): Layout<$repr>,
     {
-      #[cfg(feature = "borsh")]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
       const COEFF_BYTES: usize = core::mem::size_of::<$repr>();
 
-      #[cfg(feature = "borsh")]
+      #[cfg(feature = "parity-scale-codec")]
+      const HEAP_BYTES: Option<usize> = None;
+
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
       #[inline]
       fn write_coeff_le(&self, dst: &mut [u8]) {
         dst.copy_from_slice(&self.coefficient.to_le_bytes());
       }
 
-      #[cfg(feature = "borsh")]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
       #[inline]
       fn validate_coeff_le(bytes: &[u8]) -> Result<(), DynamicDecimalError> {
         if bytes.len() != Self::COEFF_BYTES {
@@ -924,7 +963,7 @@ macro_rules! impl_native_dynamic {
         finish_u128(negative, magnitude, 0, Self::SIGNED, Self::MAX_MAG).map(|_| ())
       }
 
-      #[cfg(feature = "borsh")]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
       #[inline]
       fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
         let raw = <$repr>::from_le_bytes(core::array::from_fn(|i| bytes[i]));
@@ -1120,24 +1159,63 @@ macro_rules! impl_array_dynamic {
       fn borsh_deserialize_row<Rd: ::borsh::io::Read>(reader: &mut Rd) -> ::borsh::io::Result<Self> {
         crate::borsh::dynamic::deserialize_fixed(reader)
       }
+
+      #[cfg(feature = "parity-scale-codec")]
+      #[inline]
+      fn scale_fixed_size() -> Option<usize> {
+        Some(<Self as sealed::FixedRow>::COEFF_BYTES + 4)
+      }
+
+      #[cfg(feature = "parity-scale-codec")]
+      #[inline]
+      fn scale_encoded_size(&self) -> usize {
+        <Self as sealed::FixedRow>::COEFF_BYTES + 4
+      }
+
+      #[cfg(feature = "parity-scale-codec")]
+      #[inline]
+      fn scale_encode_to<O: ::parity_scale_codec::Output + ?Sized>(&self, out: &mut O) {
+        crate::scale::dynamic::encode_to_fixed(self, out);
+      }
+
+      #[cfg(feature = "parity-scale-codec")]
+      #[inline]
+      fn scale_using_encoded<T, F: FnOnce(&[u8]) -> T>(&self, f: F) -> T {
+        crate::scale::dynamic::using_encoded_fixed(self, f)
+      }
+
+      #[cfg(feature = "parity-scale-codec")]
+      #[inline]
+      fn scale_decode_row<I: ::parity_scale_codec::Input>(
+        input: &mut I,
+      ) -> Result<Self, ::parity_scale_codec::Error> {
+        crate::scale::dynamic::decode_fixed(input)
+      }
     }
 
-    #[cfg(any(feature = "postgres-types", feature = "borsh"))]
+    #[cfg(any(
+      feature = "postgres-types",
+      feature = "borsh",
+      feature = "parity-scale-codec"
+    ))]
     impl<D, B, const N: usize> sealed::FixedRow for DynamicDecimal<D, $int<B, [$limb; N]>>
     where
       B: FillsRepr<[$limb; N]>,
       D: RowDigits<$int<B, [$limb; N]>, $int<B, [$limb; N]>>,
     {
-      #[cfg(feature = "borsh")]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
       const COEFF_BYTES: usize = core::mem::size_of::<[$limb; N]>();
 
-      #[cfg(feature = "borsh")]
+      #[cfg(feature = "parity-scale-codec")]
+      const HEAP_BYTES: Option<usize> = None;
+
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
       #[inline]
       fn write_coeff_le(&self, dst: &mut [u8]) {
         impl_array_dynamic!(@write_limbs $limb, self.coefficient.as_limbs(), dst);
       }
 
-      #[cfg(feature = "borsh")]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
       #[inline]
       fn validate_coeff_le(bytes: &[u8]) -> Result<(), DynamicDecimalError> {
         if bytes.len() != Self::COEFF_BYTES {
@@ -1154,7 +1232,7 @@ macro_rules! impl_array_dynamic {
         }
       }
 
-      #[cfg(feature = "borsh")]
+      #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
       #[inline]
       fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self {
         let limbs = impl_array_dynamic!(@read_limbs $limb, bytes);

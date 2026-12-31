@@ -652,6 +652,38 @@ where
   fn borsh_deserialize_row<Rd: ::borsh::io::Read>(reader: &mut Rd) -> ::borsh::io::Result<Self> {
     crate::borsh::dynamic::deserialize_growing(reader)
   }
+
+  #[cfg(feature = "parity-scale-codec")]
+  #[inline]
+  fn scale_fixed_size() -> Option<usize> {
+    None
+  }
+
+  #[cfg(feature = "parity-scale-codec")]
+  #[inline]
+  fn scale_encoded_size(&self) -> usize {
+    crate::scale::dynamic::encoded_size_growing(self)
+  }
+
+  #[cfg(feature = "parity-scale-codec")]
+  #[inline]
+  fn scale_encode_to<O: ::parity_scale_codec::Output + ?Sized>(&self, out: &mut O) {
+    crate::scale::dynamic::encode_to_growing(self, out);
+  }
+
+  #[cfg(feature = "parity-scale-codec")]
+  #[inline]
+  fn scale_using_encoded<T, F: FnOnce(&[u8]) -> T>(&self, f: F) -> T {
+    crate::scale::dynamic::using_encoded_growing(self, f)
+  }
+
+  #[cfg(feature = "parity-scale-codec")]
+  #[inline]
+  fn scale_decode_row<I: ::parity_scale_codec::Input>(
+    input: &mut I,
+  ) -> Result<Self, ::parity_scale_codec::Error> {
+    crate::scale::dynamic::decode_growing(input)
+  }
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]

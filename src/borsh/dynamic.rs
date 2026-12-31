@@ -32,39 +32,6 @@ fn invalid_data(message: &'static str) -> io::Error {
   io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-/// Exact maximum minimal byte length of a `digits`-digit unsigned decimal integer (`10^digits - 1`)
-/// for every `1 <= digits <= 1_048_576`.
-#[cfg(any(feature = "std", feature = "alloc"))]
-pub(crate) const fn max_mag_bytes(digits: u32) -> u32 {
-  // `floor(log2(10) * 2^64)`. Across `1..=1_048_576`, `digits * log2(10)` never approaches an
-  // integer closer than `2^-21`, while truncation error is below `2^-44`.
-  const LOG2_10_Q64: u128 = 61_278_757_397_652_712_441;
-  let bits = (((digits as u128) * LOG2_10_Q64) >> 64) as u32 + 1;
-  bits.div_ceil(8)
-}
-
-/// Minimal little-endian byte length of a trimmed `u64` magnitude slice (`0` for empty/zero).
-#[cfg(any(feature = "std", feature = "alloc"))]
-#[inline]
-pub(crate) fn growing_mag_byte_len(live: &[u64]) -> usize {
-  let Some(&top) = live.last() else {
-    return 0;
-  };
-  let top_bytes = 8 - (top.leading_zeros() / 8) as usize;
-  (live.len() - 1) * 8 + top_bytes
-}
-
-/// Packs little-endian `bytes` into `dst` (`dst.len() == bytes.len().div_ceil(8)`).
-#[cfg(any(feature = "std", feature = "alloc"))]
-#[inline]
-pub(crate) fn pack_le_bytes_to_words(bytes: &[u8], dst: &mut [u64]) {
-  for (slot, chunk) in dst.iter_mut().zip(bytes.chunks(8)) {
-    let mut word = [0u8; 8];
-    word[..chunk.len()].copy_from_slice(chunk);
-    *slot = u64::from_le_bytes(word);
-  }
-}
-
 /// Writes a fixed-width [`DynamicDecimal`] as full-width LE coefficient followed by `scale: i32`
 /// LE.
 pub(crate) fn serialize_fixed<T, W>(value: &T, writer: &mut W) -> io::Result<()>
@@ -110,7 +77,7 @@ where
 {
   let live = value.as_repr().live();
   let sign = u8::from(value.as_repr().is_negative());
-  let byte_len = growing_mag_byte_len(live);
+  let byte_len = Growing::mag_byte_len(live);
   let len_le = (byte_len as u32).to_le_bytes();
   writer.write_all(&[sign, len_le[0], len_le[1], len_le[2], len_le[3]])?;
   if let Some((&top, init)) = live.split_last() {
@@ -164,7 +131,7 @@ where
       i32::from_le_bytes(scale_buf),
     ));
   }
-  if len > max_mag_bytes(D::U32) {
+  if len > Growing::max_mag_bytes(D::U32) {
     return Err(invalid_data(
       "growing decimal length exceeds digit capacity",
     ));
@@ -184,7 +151,7 @@ where
     let mut scale_buf = [0u8; 4];
     read_exact_borsh(reader, &mut scale_buf)?;
     let mut words = [0u64; GROWING_CHUNK / 8];
-    pack_le_bytes_to_words(&buf[..byte_len], &mut words[..total_words]);
+    Growing::pack_le_bytes(&buf[..byte_len], &mut words[..total_words]);
     if !Growing::fits_digits(&words[..total_words], D::U32)
       .map_err(|_| invalid_data("decimal coefficient out of range"))?
     {
@@ -224,7 +191,7 @@ where
       Growing::ensure_words(&mut words, word_offset, next_cap)
         .map_err(|_| invalid_data("growing decimal exceeds allocation limits"))?;
     }
-    pack_le_bytes_to_words(&chunk[..take], &mut words[word_offset..next_words]);
+    Growing::pack_le_bytes(&chunk[..take], &mut words[word_offset..next_words]);
     offset += take;
     word_offset = next_words;
   }

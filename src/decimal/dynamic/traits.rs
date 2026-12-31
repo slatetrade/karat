@@ -29,28 +29,62 @@ pub(super) mod sealed {
     fn borsh_deserialize_row<Rd: ::borsh::io::Read>(reader: &mut Rd) -> ::borsh::io::Result<Self>
     where
       Self: Sized;
+
+    /// Returns the constant SCALE wire length for fixed rows, or `None` for growing rows.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_fixed_size() -> Option<usize>;
+
+    /// Returns the exact SCALE encoded length in bytes.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_encoded_size(&self) -> usize;
+
+    /// Writes this dynamic decimal in SCALE wire format.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_encode_to<O: ::parity_scale_codec::Output + ?Sized>(&self, out: &mut O);
+
+    /// Lends the SCALE encoded bytes to `f`.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_using_encoded<T, F: FnOnce(&[u8]) -> T>(&self, f: F) -> T;
+
+    /// Reads, validates, accounts for heap memory, and builds a dynamic decimal from SCALE wire
+    /// bytes.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_decode_row<I: ::parity_scale_codec::Input>(
+      input: &mut I,
+    ) -> Result<Self, ::parity_scale_codec::Error>
+    where
+      Self: Sized;
   }
 
   /// Marks validated fixed-width [`DynamicDecimal`](crate::DynamicDecimal) rows (inline and heap,
   /// up to 308 digits), keeping dynamically growing storages out of fixed-buffer codecs.
-  #[cfg(any(feature = "postgres-types", feature = "borsh"))]
+  #[cfg(any(
+    feature = "postgres-types",
+    feature = "borsh",
+    feature = "parity-scale-codec"
+  ))]
   pub trait FixedRow: Sealed {
     /// Exact byte width of the full-width little-endian two's-complement coefficient (`<= 128`).
-    #[cfg(feature = "borsh")]
+    #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
     const COEFF_BYTES: usize;
+
+    /// Bytes of the heap block holding the coefficient, including reference counts, or `None` if
+    /// inline.
+    #[cfg(feature = "parity-scale-codec")]
+    const HEAP_BYTES: Option<usize>;
 
     /// Writes the full-width little-endian two's-complement coefficient into `dst`
     /// (`dst.len() == Self::COEFF_BYTES`).
-    #[cfg(feature = "borsh")]
+    #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
     fn write_coeff_le(&self, dst: &mut [u8]);
 
     /// Validates a full-width little-endian two's-complement coefficient against `10^DIGITS - 1`
     /// without allocating.
-    #[cfg(feature = "borsh")]
+    #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
     fn validate_coeff_le(bytes: &[u8]) -> Result<(), super::DynamicDecimalError>;
 
     /// Builds `Self` from an already-validated `COEFF_BYTES` little-endian coefficient and `scale`.
-    #[cfg(feature = "borsh")]
+    #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
     fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self
     where
       Self: Sized;
