@@ -20,14 +20,19 @@ use crate::{
 /// A source that reads one byte per choice from `data`, or two for a choice among more than 256
 /// values. It keeps the first error that reading reports, which the impls return instead of the
 /// value.
-struct Bytes<'u, 'a> {
+pub(super) struct Bytes<'u, 'a> {
   data: &'u mut Unstructured<'a>,
   error: Option<Error>,
 }
 
-impl Bytes<'_, '_> {
+impl<'u, 'a> Bytes<'u, 'a> {
+  /// Wraps `data` as a [`Source`].
+  pub(super) fn new(data: &'u mut Unstructured<'a>) -> Self {
+    Self { data, error: None }
+  }
+
   /// Returns `value`, or the first error that reading the bytes for it reported.
-  fn finish<T>(self, value: T) -> Result<T> {
+  pub(super) fn finish<T>(self, value: T) -> Result<T> {
     match self.error {
       Some(error) => Err(error),
       None => Ok(value),
@@ -107,7 +112,7 @@ impl<'a> Arbitrary<'a> for RoundingMode {
 }
 
 /// Minimal number of bytes that `Unstructured::int_in_range(0..=n - 1)` reads for `n >= 1`.
-const fn choice_bytes(n: u32) -> usize {
+pub(super) const fn choice_bytes(n: u32) -> usize {
   if n <= 1 {
     0
   } else {
@@ -225,6 +230,8 @@ where
     (2, Some(float::sample::choices::<E, M, C, R>()))
   }
 }
+
+mod dynamic;
 
 #[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
 mod tests;
