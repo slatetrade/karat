@@ -265,3 +265,375 @@ fn hash_key_u128<H: Hasher>(negative: bool, mag: u128, scale: i32, state: &mut H
   }
 }
 
+/// Feeds a normalized nonzero `u32` limb magnitude packed as little-endian `u64` words so all
+/// storage representations produce identical hash feeds for equal numeric values.
+#[inline]
+fn hash_nonzero_b32<const N: usize, H: Hasher>(
+  negative: bool,
+  norm_scale: i32,
+  mag: &[u32; N],
+  state: &mut H,
+) {
+  let mut used_u32 = N;
+  while used_u32 > 0 && mag[used_u32 - 1] == 0 {
+    used_u32 -= 1;
+  }
+  let word_count = used_u32.div_ceil(2);
+  let tag = if negative { 2_u8 } else { 1_u8 };
+  tag.hash(state);
+  norm_scale.hash(state);
+  word_count.hash(state);
+  for w in 0..word_count {
+    let lo = u64::from(mag[2 * w]);
+    let hi = if 2 * w + 1 < used_u32 {
+      u64::from(mag[2 * w + 1])
+    } else {
+      0
+    };
+    (lo | (hi << 32)).hash(state);
+  }
+}
+
+/// Hashes a wide `u32` limb dynamic decimal by canonical numeric key without allocating.
+#[inline]
+fn hash_key_b32<const N: usize, H: Hasher>(
+  signed: bool,
+  limbs: &[u32; N],
+  scale: i32,
+  state: &mut H,
+) {
+  if int::unsigned::b32::is_zero(limbs) {
+    hash_zero(state);
+    return;
+  }
+  let room = room_to_min(scale);
+  if signed && int::signed::b32::is_negative(limbs) {
+    let mag = int::signed::b32::unsigned_abs(limbs);
+    if room == 0 || (mag[0] & 1) != 0 || !divisible_by_5_b32(&mag) {
+      hash_nonzero_b32(true, scale, &mag, state);
+    } else {
+      let (norm_mag, dropped) = strip_b32(mag, room);
+      let norm_scale = (scale as i64 - dropped as i64) as i32;
+      hash_nonzero_b32(true, norm_scale, &norm_mag, state);
+    }
+  } else if room == 0 || (limbs[0] & 1) != 0 || !divisible_by_5_b32(limbs) {
+    hash_nonzero_b32(false, scale, limbs, state);
+  } else {
+    let (norm_mag, dropped) = strip_b32(*limbs, room);
+    let norm_scale = (scale as i64 - dropped as i64) as i32;
+    hash_nonzero_b32(false, norm_scale, &norm_mag, state);
+  }
+}
+
+/// Returns the number of significant `u64` limbs in a nonzero magnitude.
+#[inline]
+fn used_u64_limbs<const N: usize>(mag: &[u64; N]) -> usize {
+  let mut used = N;
+  while used > 0 && mag[used - 1] == 0 {
+    used -= 1;
+  }
+  used
+}
+
+/// Hashes a wide `u64` limb dynamic decimal by canonical numeric key without allocating.
+#[inline]
+fn hash_key_b64<const N: usize, H: Hasher>(
+  signed: bool,
+  limbs: &[u64; N],
+  scale: i32,
+  state: &mut H,
+) {
+  if int::unsigned::b64::is_zero(limbs) {
+    hash_zero(state);
+    return;
+  }
+  let room = room_to_min(scale);
+  if signed && int::signed::b64::is_negative(limbs) {
+    let mag = int::signed::b64::unsigned_abs(limbs);
+    if room == 0 || (mag[0] & 1) != 0 || !divisible_by_5_b64(&mag) {
+      let used = used_u64_limbs(&mag);
+      hash_nonzero_words(true, scale, &mag[..used], state);
+    } else {
+      let (norm_mag, dropped) = strip_b64(mag, room);
+      let norm_scale = (scale as i64 - dropped as i64) as i32;
+      let used = used_u64_limbs(&norm_mag);
+      hash_nonzero_words(true, norm_scale, &norm_mag[..used], state);
+    }
+  } else if room == 0 || (limbs[0] & 1) != 0 || !divisible_by_5_b64(limbs) {
+    let used = used_u64_limbs(limbs);
+    hash_nonzero_words(false, scale, &limbs[..used], state);
+  } else {
+    let (norm_mag, dropped) = strip_b64(*limbs, room);
+    let norm_scale = (scale as i64 - dropped as i64) as i32;
+    let used = used_u64_limbs(&norm_mag);
+    hash_nonzero_words(false, norm_scale, &norm_mag[..used], state);
+  }
+}
+
+macro_rules! impl_native_order {
+  ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(
+    impl<D> DynamicDecimal<D, $repr>
+    where
+      (D, U0): Layout<$repr>,
+    {
+      /// Compares two dynamic decimals by exact numeric value.
+      #[must_use]
+      #[inline]
+      pub const fn compare(&self, rhs: &Self) -> Ordering {
+        if self.scale == rhs.scale {
+          return if self.coefficient < rhs.coefficient {
+            Ordering::Less
+          } else if self.coefficient > rhs.coefficient {
+            Ordering::Greater
+          } else {
+            Ordering::Equal
+          };
+        }
+        let (a_neg, a_mag) = impl_native_order!(@load $sign self.coefficient);
+        let (b_neg, b_mag) = impl_native_order!(@load $sign rhs.coefficient);
+        cmp_u128(a_neg, a_mag, self.scale, b_neg, b_mag, rhs.scale, Self::DIGITS)
+      }
+
+      /// Returns a reference to the smaller value, choosing `self` when equal.
+      #[must_use]
+      #[inline]
+      pub const fn min_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
+        match self.compare(rhs) {
+          Ordering::Greater => rhs,
+          Ordering::Less | Ordering::Equal => self,
+        }
+      }
+
+      /// Returns a reference to the larger value, choosing `rhs` when equal.
+      #[must_use]
+      #[inline]
+      pub const fn max_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
+        match self.compare(rhs) {
+          Ordering::Greater => self,
+          Ordering::Less | Ordering::Equal => rhs,
+        }
+      }
+    }
+
+    impl<D> PartialEq for DynamicDecimal<D, $repr>
+    where
+      (D, U0): Layout<$repr>,
+    {
+      #[inline]
+      fn eq(&self, other: &Self) -> bool {
+        matches!(self.compare(other), Ordering::Equal)
+      }
+    }
+
+    impl<D> Eq for DynamicDecimal<D, $repr> where (D, U0): Layout<$repr> {}
+
+    impl<D> PartialOrd for DynamicDecimal<D, $repr>
+    where
+      (D, U0): Layout<$repr>,
+    {
+      #[inline]
+      fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+      }
+    }
+
+    impl<D> Ord for DynamicDecimal<D, $repr>
+    where
+      (D, U0): Layout<$repr>,
+    {
+      #[inline]
+      fn cmp(&self, other: &Self) -> Ordering {
+        self.compare(other)
+      }
+    }
+
+    impl<D> Hash for DynamicDecimal<D, $repr>
+    where
+      (D, U0): Layout<$repr>,
+    {
+      #[inline]
+      fn hash<H: Hasher>(&self, state: &mut H) {
+        let (negative, magnitude) = impl_native_order!(@load $sign self.coefficient);
+        hash_key_u128(negative, magnitude, self.scale, state);
+      }
+    }
+  )+};
+  (@load signed $raw:expr) => {
+    ($raw < 0, $raw.unsigned_abs() as u128)
+  };
+  (@load unsigned $raw:expr) => {
+    (false, $raw as u128)
+  };
+}
+
+macro_rules! impl_fixed_order {
+  (
+    $(#[$doc_cfg:meta])* [$($c:tt)*], $kind:ident, $repr:ty, $inline:ty,
+    $limb:ident, $mod:ident
+  ) => {
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      /// Compares two dynamic decimals by exact numeric value.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn compare(&self, rhs: &Self) -> Ordering {
+        let lhs = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        let other = row_op!(@as_limbs $kind, $repr, &rhs.coefficient);
+        if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (a_neg, a_mag) = impl_fixed_order!(@load_small $limb, Self::SIGNED, lhs, B::U32);
+          let (b_neg, b_mag) = impl_fixed_order!(@load_small $limb, Self::SIGNED, other, B::U32);
+          cmp_u128(a_neg, a_mag, self.scale, b_neg, b_mag, rhs.scale, Self::DIGITS)
+        } else {
+          impl_fixed_order!(@cmp_wide $mod, Self::SIGNED, lhs, self.scale, other, rhs.scale, Self::DIGITS)
+        }
+      }
+
+      /// Returns a reference to the smaller value, choosing `self` when equal.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn min_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
+        match self.compare(rhs) {
+          Ordering::Greater => rhs,
+          Ordering::Less | Ordering::Equal => self,
+        }
+      }
+
+      /// Returns a reference to the larger value, choosing `rhs` when equal.
+      #[must_use]
+      #[inline]
+      pub $($c)* fn max_ref<'a>(&'a self, rhs: &'a Self) -> &'a Self {
+        match self.compare(rhs) {
+          Ordering::Greater => self,
+          Ordering::Less | Ordering::Equal => rhs,
+        }
+      }
+    }
+
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> PartialEq for DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      #[inline]
+      fn eq(&self, other: &Self) -> bool {
+        matches!(self.compare(other), Ordering::Equal)
+      }
+    }
+
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> Eq for DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+    }
+
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> PartialOrd for DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      #[inline]
+      fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+      }
+    }
+
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> Ord for DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      #[inline]
+      fn cmp(&self, other: &Self) -> Ordering {
+        self.compare(other)
+      }
+    }
+
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> Hash for DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      #[inline]
+      fn hash<H: Hasher>(&self, state: &mut H) {
+        let limbs = row_op!(@as_limbs $kind, $repr, &self.coefficient);
+        if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (neg, mag) = impl_fixed_order!(@load_small $limb, Self::SIGNED, limbs, B::U32);
+          hash_key_u128(neg, mag, self.scale, state);
+        } else {
+          impl_fixed_order!(@hash_wide $mod, Self::SIGNED, limbs, self.scale, state);
+        }
+      }
+    }
+  };
+  (@load_small u32, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u32($signed, $limbs, $bits)
+  };
+  (@load_small u64, $signed:expr, $limbs:expr, $bits:expr) => {
+    load_small_u64($signed, $limbs, $bits)
+  };
+  (@cmp_wide b32, $signed:expr, $lhs:expr, $ls:expr, $rhs:expr, $rs:expr, $digits:expr) => {
+    cmp_b32::<N>($signed, $lhs, $ls, $rhs, $rs, $digits)
+  };
+  (@cmp_wide b64, $signed:expr, $lhs:expr, $ls:expr, $rhs:expr, $rs:expr, $digits:expr) => {
+    cmp_b64::<N>($signed, $lhs, $ls, $rhs, $rs, $digits)
+  };
+  (@hash_wide b32, $signed:expr, $limbs:expr, $scale:expr, $state:expr) => {
+    hash_key_b32::<N, _>($signed, $limbs, $scale, $state)
+  };
+  (@hash_wide b64, $signed:expr, $limbs:expr, $scale:expr, $state:expr) => {
+    hash_key_b64::<N, _>($signed, $limbs, $scale, $state)
+  };
+}
+
+macro_rules! impl_array_order {
+  ($($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+) => {$(
+    impl_fixed_order!(
+      [const], inline, $int<B, [$limb; N]>, $int<B, [$limb; N]>, $limb, $mod
+    );
+  )+};
+}
+
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+macro_rules! impl_heap_order {
+  (
+    $pointer:ident, [$cfg:meta];
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
+  ) => {$(
+    impl_fixed_order!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
+  )+};
+}
+
+dynamic_rows!(@natives impl_native_order);
+dynamic_array_shapes!(impl_array_order);
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+dynamic_array_shapes!(impl_heap_order, Box, [any(feature = "std", feature = "alloc")];);
+#[cfg(any(feature = "std", feature = "alloc"))]
+dynamic_array_shapes!(impl_heap_order, Rc, [any(feature = "std", feature = "alloc")];);
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+dynamic_array_shapes!(
+  impl_heap_order,
+  Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
+);
+#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+dynamic_array_shapes!(
+  impl_heap_order,
+  TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
+);

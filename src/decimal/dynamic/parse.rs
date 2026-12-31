@@ -1,0 +1,458 @@
+//! Bounded exact parsing for [`DynamicDecimal`].
+//!
+//! Input syntax matches [`Decimal::parse`](crate::Decimal::parse) verbatim through
+//! `crate::decimal::parse::scan`, while scale calculation and digit counting preserve trailing
+//! zeros and keep `scan_pair` independent of coefficient storage for reuse across fixed and
+//! growing representations.
+
+use core::str::FromStr;
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+use std::sync::Arc;
+#[cfg(any(feature = "std", feature = "alloc"))]
+use std::{boxed::Box, rc::Rc};
+
+#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+use triomphe::Arc as TriompheArc;
+use typenum::U0;
+
+use super::{
+  DynamicDecimal, DynamicDecimalError,
+  rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
+  storage::{
+    finish_b32, finish_b64, finish_u128, pack_b32, pack_b64, pack_u32_small, pack_u64_small,
+  },
+};
+use crate::{
+  Int, Uint,
+  decimal::{ParseErrorKind, parse as fixed_parse},
+  int,
+  layout::Layout,
+  width::FillsRepr,
+};
+
+/// Explicit caller limits enforced by [`VariableScale::parse_with_limits`](crate::traits::VariableScale::parse_with_limits).
+///
+/// The effective byte limit is `min(max_bytes, max(4096, DIGITS + 32))`: callers may tighten the
+/// input ceiling below the type's default, but never raise it above that ceiling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecimalLimits {
+  /// Maximum total input length in bytes, including sign, decimal point, underscores, and
+  /// exponent.
+  pub max_bytes: u32,
+  /// Maximum number of coefficient digits after leading zeros, counting zero as one digit.
+  pub max_digits: u32,
+  /// Maximum inclusive absolute scale `|scale|`, enforced even when the value is zero.
+  pub max_abs_scale: u32,
+}
+
+/// Internal unrestricted limits used by `parse`, keeping type capacity errors as `OutOfRange`.
+pub(crate) const UNRESTRICTED: DecimalLimits = DecimalLimits {
+  max_bytes: u32::MAX,
+  max_digits: u32::MAX,
+  max_abs_scale: u32::MAX,
+};
+
+/// Validated byte span and scale produced by [`scan_pair`].
+#[derive(Clone, Copy)]
+pub(crate) struct ScannedPair {
+  /// Sign of a nonzero coefficient (`false` whenever `is_zero` is `true`).
+  pub(crate) negative: bool,
+  /// `true` when every mantissa digit is `'0'`.
+  pub(crate) is_zero: bool,
+  /// Byte index of the first nonzero mantissa digit, or `end` when `is_zero` is `true`.
+  pub(crate) start: usize,
+  /// Byte index immediately after the mantissa (before `'e'`/`'E'` or at end of input).
+  pub(crate) end: usize,
+  /// Exact number of coefficient digits after leading zeros (`1` when `is_zero` is `true`).
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  pub(crate) digits: u32,
+  /// Exact signed scale `fraction_digits - exponent`.
+  pub(crate) scale: i32,
+}
+
+/// Returns the type's default maximum input length in bytes: `max(4096, digits + 32)`.
+#[inline]
+pub(crate) const fn default_byte_limit(digits: u32) -> u32 {
+  let padded = digits.saturating_add(32);
+  if padded > 4096 { padded } else { 4096 }
+}
+
+/// Validates input bytes against `limits` and `max_type_digits`, returning the exact mantissa
+/// byte range and signed `i32` scale without touching any coefficient storage.
+///
+/// Checks run in priority order: byte limit, empty, syntax, non-finite, leading `-` on unsigned,
+/// `i32` scale bounds, caller absolute scale limit, caller coefficient digit limit, and type
+/// digit capacity.
+pub(crate) const fn scan_pair(
+  bytes: &[u8],
+  max_type_digits: u32,
+  signed: bool,
+  limits: DecimalLimits,
+) -> Result<ScannedPair, DynamicDecimalError> {
+  let type_ceiling = default_byte_limit(max_type_digits);
+  let byte_limit = if limits.max_bytes < type_ceiling {
+    limits.max_bytes
+  } else {
+    type_ceiling
+  };
+  if bytes.len() as u64 > byte_limit as u64 {
+    return Err(DynamicDecimalError::LimitExceeded);
+  }
+
+  // Whole-input syntax check via the fixed decimal scanner. `Ok`, `OutOfRange`, and `Inexact` all
+  // certify valid finite syntax; its scale and digit bounds are discarded.
+  if let Err(err) = fixed_parse::scan(bytes, 1, 0, true) {
+    match err.kind() {
+      ParseErrorKind::Empty => return Err(DynamicDecimalError::Empty),
+      ParseErrorKind::InvalidSyntax => return Err(DynamicDecimalError::InvalidSyntax),
+      ParseErrorKind::NotFinite => return Err(DynamicDecimalError::NotFinite),
+      ParseErrorKind::OutOfRange | ParseErrorKind::Inexact => {}
+      _ => return Err(DynamicDecimalError::InvalidSyntax),
+    }
+  }
+
+  let len = bytes.len();
+  let negative = bytes[0] == b'-';
+  if negative && !signed {
+    return Err(DynamicDecimalError::Negative);
+  }
+
+  let mut pos = if negative || bytes[0] == b'+' { 1 } else { 0 };
+  let mut seen_point = false;
+  let mut has_nonzero = false;
+  let mut first_nonzero = 0_usize;
+  let mut coeff_digits = 0_u64;
+  let mut frac_digits = 0_u64;
+
+  while pos < len {
+    let byte = bytes[pos];
+    if byte == b'e' || byte == b'E' {
+      break;
+    }
+    if byte == b'.' {
+      seen_point = true;
+    } else if byte.is_ascii_digit() {
+      if seen_point {
+        frac_digits += 1;
+      }
+      if has_nonzero {
+        coeff_digits += 1;
+      } else if byte != b'0' {
+        has_nonzero = true;
+        first_nonzero = pos;
+        coeff_digits = 1;
+      }
+    }
+    pos += 1;
+  }
+
+  let mantissa_end = pos;
+  if !has_nonzero {
+    coeff_digits = 1;
+    first_nonzero = mantissa_end;
+  }
+
+  let mut exp_neg = false;
+  let mut exp_mag = 0_u64;
+  if pos < len {
+    // `bytes[pos]` is `b'e'` or `b'E'`.
+    pos += 1;
+    if pos < len && (bytes[pos] == b'+' || bytes[pos] == b'-') {
+      exp_neg = bytes[pos] == b'-';
+      pos += 1;
+    }
+    while pos < len {
+      let byte = bytes[pos];
+      if byte.is_ascii_digit() {
+        exp_mag = exp_mag
+          .saturating_mul(10)
+          .saturating_add((byte - b'0') as u64);
+      }
+      pos += 1;
+    }
+  }
+
+  let exponent = if exp_neg {
+    -(exp_mag as i128)
+  } else {
+    exp_mag as i128
+  };
+  let scale_wide = frac_digits as i128 - exponent;
+  if scale_wide < i32::MIN as i128 || scale_wide > i32::MAX as i128 {
+    return Err(DynamicDecimalError::ScaleOutOfRange);
+  }
+  let scale = scale_wide as i32;
+
+  if scale.unsigned_abs() > limits.max_abs_scale {
+    return Err(DynamicDecimalError::LimitExceeded);
+  }
+  if coeff_digits > limits.max_digits as u64 {
+    return Err(DynamicDecimalError::LimitExceeded);
+  }
+  if coeff_digits > max_type_digits as u64 {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+
+  Ok(ScannedPair {
+    negative: if has_nonzero { negative } else { false },
+    is_zero: !has_nonzero,
+    start: first_nonzero,
+    end: mantissa_end,
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    digits: coeff_digits as u32,
+    scale,
+  })
+}
+
+/// Scans and parses a `u128`-backed dynamic decimal pair (`DIGITS <= 38`).
+#[inline]
+const fn read_pair_u128(
+  bytes: &[u8],
+  max_digits: u32,
+  signed: bool,
+  limits: DecimalLimits,
+  max_mag: u128,
+) -> Result<(bool, u128, i32), DynamicDecimalError> {
+  let scanned = match scan_pair(bytes, max_digits, signed, limits) {
+    Ok(scanned) => scanned,
+    Err(err) => return Err(err),
+  };
+  if scanned.is_zero {
+    return Ok((false, 0, scanned.scale));
+  }
+  let magnitude = int::u128::push_digits(0, bytes, scanned.start, scanned.end);
+  finish_u128(
+    scanned.negative,
+    magnitude,
+    scanned.scale as i64,
+    signed,
+    max_mag,
+  )
+}
+
+macro_rules! impl_wide_parse_kernels {
+  ($limb:ident, $mod:ident, $finish:ident, $pack:ident, $read_pair:ident) => {
+    /// Scans and parses a wide limb-array dynamic decimal pair.
+    #[inline]
+    const fn $read_pair<const N: usize>(
+      bytes: &[u8],
+      max_digits: u32,
+      signed: bool,
+      limits: DecimalLimits,
+      max_mag: &[$limb; N],
+    ) -> Result<([$limb; N], i32), DynamicDecimalError> {
+      let scanned = match scan_pair(bytes, max_digits, signed, limits) {
+        Ok(scanned) => scanned,
+        Err(err) => return Err(err),
+      };
+      if scanned.is_zero {
+        return Ok(([0; N], scanned.scale));
+      }
+      let magnitude = int::unsigned::$mod::push_digits(&[0; N], bytes, scanned.start, scanned.end);
+      match $finish(
+        scanned.negative,
+        &magnitude,
+        scanned.scale as i64,
+        signed,
+        max_mag,
+      ) {
+        Ok((neg, scale)) => Ok(($pack(neg, &magnitude), scale)),
+        Err(err) => Err(err),
+      }
+    }
+  };
+}
+
+impl_wide_parse_kernels!(u32, b32, finish_b32, pack_b32, read_pair_b32);
+impl_wide_parse_kernels!(u64, b64, finish_b64, pack_b64, read_pair_b64);
+
+macro_rules! impl_native_parse {
+  ($($sign:ident, $repr:ident, $bits:literal, $cap:ident;)+) => {$(
+    impl<D> DynamicDecimal<D, $repr>
+    where
+      (D, U0): Layout<$repr>,
+    {
+      /// Parses a finite decimal string under the type's default byte ceiling, preserving the
+      /// exact coefficient and scale without normalizing or rounding.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError`] if the input exceeds the byte ceiling, is empty, has
+      /// invalid syntax, is non-finite, has a leading `-` for an unsigned type, has a scale
+      /// outside `i32`, or has more than `DIGITS` coefficient digits.
+      #[inline]
+      pub const fn parse(text: &str) -> Result<Self, DynamicDecimalError> {
+        Self::parse_with_limits(text, UNRESTRICTED)
+      }
+
+      /// Parses a finite decimal string with explicit [`DecimalLimits`], preserving the exact
+      /// coefficient and scale without normalizing or rounding.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError`] on byte-limit, syntax, sign, scale, custom-limit, or
+      /// type-capacity failure.
+      #[inline]
+      pub const fn parse_with_limits(
+        text: &str,
+        limits: DecimalLimits,
+      ) -> Result<Self, DynamicDecimalError> {
+        match read_pair_u128(text.as_bytes(), Self::DIGITS, Self::SIGNED, limits, Self::MAX_MAG) {
+          Ok((negative, magnitude, scale)) => Ok(Self::from_valid_parts(
+            impl_native_parse!(@pack $sign $repr, negative, magnitude),
+            scale,
+          )),
+          Err(err) => Err(err),
+        }
+      }
+    }
+
+    impl<D> FromStr for DynamicDecimal<D, $repr>
+    where
+      (D, U0): Layout<$repr>,
+    {
+      type Err = DynamicDecimalError;
+
+      #[inline]
+      fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+      }
+    }
+  )+};
+  (@pack signed $repr:ident, $neg:expr, $mag:expr) => {
+    if $neg {
+      (0 as $repr).wrapping_sub($mag as $repr)
+    } else {
+      $mag as $repr
+    }
+  };
+  (@pack unsigned $repr:ident, $neg:expr, $mag:expr) => {{
+    let _ = $neg;
+    $mag as $repr
+  }};
+}
+
+macro_rules! impl_fixed_parse {
+  (
+    $(#[$doc_cfg:meta])* [$($c:tt)*], $kind:ident, $repr:ty, $inline:ty,
+    $limb:ident, $mod:ident
+  ) => {
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      /// Parses a finite decimal string under the type's default byte ceiling, preserving the
+      /// exact coefficient and scale without normalizing or rounding.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError`] if the input exceeds the byte ceiling, is empty, has
+      /// invalid syntax, is non-finite, has a leading `-` for an unsigned type, has a scale
+      /// outside `i32`, or has more than `DIGITS` coefficient digits.
+      #[inline]
+      pub $($c)* fn parse(text: &str) -> Result<Self, DynamicDecimalError> {
+        Self::parse_with_limits(text, UNRESTRICTED)
+      }
+
+      /// Parses a finite decimal string with explicit [`DecimalLimits`], preserving the exact
+      /// coefficient and scale without normalizing or rounding.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError`] on byte-limit, syntax, sign, scale, custom-limit, or
+      /// type-capacity failure.
+      #[inline]
+      pub $($c)* fn parse_with_limits(
+        text: &str,
+        limits: DecimalLimits,
+      ) -> Result<Self, DynamicDecimalError> {
+        let (limbs, scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+          let (negative, magnitude, scale) = row_op!(
+            @try [$($c)*],
+            read_pair_u128(text.as_bytes(), Self::DIGITS, Self::SIGNED, limits, Self::MAX_SMALL)
+          );
+          (impl_fixed_parse!(@pack_small $limb, negative, magnitude), scale)
+        } else {
+          row_op!(
+            @try [$($c)*],
+            impl_fixed_parse!(
+              @read_wide $mod, text.as_bytes(), Self::DIGITS, Self::SIGNED, limits, &Self::MAX_WIDE
+            )
+          )
+        };
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), scale))
+      }
+    }
+
+    $(#[$doc_cfg])*
+    impl<D, B, const N: usize> FromStr for DynamicDecimal<D, $repr>
+    where
+      B: FillsRepr<[$limb; N]>,
+      D: RowDigits<$repr, $inline>,
+    {
+      type Err = DynamicDecimalError;
+
+      #[inline]
+      fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+      }
+    }
+  };
+  (@pack_small u32, $neg:expr, $mag:expr) => {
+    pack_u32_small::<N>($neg, $mag)
+  };
+  (@pack_small u64, $neg:expr, $mag:expr) => {
+    pack_u64_small::<N>($neg, $mag)
+  };
+  (@read_wide b32, $bytes:expr, $digits:expr, $signed:expr, $limits:expr, $max:expr) => {
+    read_pair_b32::<N>($bytes, $digits, $signed, $limits, $max)
+  };
+  (@read_wide b64, $bytes:expr, $digits:expr, $signed:expr, $limits:expr, $max:expr) => {
+    read_pair_b64::<N>($bytes, $digits, $signed, $limits, $max)
+  };
+}
+
+macro_rules! impl_array_parse {
+  ($($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+) => {$(
+    impl_fixed_parse!(
+      [const], inline, $int<B, [$limb; N]>, $int<B, [$limb; N]>, $limb, $mod
+    );
+  )+};
+}
+
+#[cfg(any(
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+macro_rules! impl_heap_parse {
+  (
+    $pointer:ident, [$cfg:meta];
+    $($_sign:ident, $int:ident, $limb:ident, $mod:ident;)+
+  ) => {$(
+    impl_fixed_parse!(
+      #[cfg_attr(docsrs, doc(cfg($cfg)))]
+      [], heap, $int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>, $limb, $mod
+    );
+  )+};
+}
+
+dynamic_rows!(@natives impl_native_parse);
+dynamic_array_shapes!(impl_array_parse);
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+dynamic_array_shapes!(impl_heap_parse, Box, [any(feature = "std", feature = "alloc")];);
+#[cfg(any(feature = "std", feature = "alloc"))]
+dynamic_array_shapes!(impl_heap_parse, Rc, [any(feature = "std", feature = "alloc")];);
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+dynamic_array_shapes!(
+  impl_heap_parse,
+  Arc, [all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr")];
+);
+#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+dynamic_array_shapes!(
+  impl_heap_parse,
+  TriompheArc, [all(feature = "triomphe", target_has_atomic = "ptr")];
+);
