@@ -17,12 +17,13 @@ use typenum::{IsLessOrEqual, LeEq, U18, U30, U65, U215, U216};
 
 use super::refuse_null;
 use crate::{
-  Decimal, FitsBits, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
-  NonZeroUintRepr, Rounded, RoundingPolicy, Scaled, Storage, Uint, UintRepr,
+  Decimal, DynamicDecimal, FitsBits, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
+  NonZeroUintRepr, Rounded, RoundingPolicy, Scaled, Storage, Uint, UintRepr, VariableScale,
   db::{
     Coefficient, CoefficientValue, DbError,
     number::{FromNumber, Number},
-    sealed::{FitsCoefficient, FitsMysqlDecimal, FitsMysqlInteger},
+    pg_numeric::dynamic::format_mysql_dynamic,
+    sealed::{FitsCoefficient, FitsMysqlDecimal, FitsMysqlDynamic, FitsMysqlInteger},
   },
   integer::Parts,
   layout::{LayoutDigits, Token},
@@ -140,6 +141,21 @@ decimals! {
   [P] [Rounded<Scaled<Decimal<I, F, R>>, P>]: ROUNDED;
 }
 
+#[cfg_attr(docsrs, doc(cfg(feature = "sqlx-mysql")))]
+impl<D, R> Type<MySql> for DynamicDecimal<D, R>
+where
+  Self: VariableScale,
+  (D, R): FitsMysqlDynamic,
+{
+  fn type_info() -> MySqlTypeInfo {
+    decimal()
+  }
+
+  fn compatible(ty: &MySqlTypeInfo) -> bool {
+    matches!(Kind::of(ty), Some(Kind::Decimal))
+  }
+}
+
 /// Implements `Type` for the integers that fit an integer type or a `DECIMAL`, written
 /// `type: storage, signed, most bits`, and for the non-zero ones after them. A wider one does not
 /// compile.
@@ -227,6 +243,7 @@ macro_rules! decode {
 decode! {
   [I, F, R] [Decimal<I, F, R>] [R: Storage, (I, F): Layout<R>];
   [I, F, R] [Scaled<Decimal<I, F, R>>] [R: Storage, (I, F): Layout<R>];
+  [D, R] [DynamicDecimal<D, R>] [DynamicDecimal<D, R>: VariableScale];
   [I, F, R, P] [Rounded<Decimal<I, F, R>, P>]
     [R: Storage, (I, F): Layout<R>, P: RoundingPolicy];
   [I, F, R, P] [Rounded<Scaled<Decimal<I, F, R>>, P>]
@@ -298,6 +315,22 @@ where
   /// Writes the value alone: a `DECIMAL` has the scale of its column.
   fn encode_by_ref(&self, buf: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
     write_decimal(self.value(), buf)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "sqlx-mysql")))]
+impl<D, R> Encode<'_, MySql> for DynamicDecimal<D, R>
+where
+  Self: VariableScale,
+  (D, R): FitsMysqlDynamic,
+{
+  /// Writes the value as plain fixed-point `DECIMAL` text with no exponent. Rejects negative
+  /// scales (`DbError::Scale`), scales above 30 (`DbError::ScaleTooLarge`), and coefficients above
+  /// 65 digits (`DbError::OutOfRange`).
+  fn encode_by_ref(&self, buf: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
+    let mut text = [0_u8; 68];
+    let s = format_mysql_dynamic(self, &mut text)?;
+    <&str as Encode<'_, MySql>>::encode(s, buf)
   }
 }
 

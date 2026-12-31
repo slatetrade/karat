@@ -20,12 +20,13 @@ use super::{
   buffer,
 };
 use crate::{
-  Decimal, FitsBits, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
-  NonZeroUintRepr, Scaled, Storage, Uint, UintRepr,
+  Decimal, DynamicDecimal, FitsBits, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
+  NonZeroUintRepr, Scaled, Storage, Uint, UintRepr, VariableScale,
   db::{
     DbError,
     number::{FromNumber, Number},
-    sealed::{FitsIntegerColumn, FitsMysqlDecimal, FitsMysqlInteger},
+    pg_numeric::dynamic::format_mysql_dynamic,
+    sealed::{FitsIntegerColumn, FitsMysqlDecimal, FitsMysqlDynamic, FitsMysqlInteger},
   },
   integer::Parts,
   layout::{LayoutDigits, Token},
@@ -173,6 +174,26 @@ macro_rules! decimals {
 decimals! {
   Decimal<I, F, R>: core::convert::identity;
   Scaled<Decimal<I, F, R>>: Self::value;
+}
+
+#[cfg_attr(
+  docsrs,
+  doc(cfg(any(feature = "diesel-mariadb", feature = "diesel-mysql")))
+)]
+impl<D, R, DB> ToSql<Numeric, DB> for DynamicDecimal<D, R>
+where
+  DB: MysqlLike,
+  Self: VariableScale,
+  (D, R): FitsMysqlDynamic,
+{
+  /// Writes plain fixed-point `DECIMAL` text with no exponent, rejecting negative scales
+  /// (`DbError::Scale`), scales above 30 (`DbError::ScaleTooLarge`), and coefficients above 65
+  /// digits (`DbError::OutOfRange`).
+  fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, DB>) -> serialize::Result {
+    let mut text = [0_u8; 68];
+    let s = format_mysql_dynamic(self, &mut text)?;
+    DB::write(Parameter::Text(&s), out)
+  }
 }
 
 /// Implements `ToSql` for the integers that fit a `DECIMAL`, those of at most `$most` bits.
