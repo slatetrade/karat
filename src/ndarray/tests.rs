@@ -44,23 +44,11 @@ fn dynamic_decimal_scalar_operations() {
     let ga = arr1(&[G18::parse("1.25").unwrap(), G18::parse("1.75").unwrap()]);
     let ghalf = G18::parse("0.5").unwrap();
     let gprod = &ga * ghalf.clone();
-    assert_eq!(
-      gprod[0].into_parts(),
-      G18::parse("0.625").unwrap().into_parts()
-    );
-    assert_eq!(
-      gprod[1].into_parts(),
-      G18::parse("0.875").unwrap().into_parts()
-    );
+    assert_eq!(gprod[0].as_parts(), G18::parse("0.625").unwrap().as_parts());
+    assert_eq!(gprod[1].as_parts(), G18::parse("0.875").unwrap().as_parts());
     let gsum = &ga + ghalf;
-    assert_eq!(
-      gsum[0].into_parts(),
-      G18::parse("1.75").unwrap().into_parts()
-    );
-    assert_eq!(
-      gsum[1].into_parts(),
-      G18::parse("2.25").unwrap().into_parts()
-    );
+    assert_eq!(gsum[0].as_parts(), G18::parse("1.75").unwrap().as_parts());
+    assert_eq!(gsum[1].as_parts(), G18::parse("2.25").unwrap().as_parts());
   }
 }
 

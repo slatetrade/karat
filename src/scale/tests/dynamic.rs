@@ -189,8 +189,8 @@ fn growing_multi_chunk_round_trip() {
   let mut slice = bytes.as_slice();
   let mut reader = MemTrackingInput::new(&mut slice, 625 * 8 + 1);
   let decoded = GrowingDecimal::<U1048576>::decode(&mut reader).expect("multi-chunk decode");
-  assert!(slice.is_empty());
   assert_eq!(reader.used_mem(), 625 * 8);
+  assert!(slice.is_empty());
   assert_eq!(decoded.into_parts(), v.into_parts());
 }
 

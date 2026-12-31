@@ -123,7 +123,7 @@ fn dynamic_decimal_schemas() {
 fn dynamic_heap_and_growing_schemas() {
   use std::rc::Rc;
 
-  use ::schemars::schema_for;
+  use ::schemars::SchemaGenerator;
   use karat::{GrowingDecimal, typenum::U4096};
 
   type Inline76 = DynamicDecimal<U76, Int<U256, [u64; 4]>>;
@@ -180,24 +180,27 @@ fn dynamic_heap_and_growing_schemas() {
     Some(&json!({ "digits": 4096, "signed": true }))
   );
 
-  // Signed, unsigned, and growing with identical `D = U18` coexist in one schema with zero
-  // definition collisions.
-  #[allow(dead_code)]
-  #[derive(JsonSchema)]
-  struct Bundle {
-    signed: DynamicDecimal<U18, i64>,
-    unsigned: DynamicDecimal<U18, u64>,
-    growing: GrowingDecimal<U18>,
-  }
-  let root = schema_for!(Bundle);
-  let defs = root
-    .as_value()
-    .get("$defs")
-    .and_then(|v| v.as_object())
-    .expect("$defs");
-  assert!(defs.contains_key("DynamicDecimal_18"));
-  assert!(defs.contains_key("UnsignedDynamicDecimal_18"));
-  assert!(defs.contains_key("GrowableDecimal_18"));
+  // Signed, unsigned, and growing with identical `D = U18` coexist in `$defs` with zero
+  // definition collisions, while equivalent storage representations deduplicate cleanly.
+  let mut generator = SchemaGenerator::default();
+  let ref_signed = generator.subschema_for::<DynamicDecimal<U18, i64>>();
+  let ref_signed_arr = generator.subschema_for::<DynamicDecimal<U18, Int<U64, [u64; 1]>>>();
+  let ref_unsigned = generator.subschema_for::<DynamicDecimal<U18, u64>>();
+  let ref_growing = generator.subschema_for::<GrowingDecimal<U18>>();
+  assert_eq!(
+    ref_signed.as_value(),
+    &json!({"$ref": "#/$defs/DynamicDecimal_18"})
+  );
+  assert_eq!(ref_signed_arr, ref_signed);
+  assert_eq!(
+    ref_unsigned.as_value(),
+    &json!({"$ref": "#/$defs/UnsignedDynamicDecimal_18"})
+  );
+  assert_eq!(
+    ref_growing.as_value(),
+    &json!({"$ref": "#/$defs/GrowableDecimal_18"})
+  );
+  assert_eq!(generator.definitions().len(), 3);
 }
 
 #[cfg(feature = "serde")]

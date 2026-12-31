@@ -166,13 +166,17 @@ fn sample_offset_fixed<RngT: Rng + ?Sized>(
   }
 }
 
-/// Validates and aligns a fixed-width dynamic range, returning `(low_aligned, high_inclusive,
-/// low_words, span_words, span_bits)`.
-fn align_fixed<T>(
-  low: &T,
-  high: &T,
-  inclusive: bool,
-) -> Result<(T, T, [u64; 16], [u64; 16], u32), Error>
+/// Validated and scale-aligned fixed-width range state.
+struct AlignedFixed<T> {
+  low: T,
+  high: T,
+  low_words: [u64; 16],
+  span: [u64; 16],
+  span_bits: u32,
+}
+
+/// Validates and aligns a fixed-width dynamic range.
+fn align_fixed<T>(low: &T, high: &T, inclusive: bool) -> Result<AlignedFixed<T>, Error>
 where
   T: VariableScale + FixedRow,
 {
@@ -203,7 +207,13 @@ where
     T::from_validated_coeff_le(&hi_bytes[..width], target)
   };
   let span_bits = fixed_words_bit_len(&span[..word_count]);
-  Ok((low_a, high_incl, low_words, span, span_bits))
+  Ok(AlignedFixed {
+    low: low_a,
+    high: high_incl,
+    low_words,
+    span,
+    span_bits,
+  })
 }
 
 /// Builds the precomputed inclusive range bounds `(low_aligned, high_inclusive, span_bits)` for a
@@ -212,8 +222,8 @@ pub(crate) fn bounds_fixed<T>(low: &T, high: &T, inclusive: bool) -> Result<(T, 
 where
   T: VariableScale + FixedRow,
 {
-  let (low_a, high_incl, _, _, span_bits) = align_fixed(low, high, inclusive)?;
-  Ok((low_a, high_incl, span_bits))
+  let aligned = align_fixed(low, high, inclusive)?;
+  Ok((aligned.low, aligned.high, aligned.span_bits))
 }
 
 /// Draws one unbiased sample from precomputed inclusive fixed-width [`DynamicDecimal`] bounds.
@@ -252,18 +262,18 @@ where
   T: VariableScale + FixedRow,
   RngT: Rng + ?Sized,
 {
-  let (low_a, _, low_words, span_words, span_bits) = align_fixed(low, high, inclusive)?;
-  if span_bits == 0 {
-    return Ok(low_a);
+  let aligned = align_fixed(low, high, inclusive)?;
+  if aligned.span_bits == 0 {
+    return Ok(aligned.low);
   }
-  let offset = sample_offset_fixed(&span_words, span_bits, rng);
+  let offset = sample_offset_fixed(&aligned.span, aligned.span_bits, rng);
   let width = T::COEFF_BYTES;
-  let sum = add_words_mod(&low_words, &offset, width);
+  let sum = add_words_mod(&aligned.low_words, &offset, width);
   let mut out_bytes = [0u8; 128];
   words_to_le_bytes(&sum, &mut out_bytes[..width]);
   Ok(T::from_validated_coeff_le(
     &out_bytes[..width],
-    low_a.scale(),
+    aligned.low.scale(),
   ))
 }
 
@@ -289,23 +299,27 @@ where
   }
 }
 
-/// Validates and aligns a `Growing` range, returning `(low_aligned, high_inclusive, span_buf,
-/// span_used, span_bits)`.
+/// Validated and scale-aligned `Growing` range state.
+#[cfg(any(feature = "std", feature = "alloc"))]
+struct AlignedGrowing<D> {
+  low: DynamicDecimal<D, Growing>,
+  high: DynamicDecimal<D, Growing>,
+  span_buf: crate::int::work::WorkBuf<u64>,
+  span_used: usize,
+  span_bits: u32,
+}
+
+/// Precomputed inclusive bounds and span bit width for a `Growing` decimal range.
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub(crate) type GrowingBounds<D> = (DynamicDecimal<D, Growing>, DynamicDecimal<D, Growing>, u32);
+
+/// Validates and aligns a `Growing` range.
 #[cfg(any(feature = "std", feature = "alloc"))]
 fn align_growing<D>(
   low: &DynamicDecimal<D, Growing>,
   high: &DynamicDecimal<D, Growing>,
   inclusive: bool,
-) -> Result<
-  (
-    DynamicDecimal<D, Growing>,
-    DynamicDecimal<D, Growing>,
-    crate::int::work::WorkBuf<u64>,
-    usize,
-    u32,
-  ),
-  Error,
->
+) -> Result<AlignedGrowing<D>, Error>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -337,7 +351,13 @@ where
   let (span_buf, span_used) = growing_span_words(&low_a, &high_incl)?;
   let span_bits =
     u32::try_from(Growing::words_bit_len(&span_buf[..span_used])).map_err(|_| Error::NonFinite)?;
-  Ok((low_a, high_incl, span_buf, span_used, span_bits))
+  Ok(AlignedGrowing {
+    low: low_a,
+    high: high_incl,
+    span_buf,
+    span_used,
+    span_bits,
+  })
 }
 
 /// Builds the precomputed inclusive range bounds `(low_aligned, high_inclusive, span_bits)` for a
@@ -347,12 +367,12 @@ pub(crate) fn bounds_growing<D>(
   low: &DynamicDecimal<D, Growing>,
   high: &DynamicDecimal<D, Growing>,
   inclusive: bool,
-) -> Result<(DynamicDecimal<D, Growing>, DynamicDecimal<D, Growing>, u32), Error>
+) -> Result<GrowingBounds<D>, Error>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
-  let (low_a, high_incl, _, _, span_bits) = align_growing(low, high, inclusive)?;
-  Ok((low_a, high_incl, span_bits))
+  let aligned = align_growing(low, high, inclusive)?;
+  Ok((aligned.low, aligned.high, aligned.span_bits))
 }
 
 /// Adds a non-negative `offset` slice to `low_a` (preserving `low_a.scale()`).
@@ -477,11 +497,11 @@ where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
   RngT: Rng + ?Sized,
 {
-  let (low_a, _, span_buf, span_used, span_bits) = align_growing(low, high, inclusive)?;
+  let aligned = align_growing(low, high, inclusive)?;
   Ok(sample_growing_span(
-    &low_a,
-    &span_buf[..span_used],
-    span_bits,
+    &aligned.low,
+    &aligned.span_buf[..aligned.span_used],
+    aligned.span_bits,
     rng,
   ))
 }

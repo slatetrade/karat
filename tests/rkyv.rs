@@ -434,13 +434,15 @@ fn archive_dynamic_decimal_access_and_scale() {
   );
 
   // `1.5 == 1.50` across archive views while retaining distinct scales.
+  let mut buf_a = [0u8; 8];
   let a = write(
     &DynamicDecimal::<U9, i32>::from_parts(15, 1).unwrap(),
-    &mut [0u8; 8],
+    &mut buf_a,
   );
+  let mut buf_b = [0u8; 8];
   let b = write(
     &DynamicDecimal::<U9, i32>::from_parts(150, 2).unwrap(),
-    &mut [0u8; 8],
+    &mut buf_b,
   );
   let ca = read::<DynamicDecimal<U9, i32>>(&a).checked().unwrap();
   let cb = read::<DynamicDecimal<U9, i32>>(&b).checked().unwrap();

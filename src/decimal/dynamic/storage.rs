@@ -23,8 +23,8 @@ use crate::{
 ))]
 #[inline]
 pub(super) fn write_limbs_u32<const N: usize>(limbs: &[u32; N], dst: &mut [u8]) {
-  for (part, &limb) in dst.chunks_exact_mut(4).zip(limbs.iter()) {
-    part.copy_from_slice(&limb.to_le_bytes());
+  for (part, &limb) in dst.as_chunks_mut::<4>().0.iter_mut().zip(limbs.iter()) {
+    *part = limb.to_le_bytes();
   }
 }
 
@@ -37,8 +37,8 @@ pub(super) fn write_limbs_u32<const N: usize>(limbs: &[u32; N], dst: &mut [u8]) 
 ))]
 #[inline]
 pub(super) fn write_limbs_u64<const N: usize>(limbs: &[u64; N], dst: &mut [u8]) {
-  for (part, &limb) in dst.chunks_exact_mut(8).zip(limbs.iter()) {
-    part.copy_from_slice(&limb.to_le_bytes());
+  for (part, &limb) in dst.as_chunks_mut::<8>().0.iter_mut().zip(limbs.iter()) {
+    *part = limb.to_le_bytes();
   }
 }
 
