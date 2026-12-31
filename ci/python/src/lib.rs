@@ -7,9 +7,7 @@ use karat::{
   NonZeroUint, Rounded, Saturating, Scaled, Uint, Wrapping, X87, aliases, bf16, f4e2m1, f6e2m3,
   f6e3m2, f8e4m3, f8e5m2, f80,
   traits::{FixedByteSeq, IntegerBytes},
-  typenum::{
-    Diff, U, U0, U1, U2, U7, U8, U10, U15, U18, U64, U76, U128, U256, U308, U4096, U65536,
-  },
+  typenum::{Diff, U, U0, U1, U2, U7, U8, U10, U15, U18, U64, U76, U128, U256, U308, U65536},
   u1024,
 };
 use pyo3::{
@@ -275,7 +273,7 @@ fn decimals(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
 
     type DynBoxed = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
-    type DynGrowing = karat::GrowingDecimal<U4096>;
+    type DynGrowing = karat::GrowingDecimal<karat::typenum::U4096>;
     pair::<DynBoxed>(
       module,
       "dyn_boxed",
