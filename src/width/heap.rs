@@ -3,14 +3,10 @@
 //! pointers in an `Arc`, with the `std` or the `alloc` feature; and on such a target in a
 //! `triomphe::Arc`, with the `triomphe` feature.
 //!
-//! The array is the inline storage of the pointer, `Inline`, whose rows compute every value. Each
-//! row of a heap storage lends the arrays of its operands to the row of the same name of the
-//! array, through `Borrow`, and puts each array that it returns in an allocation of its own, as
-//! `from_inline` does. The exceptions are zero, which is built in its allocation, and the
-//! conversions with the non-zero storage, which is the pointer itself. A `Box` holds its value in
-//! place: it stores a value and the casts between the signs, the saturating ones among them, in
-//! its allocation. The shared pointers never write a value that they hold: they replace the pointer
-//! with a new allocation.
+//! A heap row borrows its operands. The builder stages small boxed results inline and lends
+//! larger results in their allocation. A row that already has an inline result lends it to
+//! `from_inline`. A `Box` updates its own allocation. Shared pointers replace the pointer
+//! and leave other owners alone.
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 use core::borrow::BorrowMut;
@@ -18,7 +14,7 @@ use core::{borrow::Borrow, cmp::Ordering, fmt, hash::Hasher, num::ParseIntError}
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
 use std::sync::Arc;
 #[cfg(any(feature = "std", feature = "alloc"))]
-use std::{boxed::Box, rc::Rc, vec};
+use std::{boxed::Box, rc::Rc, vec, vec::Vec};
 
 use super::{
   BitsFill, BitsOf, InlineIntRepr, InlineUintRepr, IntCore, IntRepr, NonZeroIntRepr, NonZeroRepr,
@@ -28,8 +24,11 @@ use super::{
 use super::{IntReprMut, MutableRepr, UintReprMut};
 use crate::{
   FromFloatError, Int, RoundingMode, Uint,
-  int::float::{FloatFormat, FloatParts, Leading, Rounded},
-  layout::Token,
+  int::{
+    AssignMode, DivError, DivFlags, DivKind, DivMode, DivPlan, PowerDecision, ProductDecision,
+    float::{FloatFormat, FloatParts, Leading, Rounded},
+  },
+  layout::{Token, Work},
 };
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
 use triomphe::Arc as TriompheArc;
@@ -44,6 +43,249 @@ use triomphe::Arc as TriompheArc;
 pub trait ArrayLimb: Copy {
   /// Zero.
   const ZERO: Self;
+  /// The limb with every bit set.
+  const ONES: Self;
+  /// Zeroes `slice` with writes that the compiler keeps even when nothing reads them.
+  #[cfg(feature = "zeroize")]
+  fn zeroize_slice(slice: &mut [Self]);
+  /// Adds `rhs` into `acc` in place at `bits` bits under `mode`.
+  #[track_caller]
+  fn sum_assign_step<const N: usize, const SIGNED: bool>(
+    acc: &mut [Self; N],
+    rhs: &[Self; N],
+    bits: u32,
+    mode: AssignMode,
+  );
+  /// Multiplies owned items into `acc` in place under `mode`, keeping at most one work block.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[track_caller]
+  fn product_fold_owned_at<const N: usize, const SIGNED: bool, Item, I>(
+    acc: &mut [Self; N],
+    iter: I,
+    bits: u32,
+    mode: AssignMode,
+    place: Work,
+  ) where
+    Item: Borrow<[Self; N]>,
+    I: Iterator<Item = Item>;
+  /// Multiplies items from `iter` under `mode`, sharing one accumulator and at most one work block
+  /// and building the result once at the end.
+  #[track_caller]
+  fn product_fold_at_with<const N: usize, const SIGNED: bool, Item, I, P>(
+    iter: I,
+    bits: u32,
+    mode: AssignMode,
+    place: Work,
+    one: impl FnOnce() -> P,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> P
+  where
+    Item: Borrow<[Self; N]>,
+    I: Iterator<Item = Item>;
+  /// Allocates a fitting `lhs + rhs` (or `lhs - rhs` when `SUB`) directly into a `Box`.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  fn boxed_add_sub_fit<const N: usize, const SUB: bool>(
+    lhs: &[Self; N],
+    rhs: &[Self; N],
+  ) -> Box<[Self; N]>;
+  /// Allocates a fitting `-value` directly into a `Box`.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  fn boxed_neg_fit<const N: usize>(value: &[Self; N]) -> Box<[Self; N]>;
+  /// Returns `true` if `limbs` fits in `bits` bits, in two's complement if `signed`.
+  fn limbs_fit_bits(limbs: &[Self], bits: u32, signed: bool) -> bool;
+  /// Returns `true` if `limbs` is negative in two's complement when `signed`.
+  fn limbs_is_negative(limbs: &[Self], signed: bool) -> bool;
+  /// Writes `limbs` into `out`, extended by `fill`, overwriting every limb.
+  fn read_limbs_into<const N: usize>(out: &mut [Self; N], limbs: &[Self], fill: Self);
+  /// Writes the low `bits` bits of `word` into `out`, zero- or sign-extended, overwriting every limb.
+  fn from_words_into<const N: usize>(
+    out: &mut [Self; N],
+    word: impl Fn(usize) -> u64,
+    bits: u32,
+    signed: bool,
+  );
+  /// Writes the low `bits` bits of `word` (whose words from `count` up are zero if `!fill_ones`
+  /// or `u64::MAX` if `fill_ones`) into `out`, zero- or sign-extended, overwriting every limb.
+  fn from_words_filled_into<const N: usize>(
+    out: &mut [Self; N],
+    word: impl Fn(usize) -> u64,
+    count: usize,
+    fill_ones: bool,
+    bits: u32,
+    signed: bool,
+  );
+  /// Negates `out` in place in two's complement.
+  fn negate_in_place<const N: usize>(out: &mut [Self; N]);
+  /// Copies a magnitude region into zeroed `out`, negates if `negative`, and extends to `bits`.
+  fn finish_region_into<const N: usize, const SIGNED: bool>(
+    out: &mut [Self; N],
+    src: &[Self],
+    negative: bool,
+    bits: u32,
+  );
+  /// Decides a product by operand bit lengths before any result allocation.
+  fn decide_product<const N: usize, const SIGNED: bool>(
+    lhs: &[Self; N],
+    rhs: &[Self; N],
+    bits: u32,
+  ) -> ProductDecision;
+  /// Computes an open product inside working space and lends the region to `publish`.
+  #[track_caller]
+  fn open_product_at_with<const N: usize, const SIGNED: bool, R>(
+    lhs: &[Self; N],
+    rhs: &[Self; N],
+    bits: u32,
+    checked: bool,
+    place: Work,
+    publish: impl FnOnce(&[Self], bool, bool) -> R,
+  ) -> Option<R>;
+  /// Decides a power by operand bit lengths before any result allocation.
+  fn decide_power<const N: usize, const SIGNED: bool>(
+    base: &[Self; N],
+    exp: u32,
+    bits: u32,
+  ) -> PowerDecision;
+  /// Computes an open power inside working space and lends the finalized limbs to `publish`.
+  #[track_caller]
+  fn open_power_at_with<const N: usize, const SIGNED: bool, R>(
+    base: &[Self; N],
+    exp: u32,
+    bits: u32,
+    checked: bool,
+    place: Work,
+    publish: impl FnOnce(&[Self]) -> R,
+  ) -> Option<R>;
+  /// Computes an exact quotient for `DivKind::{Word, Estimate, Long}` inside working space.
+  fn exact_division_at_with<const N: usize, const SIGNED: bool, R>(
+    lhs: &[Self; N],
+    rhs: &[Self; N],
+    plan: DivPlan,
+    place: Work,
+    publish: impl FnOnce(&[Self], Self, bool) -> R,
+  ) -> Option<R>;
+  /// Computes a pending same-sign next multiple inside working space.
+  #[allow(
+    clippy::too_many_arguments,
+    reason = "unboxed result-builder callbacks avoid allocating on failure"
+  )]
+  #[track_caller]
+  fn multiple_at_with<const N: usize, const SIGNED: bool, R>(
+    lhs: &[Self; N],
+    rhs: &[Self; N],
+    plan: DivPlan,
+    bits: u32,
+    checked: bool,
+    place: Work,
+    copy_lhs: impl FnOnce() -> R,
+    add_limb: impl FnOnce(Self) -> R,
+    publish: impl FnOnce(&[Self], bool, bool) -> R,
+  ) -> Option<R>;
+  /// Writes `|lhs| + delta` with `lhs`'s sign into zeroed `out`, extended to `bits`.
+  fn write_mag_add_limb<const N: usize, const SIGNED: bool>(
+    out: &mut [Self; N],
+    lhs: &[Self; N],
+    plan: DivPlan,
+    delta: Self,
+    bits: u32,
+  );
+  /// Least common multiple of `|lhs|` and `|rhs|` checked against `bits` bits inside working space.
+  fn checked_lcm_at_with<const N: usize, const SIGNED: bool, R>(
+    lhs: &[Self; N],
+    rhs: &[Self; N],
+    bits: u32,
+    place: Work,
+    zero: impl FnOnce() -> R,
+    from_words: impl FnOnce([u64; 4]) -> R,
+    publish: impl FnOnce(&[Self], usize) -> R,
+  ) -> Option<R>;
+  /// Multiplicative inverse of `value` modulo `|modulus|` inside working space.
+  fn inv_mod_at_with<const N: usize, const SIGNED: bool, R>(
+    value: &[Self; N],
+    modulus: &[Self; N],
+    place: Work,
+    zero: impl FnOnce() -> R,
+    from_u128_cb: impl FnOnce(u128) -> R,
+    publish: impl FnOnce(&[Self]) -> R,
+  ) -> Option<Option<R>>;
+  /// Writes `|modulus| - 1` for a signed modulus into zeroed `out`.
+  fn signed_mag_minus_one_into<const N: usize>(out: &mut [Self; N], modulus: &[Self; N]);
+  /// Signed modular power for a negative exponent inside working space.
+  #[allow(
+    clippy::too_many_arguments,
+    reason = "unboxed result-builder callbacks avoid allocating on failure"
+  )]
+  fn signed_pow_mod_neg_at_with<const N: usize, R>(
+    base: &[Self; N],
+    exp: &[Self; N],
+    modulus: &[Self; N],
+    place: Work,
+    zero: impl FnOnce() -> R,
+    one: impl FnOnce() -> R,
+    minus_one: impl FnOnce() -> R,
+    from_u128_cb: impl FnOnce(u128) -> R,
+    publish: impl FnOnce(&[Self]) -> R,
+  ) -> Option<Option<R>>;
+  /// Writes a `u128` into zeroed `out`.
+  fn write_u128_into<const N: usize>(out: &mut [Self; N], value: u128);
+  /// Writes four 64-bit words into zeroed `out`.
+  fn write_words4_into<const N: usize>(out: &mut [Self; N], words: [u64; 4]);
+  /// Parses text in `radix` directly into a freshly allocated owner on success.
+  fn from_str_radix_at_with<const N: usize, const SIGNED: bool, P>(
+    bytes: &[u8],
+    radix: u32,
+    bits: u32,
+    nonzero: bool,
+    place: Work,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Result<P, ParseIntError>;
+  /// Parses raw digits in `radix` directly into a freshly allocated owner on success.
+  fn checked_read_digits_at_with<const N: usize, P>(
+    digits: &[u8],
+    be: bool,
+    radix: u32,
+    bits: u32,
+    place: Work,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Option<P>;
+  /// Parses a one-shot base iterator directly into a freshly allocated owner on success.
+  fn read_base_at_with<const N: usize, I: Iterator<Item = u64>, P>(
+    digits: I,
+    base: u64,
+    be: bool,
+    bits: u32,
+    place: Work,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Option<P>;
+  /// Parses separated `ruint` digits directly into a freshly allocated owner on success.
+  fn read_ruint_at_with<const N: usize, P>(
+    digits: &[u8],
+    radix: u32,
+    bits: u32,
+    nonzero: bool,
+    place: Work,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Result<P, ParseIntError>;
+  /// Parses unseparated hex digits directly into a freshly allocated owner on success.
+  fn read_hex_digits_at_with<const N: usize, P>(
+    digits: &[u8],
+    bits: u32,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Result<P, ParseIntError>;
+  /// Parses negative hex digits directly into a freshly allocated owner on success.
+  #[cfg(feature = "async-graphql")]
+  fn negative_hex_at_with<const N: usize, P>(
+    digits: &[u8],
+    bits: u32,
+    nonzero: bool,
+    alloc_zero: fn() -> P,
+    payload_mut: fn(&mut P) -> &mut [Self; N],
+  ) -> Result<P, ParseIntError>;
 }
 
 /// An array of limbs, `[u8; N]` to `[u128; N]`, the inline storage of a heap storage. The
@@ -57,7 +299,8 @@ pub trait ArrayLimb: Copy {
   note = "a heap storage holds an array `[u8; N]` to `[u128; N]`"
 )]
 pub trait ArrayRepr:
-  InlineUintRepr
+  Destinations
+  + InlineUintRepr
   + InlineIntRepr
   + UintRepr<Signed = Self, NonZero = Self>
   + IntRepr<Unsigned = Self, NonZero = Self>
@@ -66,18 +309,588 @@ pub trait ArrayRepr:
 {
 }
 
+/// Array destinations shared by both signs. The storage supplies the signedness and
+/// the concrete limb layer supplies the same overwrite kernels as the const methods.
+macro_rules! destinations {
+  ([$($limb:ident => $layer:ident),+] $rows:tt) => {
+    /// Overwrite kernels for the physical arrays of heap integers.
+    pub trait Destinations: Sized {
+      destinations!(@declare $rows);
+    }
+
+    $(
+      impl<const N: usize> Destinations for [$limb; N] {
+        destinations!(@implement $layer N $rows);
+      }
+    )+
+  };
+  (@declare {
+    $($([$mode:ident])? fn $name:ident $(<$(const $flag:ident: bool),+>)?
+      ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)*
+  }) => {
+    $(
+      #[doc = concat!("Array entry for `", stringify!($name), "` in the unsigned limb layer.")]
+      fn $name $(<$(const $flag: bool),+>)? ($($arg: $ty),*) $(-> $ret)?;
+    )*
+  };
+  (@implement $layer:ident $n:ident {
+    $($([$mode:ident])? fn $name:ident $(<$(const $flag:ident: bool),+>)?
+      ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)*
+  }) => {
+    $(
+      destinations!(
+        @impl_fn $layer $n [$($mode)?] $name $(<$(const $flag: bool),+>)? ($($arg: $ty),*) $(-> $ret)?
+      );
+    )*
+  };
+  (@impl_fn $layer:ident $n:ident [] $name:ident $(<$(const $flag:ident: bool),+>)? ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
+    #[inline]
+    fn $name $(<$(const $flag: bool),+>)? ($($arg: $ty),*) $(-> $ret)? {
+      crate::int::unsigned::$layer::$name::<$n $(, $($flag),+)?>($($arg),*)
+    }
+  };
+  (@impl_fn $layer:ident $n:ident [always] $name:ident $(<$(const $flag:ident: bool),+>)? ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
+    #[inline(always)]
+    fn $name $(<$(const $flag: bool),+>)? ($($arg: $ty),*) $(-> $ret)? {
+      crate::int::unsigned::$layer::$name::<$n $(, $($flag),+)?>($($arg),*)
+    }
+  };
+  (@impl_fn $layer:ident $n:ident [signed] $name:ident $(<$(const $flag:ident: bool),+>)? ($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
+    #[inline]
+    fn $name $(<$(const $flag: bool),+>)? ($($arg: $ty),*) $(-> $ret)? {
+      crate::int::signed::$layer::$name::<$n $(, $($flag),+)?>($($arg),*)
+    }
+  };
+}
+
+destinations!([u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128] {
+  fn bound_into(out: &mut Self, bits: u32, signed: bool, max: bool);
+  fn set_bit_assign(out: &mut Self, index: u32, set: bool, bits: u32, signed: bool);
+  fn extend_assign(out: &mut Self, bits: u32, signed: bool);
+  fn extract_into(out: &mut Self, source: u128, start: u32, bits: u32, signed: bool);
+  fn and_into(out: &mut Self, lhs: &Self, rhs: &Self);
+  fn or_into(out: &mut Self, lhs: &Self, rhs: &Self);
+  fn xor_into(out: &mut Self, lhs: &Self, rhs: &Self);
+  fn not_into(out: &mut Self, value: &Self, bits: u32, signed: bool);
+  fn reverse_into<const BYTES: bool>(out: &mut Self, value: &Self, bits: u32, signed: bool);
+  fn rotate_into<const LEFT: bool>(out: &mut Self, value: &Self, n: u32, bits: u32, signed: bool);
+  fn shift_into<const LEFT: bool>(out: &mut Self, value: &Self, n: u32, bits: u32, signed: bool);
+  fn shift_is_exact<const LEFT: bool>(value: &Self, rhs: u32, bits: u32, signed: bool) -> bool;
+  fn wrapping_shift_into<const LEFT: bool>(
+    out: &mut Self, value: &Self, n: u32, bits: u32, signed: bool
+  ) -> bool;
+  fn add_sub_bits_into<const SUB: bool, const SIGNED: bool>(
+    out: &mut Self, lhs: Option<&Self>, rhs: &Self, carry: bool, bits: u32
+  ) -> bool;
+  fn add_sub_fits<const SUB: bool, const SIGNED: bool>(
+    lhs: &Self, rhs: &Self, bits: u32
+  ) -> bool;
+  fn neg_fits<const SIGNED: bool>(value: &Self, bits: u32) -> bool;
+  fn add_sub_fit_into<const SUB: bool>(out: &mut Self, lhs: &Self, rhs: &Self);
+  fn neg_fit_into(out: &mut Self, value: &Self);
+  fn saturating_into<const SUB: bool, const SIGNED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, bits: u32
+  );
+  fn mixed_into<const SUB: bool, const SIGNED: bool>(
+    out: Option<&mut Self>, lhs: &Self, rhs: &Self, bits: u32
+  ) -> Ordering;
+  fn signed_diff_into(out: Option<&mut Self>, lhs: &Self, rhs: &Self, bits: u32) -> bool;
+  fn midpoint_into(out: &mut Self, lhs: &Self, rhs: &Self, signed: bool);
+  fn abs_diff_into(out: &mut Self, lhs: &Self, rhs: &Self, signed: bool);
+  fn magnitude_into(out: &mut Self, value: &Self);
+  fn read_bytes_into(out: &mut Self, bytes: &[u8], big_endian: bool, fill: u8);
+  fn place_wide_into(out: &mut Self, rounded: Rounded<u128>, signed: bool);
+  fn place_u64_into(out: &mut Self, rounded: Rounded, signed: bool);
+  fn product_into_at<const SIGNED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, bits: u32, saturate: bool, place: Work
+  ) -> bool;
+  fn carry_into_at<const SIGNED: bool>(
+    low: &mut Self, high: &mut Self, lhs: &Self, rhs: &Self,
+    extra: (&Self, Option<&Self>), bits: u32, place: Work
+  );
+  fn power_into_at<const SIGNED: bool>(
+    out: &mut Self, base: &Self, exp: u32, bits: u32, saturate: bool, place: Work
+  ) -> bool;
+  [always] fn division_plan<const SIGNED: bool>(
+    lhs: &Self, rhs: &Self, bits: u32
+  ) -> Result<DivPlan, DivError>;
+  [always] fn division_into_at<const SIGNED: bool, const ZEROED: bool>(
+    q: Option<&mut Self>, r: Option<&mut Self>, lhs: &Self, rhs: &Self, plan: DivPlan,
+    mode: DivMode, place: Work
+  ) -> DivFlags;
+  fn finish_multiple<const SIGNED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, bits: u32, plan: DivPlan, exact: bool
+  ) -> bool;
+  fn next_exponent(value: &Self) -> u32;
+  fn root_result_at<const SIGNED: bool>(out: &mut Self, value: &Self, degree: u32, place: Work);
+  fn gcd_into_at<const SIGNED: bool, const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, place: Work
+  );
+  fn extended_gcd_into_at<const SIGNED: bool, const ZEROED: bool>(
+    out: (&mut Self, &mut Self, &mut Self), lhs: &Self, rhs: &Self, place: Work
+  );
+  fn inv_ring_ready(value: &Self, bits: u32) -> bool;
+  fn inv_ring_row_into<const ZEROED: bool>(
+    out: &mut Self, value: &Self, bits: u32, place: Work
+  );
+  fn montgomery_ready(modulus: &Self, inv: u64, bits: u32) -> bool;
+  fn mul_redc_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, params: (u64, u32), place: Work
+  );
+  fn square_redc_row_into<const ZEROED: bool>(
+    out: &mut Self, value: &Self, modulus: &Self, params: (u64, u32), place: Work
+  );
+  fn add_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  fn sub_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  fn neg_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, value: &Self, modulus: &Self, place: Work
+  );
+  fn mul_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  fn pow_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, base: &Self, exp: &Self, modulus: &Self, place: Work
+  );
+  [signed] fn signed_add_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  [signed] fn signed_sub_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  [signed] fn signed_neg_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, value: &Self, modulus: &Self, place: Work
+  );
+  [signed] fn signed_mul_mod_row_into<const ZEROED: bool>(
+    out: &mut Self, lhs: &Self, rhs: &Self, modulus: &Self, place: Work
+  );
+  [signed] fn signed_pow_mod_nonneg_row_into<const ZEROED: bool>(
+    out: &mut Self, base: &Self, exp: &Self, modulus: &Self, place: Work
+  );
+});
+
 /// Implements [`ArrayLimb`] for each limb type, and [`ArrayRepr`] for its arrays.
 macro_rules! array_limbs {
-  ($($limb:ident),+ $(,)?) => {$(
+  ($($limb:ident => $layer:ident),+ $(,)?) => {$(
     impl ArrayLimb for $limb {
       const ZERO: Self = 0;
+      const ONES: Self = <$limb>::MAX;
+
+      #[cfg(feature = "zeroize")]
+      #[inline]
+      fn zeroize_slice(slice: &mut [Self]) {
+        ::zeroize::Zeroize::zeroize(slice);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_assign_step<const N: usize, const SIGNED: bool>(
+        acc: &mut [Self; N],
+        rhs: &[Self; N],
+        bits: u32,
+        mode: AssignMode,
+      ) {
+        crate::int::unsigned::$layer::sum_assign_step::<N, SIGNED>(acc, rhs, bits, mode);
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[inline]
+      #[track_caller]
+      fn product_fold_owned_at<const N: usize, const SIGNED: bool, Item, I>(
+        acc: &mut [Self; N],
+        iter: I,
+        bits: u32,
+        mode: AssignMode,
+        place: Work,
+      ) where
+        Item: Borrow<[Self; N]>,
+        I: Iterator<Item = Item>,
+      {
+        crate::int::unsigned::$layer::product_fold_owned_at::<N, SIGNED, Item, I>(
+          acc, iter, bits, mode, place,
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_fold_at_with<const N: usize, const SIGNED: bool, Item, I, P>(
+        iter: I,
+        bits: u32,
+        mode: AssignMode,
+        place: Work,
+        one: impl FnOnce() -> P,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> P
+      where
+        Item: Borrow<[Self; N]>,
+        I: Iterator<Item = Item>,
+      {
+        crate::int::unsigned::$layer::product_fold_at_with::<N, SIGNED, Item, I, P>(
+          iter,
+          bits,
+          mode,
+          place,
+          one,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[inline]
+      fn boxed_add_sub_fit<const N: usize, const SUB: bool>(
+        lhs: &[Self; N],
+        rhs: &[Self; N],
+      ) -> Box<[Self; N]> {
+        crate::int::unsigned::$layer::boxed_add_sub_fit::<N, SUB>(lhs, rhs)
+      }
+
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[inline]
+      fn boxed_neg_fit<const N: usize>(value: &[Self; N]) -> Box<[Self; N]> {
+        crate::int::unsigned::$layer::boxed_neg_fit::<N>(value)
+      }
+
+      #[inline]
+      fn limbs_fit_bits(limbs: &[Self], bits: u32, signed: bool) -> bool {
+        crate::int::unsigned::$layer::limbs_fit_bits(limbs, bits, signed)
+      }
+
+      #[inline]
+      fn limbs_is_negative(limbs: &[Self], signed: bool) -> bool {
+        crate::int::unsigned::$layer::limbs_fill(limbs, signed) != 0
+      }
+
+      #[inline]
+      fn read_limbs_into<const N: usize>(out: &mut [Self; N], limbs: &[Self], fill: Self) {
+        crate::int::unsigned::$layer::read_limbs_into(out, limbs, fill);
+      }
+
+      #[inline]
+      fn from_words_into<const N: usize>(
+        out: &mut [Self; N],
+        word: impl Fn(usize) -> u64,
+        bits: u32,
+        signed: bool,
+      ) {
+        super::limbs_of_words_into(out, word, |low| low as $limb);
+        if !(bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64) {
+          crate::int::unsigned::$layer::extend_assign(out, bits, signed);
+        }
+      }
+
+      #[inline]
+      fn from_words_filled_into<const N: usize>(
+        out: &mut [Self; N],
+        word: impl Fn(usize) -> u64,
+        count: usize,
+        fill_ones: bool,
+        bits: u32,
+        signed: bool,
+      ) {
+        super::limbs_of_words_filled_into(out, word, count, fill_ones, |low| low as $limb);
+        if !(bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64) {
+          crate::int::unsigned::$layer::extend_assign(out, bits, signed);
+        }
+      }
+
+      #[inline]
+      fn negate_in_place<const N: usize>(out: &mut [Self; N]) {
+        crate::int::unsigned::$layer::negate_in_place(out);
+      }
+
+      #[inline]
+      fn finish_region_into<const N: usize, const SIGNED: bool>(
+        out: &mut [Self; N],
+        src: &[Self],
+        negative: bool,
+        bits: u32,
+      ) {
+        crate::int::unsigned::$layer::finish_region_into::<N, SIGNED>(out, src, negative, bits);
+      }
+
+      #[inline]
+      fn decide_product<const N: usize, const SIGNED: bool>(
+        lhs: &[Self; N],
+        rhs: &[Self; N],
+        bits: u32,
+      ) -> ProductDecision {
+        crate::int::unsigned::$layer::decide_product::<N, SIGNED>(lhs, rhs, bits)
+      }
+
+      #[inline]
+      #[track_caller]
+      fn open_product_at_with<const N: usize, const SIGNED: bool, R>(
+        lhs: &[Self; N],
+        rhs: &[Self; N],
+        bits: u32,
+        checked: bool,
+        place: Work,
+        publish: impl FnOnce(&[Self], bool, bool) -> R,
+      ) -> Option<R> {
+        crate::int::unsigned::$layer::open_product_at_with::<N, SIGNED, R>(
+          lhs, rhs, bits, checked, place, publish,
+        )
+      }
+
+      #[inline]
+      fn decide_power<const N: usize, const SIGNED: bool>(
+        base: &[Self; N],
+        exp: u32,
+        bits: u32,
+      ) -> PowerDecision {
+        crate::int::unsigned::$layer::decide_power::<N, SIGNED>(base, exp, bits)
+      }
+
+      #[inline]
+      #[track_caller]
+      fn open_power_at_with<const N: usize, const SIGNED: bool, R>(
+        base: &[Self; N],
+        exp: u32,
+        bits: u32,
+        checked: bool,
+        place: Work,
+        publish: impl FnOnce(&[Self]) -> R,
+      ) -> Option<R> {
+        crate::int::unsigned::$layer::open_power_at_with::<N, SIGNED, R>(
+          base, exp, bits, checked, place, publish,
+        )
+      }
+
+      #[inline]
+      fn exact_division_at_with<const N: usize, const SIGNED: bool, R>(
+        lhs: &[Self; N],
+        rhs: &[Self; N],
+        plan: DivPlan,
+        place: Work,
+        publish: impl FnOnce(&[Self], Self, bool) -> R,
+      ) -> Option<R> {
+        crate::int::unsigned::$layer::exact_division_at_with::<N, SIGNED, R>(
+          lhs, rhs, plan, place, publish,
+        )
+      }
+
+      #[inline]
+      #[track_caller]
+      fn multiple_at_with<const N: usize, const SIGNED: bool, R>(
+        lhs: &[Self; N],
+        rhs: &[Self; N],
+        plan: DivPlan,
+        bits: u32,
+        checked: bool,
+        place: Work,
+        copy_lhs: impl FnOnce() -> R,
+        add_limb: impl FnOnce(Self) -> R,
+        publish: impl FnOnce(&[Self], bool, bool) -> R,
+      ) -> Option<R> {
+        crate::int::unsigned::$layer::multiple_at_with::<N, SIGNED, R>(
+          lhs, rhs, plan, bits, checked, place, copy_lhs, add_limb, publish,
+        )
+      }
+
+      #[inline]
+      fn write_mag_add_limb<const N: usize, const SIGNED: bool>(
+        out: &mut [Self; N],
+        lhs: &[Self; N],
+        plan: DivPlan,
+        delta: Self,
+        bits: u32,
+      ) {
+        crate::int::unsigned::$layer::write_mag_add_limb::<N, SIGNED>(out, lhs, plan, delta, bits);
+      }
+
+      #[inline]
+      fn checked_lcm_at_with<const N: usize, const SIGNED: bool, R>(
+        lhs: &[Self; N],
+        rhs: &[Self; N],
+        bits: u32,
+        place: Work,
+        zero: impl FnOnce() -> R,
+        from_words: impl FnOnce([u64; 4]) -> R,
+        publish: impl FnOnce(&[Self], usize) -> R,
+      ) -> Option<R> {
+        crate::int::unsigned::$layer::checked_lcm_at_with::<N, SIGNED, R>(
+          lhs, rhs, bits, place, zero, from_words, publish,
+        )
+      }
+
+      #[inline]
+      fn inv_mod_at_with<const N: usize, const SIGNED: bool, R>(
+        value: &[Self; N],
+        modulus: &[Self; N],
+        place: Work,
+        zero: impl FnOnce() -> R,
+        from_u128_cb: impl FnOnce(u128) -> R,
+        publish: impl FnOnce(&[Self]) -> R,
+      ) -> Option<Option<R>> {
+        crate::int::unsigned::$layer::inv_mod_at_with::<N, SIGNED, R>(
+          value, modulus, place, zero, from_u128_cb, publish,
+        )
+      }
+
+      #[inline]
+      fn signed_mag_minus_one_into<const N: usize>(out: &mut [Self; N], modulus: &[Self; N]) {
+        crate::int::signed::$layer::mag_minus_one_into::<N>(out, modulus);
+      }
+
+      #[inline]
+      fn signed_pow_mod_neg_at_with<const N: usize, R>(
+        base: &[Self; N],
+        exp: &[Self; N],
+        modulus: &[Self; N],
+        place: Work,
+        zero: impl FnOnce() -> R,
+        one: impl FnOnce() -> R,
+        minus_one: impl FnOnce() -> R,
+        from_u128_cb: impl FnOnce(u128) -> R,
+        publish: impl FnOnce(&[Self]) -> R,
+      ) -> Option<Option<R>> {
+        crate::int::signed::$layer::pow_mod_neg_at_with::<N, R>(
+          base, exp, modulus, place, zero, one, minus_one, from_u128_cb, publish,
+        )
+      }
+
+      #[inline]
+      fn write_u128_into<const N: usize>(out: &mut [Self; N], value: u128) {
+        crate::int::unsigned::$layer::place_group(out, 0, value as u64);
+        crate::int::unsigned::$layer::place_group(out, 64, (value >> 64) as u64);
+      }
+
+      #[inline]
+      fn write_words4_into<const N: usize>(out: &mut [Self; N], words: [u64; 4]) {
+        crate::int::unsigned::$layer::place_group(out, 0, words[0]);
+        crate::int::unsigned::$layer::place_group(out, 64, words[1]);
+        crate::int::unsigned::$layer::place_group(out, 128, words[2]);
+        crate::int::unsigned::$layer::place_group(out, 192, words[3]);
+      }
+
+      #[inline]
+      fn from_str_radix_at_with<const N: usize, const SIGNED: bool, P>(
+        bytes: &[u8],
+        radix: u32,
+        bits: u32,
+        nonzero: bool,
+        place: Work,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Result<P, ParseIntError> {
+        crate::int::unsigned::$layer::from_str_radix_at_with::<N, SIGNED, P>(
+          bytes,
+          radix,
+          bits,
+          nonzero,
+          place,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+
+      #[inline]
+      fn checked_read_digits_at_with<const N: usize, P>(
+        digits: &[u8],
+        be: bool,
+        radix: u32,
+        bits: u32,
+        place: Work,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Option<P> {
+        crate::int::unsigned::$layer::checked_read_digits_at_with::<N, P>(
+          digits,
+          be,
+          radix,
+          bits,
+          place,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+
+      #[inline]
+      fn read_base_at_with<const N: usize, I: Iterator<Item = u64>, P>(
+        digits: I,
+        base: u64,
+        be: bool,
+        bits: u32,
+        place: Work,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Option<P> {
+        crate::int::unsigned::$layer::read_base_at_with::<N, I, P>(
+          digits,
+          base,
+          be,
+          bits,
+          place,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+
+      #[inline]
+      fn read_ruint_at_with<const N: usize, P>(
+        digits: &[u8],
+        radix: u32,
+        bits: u32,
+        nonzero: bool,
+        place: Work,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Result<P, ParseIntError> {
+        crate::int::unsigned::$layer::read_ruint_at_with::<N, P>(
+          digits,
+          radix,
+          bits,
+          nonzero,
+          place,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+
+      #[inline]
+      fn read_hex_digits_at_with<const N: usize, P>(
+        digits: &[u8],
+        bits: u32,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Result<P, ParseIntError> {
+        crate::int::unsigned::$layer::read_hex_digits_at_with::<N, P>(
+          digits,
+          bits,
+          alloc_zero,
+          payload_mut,
+        )
+      }
+
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn negative_hex_at_with<const N: usize, P>(
+        digits: &[u8],
+        bits: u32,
+        nonzero: bool,
+        alloc_zero: fn() -> P,
+        payload_mut: fn(&mut P) -> &mut [Self; N],
+      ) -> Result<P, ParseIntError> {
+        crate::int::unsigned::$layer::negative_hex_at_with::<N, P>(
+          digits,
+          bits,
+          nonzero,
+          alloc_zero,
+          payload_mut,
+        )
+      }
     }
 
     impl<const N: usize> ArrayRepr for [$limb; N] {}
   )+};
 }
 
-array_limbs!(u8, u16, u32, u64, u128);
+array_limbs!(u8 => b8, u16 => b16, u32 => b32, u64 => b64, u128 => b128);
 
 /// The privately owned quotient of a base iterator. Even an iterator
 /// over a shared integer mutates only its own fresh allocation.
@@ -153,49 +966,198 @@ pub(crate) use heap_bytes;
 /// memory, and the conversion of the boxed slice into the boxed array keeps the allocation, so no
 /// array of the limbs is on the stack.
 #[cfg(any(feature = "std", feature = "alloc"))]
-fn boxed_zero<L: ArrayLimb, const N: usize>() -> Box<[L; N]> {
+pub(crate) fn boxed_zero<L: ArrayLimb, const N: usize>() -> Box<[L; N]> {
   match vec![L::ZERO; N].into_boxed_slice().try_into() {
     Ok(zero) => zero,
     Err(_) => length(),
   }
 }
 
-/// The zero of `N` limbs in an `Rc`, built in its allocation: the zero limbs, an iterator of known
-/// length, are collected into one allocation of the counts and the limbs, and the conversion of the
-/// slice into the array keeps it, so no array of the limbs is on the stack.
+/// Shared pointers collect an exact number of limbs in their final allocation.
+/// Only the fresh owner can see the payload during the write.
 #[cfg(any(feature = "std", feature = "alloc"))]
-fn rc_zero<L: ArrayLimb, const N: usize>() -> Rc<[L; N]> {
-  match core::iter::repeat_n(L::ZERO, N)
+fn rc_repeat<L: ArrayLimb, const N: usize>(word: L) -> Rc<[L; N]> {
+  match core::iter::repeat_n(word, N)
     .collect::<Rc<[L]>>()
     .try_into()
   {
-    Ok(zero) => zero,
+    Ok(value) => value,
     Err(_) => length(),
   }
 }
 
-/// The zero of `N` limbs in an `Arc`, built in its allocation, as [`rc_zero`] builds it in an
-/// `Rc`.
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
-fn arc_zero<L: ArrayLimb, const N: usize>() -> Arc<[L; N]> {
-  match core::iter::repeat_n(L::ZERO, N)
+fn arc_repeat<L: ArrayLimb, const N: usize>(word: L) -> Arc<[L; N]> {
+  match core::iter::repeat_n(word, N)
     .collect::<Arc<[L]>>()
     .try_into()
   {
-    Ok(zero) => zero,
+    Ok(value) => value,
     Err(_) => length(),
   }
 }
 
-/// The zero of `N` limbs in a `triomphe::Arc`, which has no conversion of a slice into an array:
-/// the zeroed array is moved into its allocation, in one allocation of the count and the limbs. An
-/// optimized build zeroes the limbs in the allocation; an unoptimized one builds the array on the
-/// stack first.
+/// Triomphe has no slice-to-array conversion. An unoptimized build can put the
+/// repeated array on the stack before moving it into the allocation.
 #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
-fn triomphe_zero<L: ArrayLimb, const N: usize>() -> TriompheArc<[L; N]> {
-  TriompheArc::new([L::ZERO; N])
+fn triomphe_repeat<L: ArrayLimb, const N: usize>(word: L) -> TriompheArc<[L; N]> {
+  TriompheArc::new([word; N])
 }
 
+/// Stage at most one small array before boxing or sharing. Count the entire
+/// physical array, including padding, and respect smaller work limits.
+const BOX_INLINE_BYTES: usize = if crate::WORK_STACK < 512 {
+  crate::WORK_STACK
+} else {
+  512
+};
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+const LINEAR_INLINE_BYTES: usize = if crate::WORK_STACK < 64 {
+  crate::WORK_STACK
+} else {
+  64
+};
+
+/// Holds an unpublished unique owner whose limb payload is accumulated in place.
+/// `commit` hands out the pointer on success; dropping without committing frees it after wiping
+/// the whole payload when `zeroize` is enabled, including on panic or unwind.
+struct PendingLimbs<P, L: ArrayLimb, const N: usize> {
+  ptr: Option<P>,
+  payload: fn(&mut P) -> &mut [L; N],
+}
+
+impl<P, L: ArrayLimb, const N: usize> PendingLimbs<P, L, N> {
+  #[inline]
+  fn new(ptr: P, payload: fn(&mut P) -> &mut [L; N]) -> Self {
+    Self {
+      ptr: Some(ptr),
+      payload,
+    }
+  }
+
+  #[inline]
+  fn limbs_mut(&mut self) -> &mut [L; N] {
+    let ptr = self.ptr.as_mut().expect("pending owner is live");
+    (self.payload)(ptr)
+  }
+
+  #[inline]
+  fn commit(mut self) -> P {
+    self.ptr.take().expect("pending owner is live")
+  }
+}
+
+#[cfg(feature = "zeroize")]
+impl<P, L: ArrayLimb, const N: usize> Drop for PendingLimbs<P, L, N> {
+  #[inline]
+  fn drop(&mut self) {
+    if let Some(ref mut ptr) = self.ptr {
+      L::zeroize_slice((self.payload)(ptr).as_mut_slice());
+    }
+  }
+}
+
+pub(crate) const fn stages_box<T>() -> bool {
+  size_of::<T>() <= BOX_INLINE_BYTES
+}
+
+/// Initialize the payload to the requested word. A total writer can overwrite
+/// it all, while a constant needs only its exceptional limbs written.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline(always)]
+pub(crate) fn boxed_build<L: ArrayLimb, const N: usize, T>(
+  word: L,
+  fill: impl FnOnce(&mut [L; N]) -> T,
+) -> (Box<[L; N]>, T) {
+  if const { stages_box::<[L; N]>() } {
+    let mut value = [word; N];
+    let result = fill(&mut value);
+    return (Box::new(value), result);
+  }
+
+  boxed_in_place(word, fill)
+}
+
+/// Also used for the outer result of a pair, so at most one small result
+/// is staged while both destinations are live.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline]
+fn boxed_in_place<L: ArrayLimb, const N: usize, T>(
+  word: L,
+  fill: impl FnOnce(&mut [L; N]) -> T,
+) -> (Box<[L; N]>, T) {
+  // Allocate once and keep the initialization visible to the optimizer so
+  // that subsequent stores can subsume it. Only the zero constructor requests zeroed memory.
+  let mut limbs = Vec::with_capacity(N);
+  limbs.resize(N, word);
+  let mut value: Box<[L; N]> = match limbs.into_boxed_slice().try_into() {
+    Ok(value) => value,
+    Err(_) => length(),
+  };
+  let result = fill(&mut value);
+  (value, result)
+}
+
+/// Copies an array straight into a fresh box without zeroing the allocation first.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline]
+fn boxed_copy<L: ArrayLimb, const N: usize>(value: &[L; N]) -> Box<[L; N]> {
+  if const { stages_box::<[L; N]>() } {
+    return Box::new(*value);
+  }
+  match Box::<[L]>::from(value.as_slice()).try_into() {
+    Ok(copy) => copy,
+    Err(_) => length(),
+  }
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+type BoxedTriple<L, const N: usize> = (Box<[L; N]>, Box<[L; N]>, Box<[L; N]>);
+
+/// Allocates three zeroed boxes up front and lends them together, avoiding three
+/// staged stack arrays at once.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[inline]
+fn boxed_triple<L: ArrayLimb, const N: usize>(
+  fill: impl FnOnce(&mut [L; N], &mut [L; N], &mut [L; N]),
+) -> BoxedTriple<L, N> {
+  let (mut a, mut b, mut c) = if const { stages_box::<[L; N]>() } {
+    (
+      Box::new([L::ZERO; N]),
+      Box::new([L::ZERO; N]),
+      Box::new([L::ZERO; N]),
+    )
+  } else {
+    (boxed_zero(), boxed_zero(), boxed_zero())
+  };
+  fill(&mut a, &mut b, &mut c);
+  (a, b, c)
+}
+
+macro_rules! shared_build {
+  ($build:ident, $zero:ident, $repeat:ident, $pointer:ident) => {
+    #[inline]
+    pub(crate) fn $zero<L: ArrayLimb, const N: usize>() -> $pointer<[L; N]> {
+      $repeat(L::ZERO)
+    }
+
+    #[inline]
+    pub(crate) fn $build<L: ArrayLimb, const N: usize, T>(
+      word: L,
+      fill: impl FnOnce(&mut [L; N]) -> T,
+    ) -> ($pointer<[L; N]>, T) {
+      let mut value = $repeat(word);
+      let result = fill($pointer::get_mut(&mut value).expect("fresh result is unique"));
+      (value, result)
+    }
+  };
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+shared_build!(rc_build, rc_zero, rc_repeat, Rc);
+#[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+shared_build!(arc_build, arc_zero, arc_repeat, Arc);
 /// Panics on a slice of limbs whose length is not that of its array: a bug of this crate, as the
 /// slice is made with the length of the array.
 #[cfg(any(feature = "std", feature = "alloc"))]
