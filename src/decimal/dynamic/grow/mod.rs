@@ -42,7 +42,7 @@ use self::words::{fits_decimal, format_mag_digits, space, trim_slice};
 /// omitting `Copy`, [`ConstVariableScale`](crate::traits::ConstVariableScale), `/`, and fixed-row
 /// PostgreSQL `NUMERIC` codecs.
 ///
-/// ```compile_fail,E0277
+/// ```compile_fail,E0369
 /// use karat::GrowingDecimal;
 ///
 /// let a = <GrowingDecimal>::one();
@@ -74,13 +74,13 @@ pub type GrowingDecimal<D = typenum::U4096> = DynamicDecimal<D, Growing>;
 ///
 /// Invalid budgets, `Copy`, and direct construction are rejected at compile time:
 ///
-/// ```compile_fail,E0277
+/// ```compile_fail,E0599
 /// use karat::{DynamicDecimal, Growing, typenum::U0};
 ///
 /// let _ = DynamicDecimal::<U0, Growing>::zero();
 /// ```
 ///
-/// ```compile_fail,E0277
+/// ```compile_fail,E0599
 /// use karat::{
 ///   DynamicDecimal, Growing,
 ///   typenum::{Add1, U1048576},
@@ -89,7 +89,7 @@ pub type GrowingDecimal<D = typenum::U4096> = DynamicDecimal<D, Growing>;
 /// let _ = DynamicDecimal::<Add1<U1048576>, Growing>::zero();
 /// ```
 ///
-/// ```compile_fail,E0277
+/// ```compile_fail,E0599
 /// use karat::{
 ///   DynamicDecimal, Growing,
 ///   typenum::{B0, B1, UInt, UTerm},
