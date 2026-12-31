@@ -3,6 +3,14 @@ name: Miri
 # The whole library takes many hours, so it runs by hand and once a month.
 on:
   workflow_dispatch:
+    inputs:
+      rows:
+        description: Which Miri rows to run
+        type: choice
+        default: unsafe
+        options:
+          - unsafe
+          - all
   schedule:
     - cron: "0 1 1 * *"
 
@@ -22,23 +30,68 @@ jobs:
     name: Check Miri groups
     runs-on: ubuntu-latest
     outputs:
+      mode: ${{ steps.plan.outputs.mode }}
       shards: ${{ steps.plan.outputs.shards }}
       targets: ${{ steps.plan.outputs.targets }}
     steps:
       - uses: actions/checkout@v7
       - id: plan
         shell: bash
+        env:
+          ROWS: ${{ inputs.rows }}
         run: |
-          shards=$(bash ci/miri_groups.sh --check)
-          echo "shards=$shards" >> "$GITHUB_OUTPUT"
-          targets='["x86_64-unknown-linux-gnu","i686-unknown-linux-gnu","powerpc64-unknown-linux-gnu"'
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            targets+=',"x86_64-apple-darwin","aarch64-apple-darwin"'
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            rows="${ROWS:-unsafe}"
+          else
+            rows=all
           fi
-          echo "targets=$targets]" >> "$GITHUB_OUTPUT"
+          case "$rows" in
+            unsafe)
+              shards=$(bash ci/miri_groups.sh --check-unsafe)
+              targets='["x86_64-unknown-linux-gnu"]'
+              mode=unsafe
+              ;;
+            all)
+              shards=$(bash ci/miri_groups.sh --check)
+              targets='["x86_64-unknown-linux-gnu","i686-unknown-linux-gnu","powerpc64-unknown-linux-gnu"'
+              if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+                targets+=',"x86_64-apple-darwin","aarch64-apple-darwin"'
+              fi
+              targets+=']'
+              mode=all_tests
+              ;;
+            *)
+              echo "Unknown rows input: $rows" >&2
+              exit 2
+              ;;
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
+  miri-unsafe:
+    needs: groups
+    if: needs.groups.outputs.mode == 'unsafe'
+    name: miri-unsafe-${{ matrix.model }}-${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        model: [tb, sb]
+        shard: ${{ fromJSON(needs.groups.outputs.shards) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Miri
+        shell: bash
+        run: bash ci/miri_${{ matrix.model }}.sh x86_64-unknown-linux-gnu unsafe ${{ matrix.shard }}
 
   miri:
     needs: groups
+    if: needs.groups.outputs.mode == 'all_tests'
     name: miri-${{ matrix.model }}-${{ matrix.target }}-${{ matrix.shard }}
     strategy:
       fail-fast: false

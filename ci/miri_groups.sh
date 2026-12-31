@@ -258,14 +258,47 @@ miri_groups=(
   "- native @decimal_maths::golden"
 )
 
+# Built from the files of src/ that hold unsafe outside of tests (the non-zero, cast, native,
+# view, float-slice, heap-layout, bytemuck, zerocopy and atomic modules) and the test modules
+# that call them. Each name must be a row of miri_groups above.
+miri_unsafe_groups=(
+  "1 integer::arithmetic::tests::casts"
+  "1 integer::arithmetic::tests::native_nonzero"
+  "1 integer::arithmetic::tests::natives"
+  "2 integer::arithmetic::tests::nonzero"
+  "2 integer::arithmetic::tests::nonzero_casts"
+  "3 integer::arithmetic::tests::views"
+  "3 float::tests::views"
+  "3 float::tests::slice"
+  "3 layout::tests"
+  "4 integer::arithmetic::tests::heap"
+  "4 decimal::tests::heap"
+  "4 @dynamic_heap"
+  "5 atomic::tests::basics"
+  "5 atomic::tests::bits"
+  "5 atomic::tests::casts"
+  "5 atomic::tests::decimals"
+  "5 atomic::tests::floats"
+  "6 atomic::tests::integers"
+  "6 atomic::tests::serde"
+  "6 atomic::tests::threads"
+  "6 atomic::tests::wide"
+  "6 @bytemuck"
+  "6 @zerocopy"
+)
+
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$here/.."
 
 miri_plan() {
-  printf '%s\n' "${miri_groups[@]}" | python3 ci/miri_groups.py "$@"
+  {
+    printf '%s\n' "${miri_groups[@]}"
+    printf '%s\n' "---"
+    printf '%s\n' "${miri_unsafe_groups[@]}"
+  } | python3 ci/miri_groups.py "$@"
 }
 
-if [ "$#" -eq 1 ] && { [ "$1" = --check ] || [ "$1" = --parts ]; }; then
+if [ "$#" -eq 1 ] && { [ "$1" = --check ] || [ "$1" = --check-unsafe ] || [ "$1" = --parts ]; }; then
   miri_plan "$1"
   exit
 fi
@@ -273,12 +306,20 @@ if [ "$#" -eq 2 ] && [ "$1" = --compare ]; then
   miri_plan "$@"
   exit
 fi
-if [ "$#" -ne 4 ] || [ -z "$1" ] || [ "$3" != all_tests ]; then
-  echo "usage: $0 --check | --parts | --compare <dir> | <target> <tb|sb> all_tests <shard>" >&2
+if [ "$#" -ne 4 ] || [ -z "$1" ] || { [ "$3" != all_tests ] && [ "$3" != unsafe ]; }; then
+  echo "usage: $0 --check | --check-unsafe | --parts | --compare <dir> | <target> <tb|sb> <all_tests|unsafe> <shard>" >&2
   exit 2
 fi
-miri_plan --check "$4"
+if [ "$3" = unsafe ]; then
+  miri_plan --check-unsafe "$4"
+else
+  miri_plan --check "$4"
+fi
 source "$here/miri_env.sh"
 miri_setup "$1" "$2"
 export RUSTFLAGS='--cfg all_tests'
-miri_plan "$1" "$4"
+if [ "$3" = unsafe ]; then
+  miri_plan --unsafe "$1" "$4"
+else
+  miri_plan "$1" "$4"
+fi
