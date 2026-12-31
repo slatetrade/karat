@@ -392,6 +392,10 @@ mod words;
 ///   digits: PhantomData,
 /// };
 /// ```
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(zerocopy::Immutable, zerocopy::KnownLayout)
+)]
 #[repr(C)]
 pub struct DynamicDecimal<Digits = typenum::U38, Repr = <Digits as DigitCount>::Signed> {
   coefficient: Repr,
