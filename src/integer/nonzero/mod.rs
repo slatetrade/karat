@@ -35,9 +35,9 @@ use core::{
 
 use typenum::NonZero;
 
-use super::{Int, NonZeroInt, NonZeroUint, Uint, arithmetic::overflow};
+use super::{Int, NonZeroInt, NonZeroUint, Uint};
 use crate::{
-  int::{self, parse_errors},
+  int,
   layout::Token,
   width::{
     FitsBits, InlineIntConsts, InlineIntRepr, InlineUintConsts, InlineUintRepr, IntCore, IntRepr,
@@ -101,7 +101,11 @@ macro_rules! nonzero_table {
     nonzero_table!(@rows $callback! $args
       /// Saturating multiplication: `self * rhs`, or the bound of the range of the type that the
       /// product passes.
-      fn saturating_mul(&self, rhs: &Self) -> Self {
+      fn saturating_mul(&self, rhs: &Self) -> Self
+        => storage {
+          Self::known(self.integer().saturating_mul(&rhs.integer()))
+        }
+      {
         match self.checked_mul(rhs) {
           Some(product) => product,
           None => Self::saturated(true),
@@ -110,7 +114,11 @@ macro_rules! nonzero_table {
 
       /// Saturating exponentiation: `self^exp`, or the bound of the range of the type that the
       /// power passes.
-      fn saturating_pow(&self, exp: u32) -> Self {
+      fn saturating_pow(&self, exp: u32) -> Self
+        => storage {
+          Self::known(self.integer().saturating_pow(exp))
+        }
+      {
         match self.checked_pow(exp) {
           Some(power) => power,
           None => Self::saturated(true),
@@ -122,7 +130,15 @@ macro_rules! nonzero_table {
     nonzero_table!(@rows $callback! $args
       /// Saturating multiplication: `self * rhs`, or the bound of the range of the type that the
       /// product passes.
-      fn saturating_mul(&self, rhs: &Self) -> Self {
+      fn saturating_mul(&self, rhs: &Self) -> Self
+        => storage {
+          // The only nonzero value of one signed bit is -1.
+          if Self::BITS == 1 {
+            return Self::saturated(true);
+          }
+          Self::known(self.integer().saturating_mul(&rhs.integer()))
+        }
+      {
         match self.checked_mul(rhs) {
           Some(product) => product,
           // An overflowing product passes `MIN` exactly when the operands differ in sign.
@@ -132,7 +148,15 @@ macro_rules! nonzero_table {
 
       /// Saturating exponentiation: `self^exp`, or the bound of the range of the type that the
       /// power passes.
-      fn saturating_pow(&self, exp: u32) -> Self {
+      fn saturating_pow(&self, exp: u32) -> Self
+        => storage {
+          // The only nonzero value of one signed bit is -1.
+          if Self::BITS == 1 {
+            return Self::saturated(true);
+          }
+          Self::known(self.integer().saturating_pow(exp))
+        }
+      {
         match self.checked_pow(exp) {
           Some(power) => power,
           // The power passes `MIN` exactly when it is negative: an odd power of a negative value.
@@ -258,10 +282,7 @@ macro_rules! nonzero_uint_table {
       /// Saturating addition of an integer that may be zero: `self + rhs`, or `MAX` if the sum is
       /// above it.
       fn saturating_add(&self, rhs: &nonzero_integer!($args)) -> Self {
-        match self.checked_add(rhs) {
-          Some(sum) => sum,
-          None => Self::saturated(true),
-        }
+        Self::known(self.integer().saturating_add(rhs))
       }
 
       /// Checked next power of two: the smallest power of two at least `self`, or `None` if it is
@@ -369,7 +390,14 @@ macro_rules! nonzero_int_table {
 
       /// Saturating negation: `-self`, or `MAX` if `self` is `MIN`. One bit holds only -1, which
       /// is its `MAX`.
-      fn saturating_neg(&self) -> Self {
+      fn saturating_neg(&self) -> Self
+        => storage {
+          if Self::BITS == 1 {
+            return Self::saturated(true);
+          }
+          Self::known(Int::wrap(self.integer().repr.saturating_neg_bits(Self::BITS, Token::new())))
+        }
+      {
         match self.checked_neg() {
           Some(negated) => negated,
           None => Self::saturated(true),
@@ -404,9 +432,10 @@ macro_rules! nonzero_int_table {
       /// Saturating absolute value: `|self|`, or `MAX` if `self` is `MIN`. One bit holds only -1,
       /// which is its `MAX`.
       fn saturating_abs(&self) -> Self {
-        match self.checked_abs() {
-          Some(abs) => abs,
-          None => Self::saturated(true),
+        if self.is_negative() {
+          self.saturating_neg()
+        } else {
+          Self::duplicate(self)
         }
       }
 
@@ -1120,23 +1149,18 @@ nonzero_traits!(NonZeroInt, Int, NonZeroIntRepr, IntCore);
 
 /// The non-zero integer of the digits of `radix` in `src`, as the integer of the same width and
 /// storage parses them, or the error of the kind `Zero` for zero, as the native
-/// `NonZero::from_str_radix` gives it after the errors of its integer. The inline storage of the
-/// integer parses the digits and is tested for zero, so that an error builds no storage. Requires
-/// `2 <= radix <= 36`.
+/// `NonZero::from_str_radix` gives it after the errors of its integer. Checks zero before building
+/// a heap storage. Requires `2 <= radix <= 36`.
 pub(crate) fn parse_unsigned<B: FitsBits<R::Integer>, R: NonZeroUintRepr>(
   src: &str,
   radix: u32,
 ) -> Result<NonZeroUint<B, R>, ParseIntError> {
-  let integer = <<R::Integer as UintCore>::Inline as UintCore>::from_str_radix_bits(
+  let repr = <R::Integer as UintCore>::from_str_radix_nonzero_bits(
     src.as_bytes(),
     radix,
     B::U32,
     Token::with_heap(<R::Integer as UintCore>::HEAP),
   )?;
-  if integer.is_zero(Token::new()) {
-    return Err(parse_errors::ZERO);
-  }
-  let repr = <R::Integer as UintCore>::from_inline(integer, Token::new());
   Ok(NonZeroUint {
     value: Uint::wrap(repr.known_nonzero(Token::new())),
   })
@@ -1148,16 +1172,12 @@ pub(crate) fn parse_signed<B: FitsBits<R::Integer>, R: NonZeroIntRepr>(
   src: &str,
   radix: u32,
 ) -> Result<NonZeroInt<B, R>, ParseIntError> {
-  let integer = <<R::Integer as IntCore>::Inline as IntCore>::from_str_radix_bits(
+  let repr = <R::Integer as IntCore>::from_str_radix_nonzero_bits(
     src.as_bytes(),
     radix,
     B::U32,
     Token::with_heap(<R::Integer as IntCore>::HEAP),
   )?;
-  if integer.is_zero(Token::new()) {
-    return Err(parse_errors::ZERO);
-  }
-  let repr = <R::Integer as IntCore>::from_inline(integer, Token::new());
   Ok(NonZeroInt {
     value: Int::wrap(repr.known_nonzero(Token::new())),
   })
@@ -1255,51 +1275,22 @@ nonzero_formats!(
   exp UpperExp: true;
 );
 
-/// The quotient and the remainder of the integer in `dividend` by the non-zero integer in
-/// `divisor`, at `bits` bits, computed on the inline storages that they lend: the divisor is not
-/// zero, and no unsigned quotient overflows.
-#[inline]
-fn div_rem_nonzero<R: UintRepr>(
-  dividend: &R,
-  divisor: &R::NonZero,
-  bits: u32,
-) -> (R::Inline, R::Inline) {
-  let division = R::with_nonzero(
-    divisor,
-    |divisor| {
-      dividend.inline(Token::new()).div_rem_bits(
-        divisor.inline(Token::new()),
-        bits,
-        Token::with_heap(R::HEAP),
-      )
-    },
-    Token::new(),
-  );
-  match division {
-    Some((quotient, remainder, _)) => (quotient, remainder),
-    None => zero(),
-  }
-}
-
-/// Implements the division `$op` of [`Uint`], `/` or `%`, by the [`NonZeroUint`] of the same width
-/// over the non-zero storage of its storage, in the four forms of values and references, and its
-/// compound assignment `$assign` for a value and a reference, with the element `$part` of the
-/// quotient and the remainder. The divisor is not zero and an unsigned quotient cannot overflow,
-/// so nothing panics, and as for the native integers the methods are not `#[track_caller]`. Every
-/// form divides the inline storage that the dividend lends by that of the divisor, for every
-/// storage: the form on two references makes a storage of the result, the forms with an owned
-/// operand store it in that operand, the dividend when both are owned, and the compound
-/// assignments, for a storage that holds the value in place, store it in their target.
+/// Borrow both operands for a fresh result. The other forms mutate a uniquely owned dividend (or
+/// divisor for `&a op b`) in place and delegate shared pointers to the borrowed form.
 macro_rules! nonzero_division {
-  ($op:ident $method:ident, $assign:ident $assign_method:ident, $part:tt) => {
+  (
+    $op:ident $method:ident,
+    $assign:ident $assign_method:ident,
+    $part:ident,
+    $assign_fn:ident,
+    $rassign_fn:ident
+  ) => {
     impl<B: FitsBits<R>, R: UintRepr> $op<NonZeroUint<B, <R as UintRepr>::NonZero>> for Uint<B, R> {
       type Output = Self;
 
       #[inline]
-      fn $method(mut self, rhs: NonZeroUint<B, <R as UintRepr>::NonZero>) -> Self {
-        let part = div_rem_nonzero(&self.repr, &rhs.value.repr, B::U32).$part;
-        self.repr.set_inline(part, Token::new());
-        self
+      fn $method(self, rhs: NonZeroUint<B, <R as UintRepr>::NonZero>) -> Self {
+        $op::$method(self, &rhs)
       }
     }
 
@@ -1310,13 +1301,28 @@ macro_rules! nonzero_division {
 
       #[inline]
       fn $method(mut self, rhs: &NonZeroUint<B, <R as UintRepr>::NonZero>) -> Self {
-        let part = div_rem_nonzero(&self.repr, &rhs.value.repr, B::U32).$part;
-        self.repr.set_inline(part, Token::new());
-        self
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          R::with_nonzero(
+            &rhs.value.repr,
+            |divisor| {
+              acc.$assign_fn(
+                divisor.inline(Token::new()),
+                B::U32,
+                crate::int::AssignMode::Forward,
+                Token::with_heap(R::HEAP),
+              );
+            },
+            Token::new(),
+          );
+          self
+        } else {
+          $op::$method(&self, rhs)
+        }
       }
     }
 
-    // The divisor's storage, as the integer of the same storage, holds the result.
+    // The divisor's storage, as the integer of the same storage, holds the result when uniquely
+    // owned.
     impl<B: FitsBits<R>, R: UintRepr> $op<NonZeroUint<B, <R as UintRepr>::NonZero>>
       for &Uint<B, R>
     {
@@ -1324,10 +1330,26 @@ macro_rules! nonzero_division {
 
       #[inline]
       fn $method(self, rhs: NonZeroUint<B, <R as UintRepr>::NonZero>) -> Uint<B, R> {
-        let part = div_rem_nonzero(&self.repr, &rhs.value.repr, B::U32).$part;
         let mut repr = R::from_nonzero(rhs.value.repr, Token::new());
-        repr.set_inline(part, Token::new());
-        Uint::wrap(repr)
+        if let Some(acc) = repr.inline_mut(Token::new()) {
+          acc.$rassign_fn(
+            self.repr.inline(Token::new()),
+            B::U32,
+            crate::int::AssignMode::Forward,
+            Token::with_heap(R::HEAP),
+          );
+          Uint::wrap(repr)
+        } else {
+          match self.repr.$part(
+            &repr,
+            B::U32,
+            crate::int::DivMode::Truncate,
+            Token::with_heap(R::HEAP),
+          ) {
+            Ok(value) => Uint::wrap(value),
+            Err(_) => zero(),
+          }
+        }
       }
     }
 
@@ -1338,8 +1360,19 @@ macro_rules! nonzero_division {
 
       #[inline]
       fn $method(self, rhs: &NonZeroUint<B, <R as UintRepr>::NonZero>) -> Uint<B, R> {
-        let part = div_rem_nonzero(&self.repr, &rhs.value.repr, B::U32).$part;
-        Uint::wrap(R::from_inline(part, Token::new()))
+        R::with_nonzero(
+          &rhs.value.repr,
+          |divisor| match self.repr.$part(
+            divisor,
+            B::U32,
+            crate::int::DivMode::Truncate,
+            Token::with_heap(R::HEAP),
+          ) {
+            Ok(value) => Uint::wrap(value),
+            Err(_) => zero(),
+          },
+          Token::new(),
+        )
       }
     }
 
@@ -1357,15 +1390,27 @@ macro_rules! nonzero_division {
     {
       #[inline]
       fn $assign_method(&mut self, rhs: &NonZeroUint<B, <R as UintRepr>::NonZero>) {
-        let part = div_rem_nonzero(&self.repr, &rhs.value.repr, B::U32).$part;
-        self.repr.set_inline(part, Token::new());
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          R::with_nonzero(
+            &rhs.value.repr,
+            |divisor| {
+              acc.$assign_fn(
+                divisor.inline(Token::new()),
+                B::U32,
+                crate::int::AssignMode::Forward,
+                Token::with_heap(R::HEAP),
+              );
+            },
+            Token::new(),
+          );
+        }
       }
     }
   };
 }
 
-nonzero_division!(Div div, DivAssign div_assign, 0);
-nonzero_division!(Rem rem, RemAssign rem_assign, 1);
+nonzero_division!(Div div, DivAssign div_assign, quotient_bits, div_assign_bits, rdiv_assign_bits);
+nonzero_division!(Rem rem, RemAssign rem_assign, remainder_bits, rem_assign_bits, rrem_assign_bits);
 
 /// Implements `|` of the non-zero integer `$name` with itself, with its integer `$integer` and of
 /// the integer with it, in the four forms of values and references each, with the non-zero
@@ -1422,18 +1467,24 @@ macro_rules! nonzero_bitor {
       #[inline]
       fn bitor(self, rhs: &Self) -> Self {
         let mut repr = <R::Integer as $core>::from_nonzero(self.value.repr, Token::new());
-        let or = <R::Integer as $core>::with_nonzero(
-          &rhs.value.repr,
-          |rhs| {
-            repr
-              .inline(Token::new())
-              .or(rhs.inline(Token::new()), Token::new())
-          },
-          Token::new(),
-        );
-        repr.set_inline(or, Token::new());
-        $name {
-          value: $integer::wrap(repr.known_nonzero(Token::new())),
+        if let Some(acc) = repr.inline_mut(Token::new()) {
+          <R::Integer as $core>::with_nonzero(
+            &rhs.value.repr,
+            |rhs| acc.or_assign(rhs.inline(Token::new()), Token::new()),
+            Token::new(),
+          );
+          $name {
+            value: $integer::wrap(repr.known_nonzero(Token::new())),
+          }
+        } else {
+          let or = <R::Integer as $core>::with_nonzero(
+            &rhs.value.repr,
+            |rhs| repr.or(rhs, Token::new()),
+            Token::new(),
+          );
+          $name {
+            value: $integer::wrap(or.known_nonzero(Token::new())),
+          }
         }
       }
     }
@@ -1444,18 +1495,24 @@ macro_rules! nonzero_bitor {
       #[inline]
       fn bitor(self, rhs: $name<B, R>) -> $name<B, R> {
         let mut repr = <R::Integer as $core>::from_nonzero(rhs.value.repr, Token::new());
-        let or = <R::Integer as $core>::with_nonzero(
-          &self.value.repr,
-          |lhs| {
-            lhs
-              .inline(Token::new())
-              .or(repr.inline(Token::new()), Token::new())
-          },
-          Token::new(),
-        );
-        repr.set_inline(or, Token::new());
-        $name {
-          value: $integer::wrap(repr.known_nonzero(Token::new())),
+        if let Some(acc) = repr.inline_mut(Token::new()) {
+          <R::Integer as $core>::with_nonzero(
+            &self.value.repr,
+            |lhs| acc.or_assign(lhs.inline(Token::new()), Token::new()),
+            Token::new(),
+          );
+          $name {
+            value: $integer::wrap(repr.known_nonzero(Token::new())),
+          }
+        } else {
+          let or = <R::Integer as $core>::with_nonzero(
+            &self.value.repr,
+            |lhs| lhs.or(&repr, Token::new()),
+            Token::new(),
+          );
+          $name {
+            value: $integer::wrap(or.known_nonzero(Token::new())),
+          }
         }
       }
     }
@@ -1491,12 +1548,16 @@ macro_rules! nonzero_bitor {
       #[inline]
       fn bitor(self, rhs: &$integer<B, R::Integer>) -> Self {
         let mut repr = <R::Integer as $core>::from_nonzero(self.value.repr, Token::new());
-        let or = repr
-          .inline(Token::new())
-          .or(rhs.repr.inline(Token::new()), Token::new());
-        repr.set_inline(or, Token::new());
-        $name {
-          value: $integer::wrap(repr.known_nonzero(Token::new())),
+        if let Some(acc) = repr.inline_mut(Token::new()) {
+          acc.or_assign(rhs.repr.inline(Token::new()), Token::new());
+          $name {
+            value: $integer::wrap(repr.known_nonzero(Token::new())),
+          }
+        } else {
+          let or = repr.or(&rhs.repr, Token::new());
+          $name {
+            value: $integer::wrap(or.known_nonzero(Token::new())),
+          }
         }
       }
     }
@@ -1506,18 +1567,17 @@ macro_rules! nonzero_bitor {
 
       #[inline]
       fn bitor(self, mut rhs: $integer<B, R::Integer>) -> $name<B, R> {
-        let or = <R::Integer as $core>::with_nonzero(
-          &self.value.repr,
-          |lhs| {
-            lhs
-              .inline(Token::new())
-              .or(rhs.repr.inline(Token::new()), Token::new())
-          },
-          Token::new(),
-        );
-        rhs.repr.set_inline(or, Token::new());
-        $name {
-          value: $integer::wrap(rhs.repr.known_nonzero(Token::new())),
+        if let Some(acc) = rhs.repr.inline_mut(Token::new()) {
+          <R::Integer as $core>::with_nonzero(
+            &self.value.repr,
+            |lhs| acc.or_assign(lhs.inline(Token::new()), Token::new()),
+            Token::new(),
+          );
+          $name {
+            value: $integer::wrap(rhs.repr.known_nonzero(Token::new())),
+          }
+        } else {
+          BitOr::bitor(self, &rhs)
         }
       }
     }
@@ -1567,19 +1627,17 @@ macro_rules! nonzero_bitor {
         mut self,
         rhs: &$name<B, <R as $integer_repr>::NonZero>,
       ) -> $name<B, <R as $integer_repr>::NonZero> {
-        let or = R::with_nonzero(
-          &rhs.value.repr,
-          |rhs| {
-            self
-              .repr
-              .inline(Token::new())
-              .or(rhs.inline(Token::new()), Token::new())
-          },
-          Token::new(),
-        );
-        self.repr.set_inline(or, Token::new());
-        $name {
-          value: $integer::wrap(self.repr.known_nonzero(Token::new())),
+        if let Some(acc) = self.repr.inline_mut(Token::new()) {
+          R::with_nonzero(
+            &rhs.value.repr,
+            |rhs| acc.or_assign(rhs.inline(Token::new()), Token::new()),
+            Token::new(),
+          );
+          $name {
+            value: $integer::wrap(self.repr.known_nonzero(Token::new())),
+          }
+        } else {
+          BitOr::bitor(&self, rhs)
         }
       }
     }
@@ -1595,13 +1653,16 @@ macro_rules! nonzero_bitor {
         rhs: $name<B, <R as $integer_repr>::NonZero>,
       ) -> $name<B, <R as $integer_repr>::NonZero> {
         let mut repr = R::from_nonzero(rhs.value.repr, Token::new());
-        let or = self
-          .repr
-          .inline(Token::new())
-          .or(repr.inline(Token::new()), Token::new());
-        repr.set_inline(or, Token::new());
-        $name {
-          value: $integer::wrap(repr.known_nonzero(Token::new())),
+        if let Some(acc) = repr.inline_mut(Token::new()) {
+          acc.or_assign(self.repr.inline(Token::new()), Token::new());
+          $name {
+            value: $integer::wrap(repr.known_nonzero(Token::new())),
+          }
+        } else {
+          let or = self.repr.or(&repr, Token::new());
+          $name {
+            value: $integer::wrap(or.known_nonzero(Token::new())),
+          }
         }
       }
     }
@@ -1622,8 +1683,17 @@ macro_rules! nonzero_bitor {
     {
       #[inline]
       fn bitor_assign(&mut self, rhs: &Self) {
-        let or = BitOr::bitor(&*self, rhs);
-        *self = or;
+        let _ = <R::Integer as $core>::update_nonzero(
+          &mut self.value.repr,
+          |acc| {
+            <R::Integer as $core>::with_nonzero(
+              &rhs.value.repr,
+              |rhs| acc.or_assign(rhs.inline(Token::new()), Token::new()),
+              Token::new(),
+            );
+          },
+          Token::new(),
+        );
       }
     }
 
@@ -1643,8 +1713,11 @@ macro_rules! nonzero_bitor {
     {
       #[inline]
       fn bitor_assign(&mut self, rhs: &$integer<B, R::Integer>) {
-        let or = BitOr::bitor(&*self, rhs);
-        *self = or;
+        let _ = <R::Integer as $core>::update_nonzero(
+          &mut self.value.repr,
+          |acc| acc.or_assign(rhs.repr.inline(Token::new()), Token::new()),
+          Token::new(),
+        );
       }
     }
   };
@@ -1653,12 +1726,9 @@ macro_rules! nonzero_bitor {
 nonzero_bitor!(NonZeroUint, NonZeroUintRepr, UintCore; Uint: UintRepr, UintReprMut);
 nonzero_bitor!(NonZeroInt, NonZeroIntRepr, IntCore; Int: IntRepr, IntReprMut);
 
-// As for `Int`, the negation computes on the inline storage of the integer and repeats an
-// overflow, for every storage: the negation of a reference on the integer that `with_nonzero`
-// lends, after which it allocates the result, and the negation of a value on its own storage, which
-// `from_nonzero` turns into the storage of the integer and `known_nonzero` back. `-MIN` overflows
-// as a native negation does: with overflow checks it panics, reporting the caller, and without
-// them it returns `MIN`.
+// As for `Int`, negation mutates a uniquely owned operand in place after checking overflow and
+// delegates shared pointers to the borrowed form. `-MIN` overflows as a native negation does: with
+// overflow checks it panics, reporting the caller, and without them it returns `MIN`.
 impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> Neg for NonZeroInt<B, R> {
   type Output = Self;
 
@@ -1666,16 +1736,15 @@ impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> Neg for NonZeroInt<B, R> {
   #[track_caller]
   fn neg(self) -> Self {
     let mut repr = <R::Integer as IntCore>::from_nonzero(self.value.repr, Token::new());
-    let (negated, overflow) = repr
-      .inline(Token::new())
-      .overflowing_neg_bits(B::U32, Token::new());
-    if overflow {
-      overflow::forward_neg();
+    if const { <R::Integer as IntCore>::HEAP }
+      && let Some(acc) = repr.inline_mut(Token::new())
+    {
+      acc.forward_neg_assign(B::U32, Token::new());
+      return Self {
+        value: Int::wrap(repr.known_nonzero(Token::new())),
+      };
     }
-    repr.set_inline(negated, Token::new());
-    Self {
-      value: Int::wrap(repr.known_nonzero(Token::new())),
-    }
+    <Self as Parts>::known(-&Int::<B, R::Integer>::wrap(repr))
   }
 }
 
@@ -1685,22 +1754,8 @@ impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> Neg for &NonZeroInt<B, R> {
   #[inline]
   #[track_caller]
   fn neg(self) -> NonZeroInt<B, R> {
-    let (negated, overflow) = <R::Integer as IntCore>::with_nonzero(
-      &self.value.repr,
-      |integer| {
-        integer
-          .inline(Token::new())
-          .overflowing_neg_bits(B::U32, Token::new())
-      },
-      Token::new(),
-    );
-    if overflow {
-      overflow::forward_neg();
-    }
-    let repr = <R::Integer as IntCore>::from_inline(negated, Token::new());
-    NonZeroInt {
-      value: Int::wrap(repr.known_nonzero(Token::new())),
-    }
+    let integer = self.integer();
+    <NonZeroInt<B, R> as Parts>::known(-&*integer)
   }
 }
 
@@ -1791,15 +1846,13 @@ pub(crate) trait Saturated: Sized {
   fn saturated(max: bool) -> Self;
 }
 
-// The limits come from the sealed storage methods of the inline storage of the integer, without a
-// constant, and the storage of the integer stores the bound once.
+// The underlying storage writes the bound once.
 impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> Saturated for NonZeroUint<B, R> {
   #[inline]
   fn saturated(_: bool) -> Self {
-    let max = <<R::Integer as UintCore>::Inline as UintCore>::zero(Token::new())
-      .not_bits(B::U32, Token::new());
-    Self::known(Uint::wrap(<R::Integer as UintCore>::from_inline(
-      max,
+    Self::known(Uint::wrap(<R::Integer as UintCore>::bound_bits(
+      B::U32,
+      true,
       Token::new(),
     )))
   }
@@ -1808,26 +1861,10 @@ impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> Saturated for NonZeroUint<B, R
 impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> Saturated for NonZeroInt<B, R> {
   #[inline]
   fn saturated(max: bool) -> Self {
-    let bits = B::U32;
-    // The sign bit alone, which sign-extends to `MIN`. A value exists from one bit up.
-    let min = match <<R::Integer as IntCore>::Inline as IntCore>::zero(Token::new()).with_bit(
-      bits.wrapping_sub(1),
-      true,
-      bits,
-      Token::new(),
-    ) {
-      Some(min) => min,
-      None => zero(),
-    };
-    // `MAX` is `!MIN` from two bits; one bit holds only -1 and 0, so its largest non-zero value is
-    // -1, `MIN`.
-    let bound = if max && bits > 1 {
-      min.not_bits(bits, Token::new())
-    } else {
-      min
-    };
-    Self::known(Int::wrap(<R::Integer as IntCore>::from_inline(
-      bound,
+    // One signed bit holds only one nonzero value, its lower bound.
+    Self::known(Int::wrap(<R::Integer as IntCore>::bound_bits(
+      B::U32,
+      max && B::U32 > 1,
       Token::new(),
     )))
   }

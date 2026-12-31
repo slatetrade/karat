@@ -456,21 +456,20 @@ fixed_bits_bitwise_operator!(BitXor bitxor, BitXorAssign bitxor_assign);
 
 /// Implements unbounded `<<`, `>>`, `<<=` and `>>=` by `u32` and `&u32` on `FixedBits<B, R>`: bits
 /// shift out, zeros shift in, and a shift of `Bits` or more leaves zero without overflowing or
-/// panicking. Owned operands and mutable targets store in place through `set_inline`.
+/// panicking. Uniquely owned operands and mutable targets shift in place.
 macro_rules! fixed_bits_shift_operator {
-  ($op:ident $method:ident, $assign:ident $assign_method:ident, $row:ident) => {
+  ($op:ident $method:ident, $assign:ident $assign_method:ident, $row:ident, $assign_row:ident) => {
     impl<B: FitsBits<R>, R: UintRepr> $op<u32> for FixedBits<B, R> {
       type Output = Self;
 
       #[inline]
       fn $method(mut self, rhs: u32) -> Self {
-        let value = self
-          .uint
-          .repr
-          .inline(Token::new())
-          .$row(rhs, B::U32, Token::new());
-        self.uint.repr.set_inline(value, Token::new());
-        self
+        if let Some(acc) = self.uint.repr.inline_mut(Token::new()) {
+          acc.$assign_row(rhs, B::U32, Token::new());
+          self
+        } else {
+          $op::$method(&self, rhs)
+        }
       }
     }
 
@@ -488,12 +487,7 @@ macro_rules! fixed_bits_shift_operator {
 
       #[inline]
       fn $method(self, rhs: u32) -> FixedBits<B, R> {
-        let value = self
-          .uint
-          .repr
-          .inline(Token::new())
-          .$row(rhs, B::U32, Token::new());
-        FixedBits::from_uint(Uint::wrap(R::from_inline(value, Token::new())))
+        FixedBits::from_uint(Uint::wrap(self.uint.repr.$row(rhs, B::U32, Token::new())))
       }
     }
 
@@ -509,12 +503,9 @@ macro_rules! fixed_bits_shift_operator {
     impl<B: FitsBits<R>, R: UintReprMut> $assign<u32> for FixedBits<B, R> {
       #[inline]
       fn $assign_method(&mut self, rhs: u32) {
-        let value = self
-          .uint
-          .repr
-          .inline(Token::new())
-          .$row(rhs, B::U32, Token::new());
-        self.uint.repr.set_inline(value, Token::new());
+        if let Some(acc) = self.uint.repr.inline_mut(Token::new()) {
+          acc.$assign_row(rhs, B::U32, Token::new());
+        }
       }
     }
 
@@ -527,8 +518,12 @@ macro_rules! fixed_bits_shift_operator {
   };
 }
 
-fixed_bits_shift_operator!(Shl shl, ShlAssign shl_assign, unbounded_shl_bits);
-fixed_bits_shift_operator!(Shr shr, ShrAssign shr_assign, unbounded_shr_bits);
+fixed_bits_shift_operator!(
+  Shl shl, ShlAssign shl_assign, unbounded_shl_bits, unbounded_shl_assign_bits
+);
+fixed_bits_shift_operator!(
+  Shr shr, ShrAssign shr_assign, unbounded_shr_bits, unbounded_shr_assign_bits
+);
 
 impl<B, R> FixedBits<B, R>
 where
