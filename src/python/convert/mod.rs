@@ -10,9 +10,10 @@ use pyo3::{
 
 use super::codec::{self, Error};
 use crate::{
-  BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedDecimal, FixedHash, Float,
-  FloatLayout, FloatRepr, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
-  NonZeroUintRepr, Rounded, Saturating, Scaled, Storage, Uint, UintRepr, Wrapping,
+  BytesRepr, Decimal, DynamicDecimal, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedDecimal,
+  FixedHash, Float, FloatLayout, FloatRepr, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr,
+  NonZeroUint, NonZeroUintRepr, Rounded, Saturating, Scaled, Storage, Uint, UintRepr,
+  VariableScale, Wrapping,
 };
 
 mod bytes;
@@ -130,6 +131,9 @@ conversions!(
   [I, F, R] Scaled<Decimal<I, F, R>> => PyAny where [
     R: Storage, (I, F): Layout<R>, Decimal<I, F, R>: FixedDecimal,
     Scaled<Decimal<I, F, R>>: core::str::FromStr<Err = crate::ParseError>
+  ],
+  [D, R] DynamicDecimal<D, R> => PyAny where [
+    DynamicDecimal<D, R>: VariableScale
   ],
 );
 

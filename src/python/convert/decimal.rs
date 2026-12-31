@@ -8,8 +8,11 @@ use pyo3::{
   types::{PyBool, PyInt, PyString, PyType},
 };
 
-use super::{Value, cached_import, codec, conversion, expected, integer, text::render};
-use crate::{Decimal, FixedDecimal, Layout, ParseError, Scaled, Storage};
+use super::{Value, cached_import, codec, conversion, expected, integer, invalid, text::render};
+use crate::{
+  Decimal, DynamicDecimal, DynamicDecimalError, FixedDecimal, Layout, ParseError, Scaled, Storage,
+  VariableScale,
+};
 
 // A PyO3 extension can be loaded in just one interpreter. Its threads share the class.
 static DECIMAL: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -79,5 +82,58 @@ where
     let scale = u32::from(self.scale()).max(self.value().fraction_digits());
     let cap = Decimal::<I, F, R>::INTEGRAL.max(1) + scale + 2;
     class(py)?.call1((render(py, cap as usize, self)?,))
+  }
+}
+
+fn map_dynamic_err(err: DynamicDecimalError) -> PyErr {
+  match err {
+    DynamicDecimalError::OutOfRange | DynamicDecimalError::LimitExceeded => {
+      invalid("the value is outside the range of the type")
+    }
+    DynamicDecimalError::ScaleOutOfRange => invalid("the decimal exponent is outside i32"),
+    DynamicDecimalError::NotFinite => invalid("a decimal cannot hold infinity or NaN"),
+    DynamicDecimalError::Negative => {
+      pyo3::exceptions::PyOverflowError::new_err("an unsigned value cannot be negative")
+    }
+    DynamicDecimalError::Inexact => invalid("the type cannot hold the value exactly"),
+    _ => conversion(),
+  }
+}
+
+impl<D, R> Value for DynamicDecimal<D, R>
+where
+  Self: VariableScale,
+{
+  type Target = PyAny;
+
+  fn read(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
+    let decimal = class(obj.py())?;
+    let amount;
+    let value = if let Ok(n) = obj.cast::<PyInt>() {
+      if n.is_instance_of::<PyBool>() {
+        return Err(expected("expected a decimal.Decimal or an int"));
+      }
+      let bits = ((u64::from(Self::DIGITS) * 3322).div_ceil(1000)).min(u64::from(u32::MAX)) as u32;
+      integer::check_size(n, bits)
+        .map_err(|_| invalid("the value is outside the range of the type"))?;
+      amount = decimal.call1((integer::exact(n)?,))?;
+      &amount
+    } else if obj.get_type().is_subclass(decimal)? {
+      obj
+    } else {
+      return Err(expected("expected a decimal.Decimal or an int"));
+    };
+
+    let spelling = decimal.call_method1("__str__", (value,))?;
+    let text = spelling.cast::<PyString>().map_err(|_| conversion())?;
+    let utf8 = text.encode_utf8()?;
+    let s = core::str::from_utf8(utf8.as_bytes()).map_err(|_| conversion())?;
+    Self::parse(s).map_err(map_dynamic_err)
+  }
+
+  fn write<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    // Constructing `decimal.Decimal` from text never invokes context rounding.
+    let s = PyString::new(py, &self.to_string());
+    class(py)?.call1((s,))
   }
 }
