@@ -65,18 +65,54 @@
 //! formats, `AtomicF16` to `AtomicF4E2M1`, and those of `f32` and `f64` are `AtomicF32` and
 //! `AtomicF64`.
 //!
-//! The crate root re-exports every alias but [`f16`](tyalias@f16) and [`f128`](tyalias@f128), so
+//! The crate root re-exports every alias but [`f16`](tyalias@f16), [`f128`](tyalias@f128), and the
+//! [`DynamicDecimal`] aliases [`D18`], [`D28`], [`D38`], [`D76`], [`D100`] and [`D307`], so
 //! `karat::u7` and `karat::aliases::u7` are the same type, and so are `karat::NonZeroU7` and
 //! `karat::aliases::NonZeroU7`, `karat::b256` and `karat::aliases::b256`, `karat::B256` and
 //! `karat::aliases::B256`, `karat::H256` and `karat::aliases::H256`, and `karat::bf16` and
 //! `karat::aliases::bf16`.
+//!
+//! # [`DynamicDecimal`] aliases and layout
+//!
+//! Six signed run-time-scaled aliases live in `karat::aliases` alone, each using the default
+//! signed storage `DynamicDecimal<UN>`: [`D18`] (`i64`), [`D28`] (`i128`), [`D38`] (`i128`),
+//! [`D76`] ([`i256`]), [`D100`] ([`i384`]), and [`D307`] ([`i1024`]). Full 308-digit capacity
+//! requires explicit unsigned 1024-bit storage (`DynamicDecimal<U308, u1024>`).
+//!
+//! `DynamicDecimal` is `#[repr(C)]` with the coefficient followed by `scale: i32`, so its size is
+//! `size_of::<Repr>()` rounded up to `align_of::<i32>()`, plus `4`, rounded up to
+//! `max(align_of::<Repr>(), align_of::<i32>())`. In-memory footprint depends on target ABI
+//! alignment and never defines a wire format.
+//!
+//! Under ABIs with 4-byte `u32`/`i32`, 8-byte `u64`/`i64`, and 16-byte `i128` alignment (such as
+//! 64-bit `x86_64` and `aarch64` System V, Apple, and Windows ABIs):
+//!
+//! | Capacity | Alias (default `Repr`) | Default size / align | Explicit `[u32; N]` | Explicit `[u64; N]` |
+//! |---|---|---|---|---|
+//! | 18 | [`D18`] (`i64`) | 16 / 8 | `Int<U64, [u32; 2]>` -> 12 / 4 | `Int<U64, [u64; 1]>` -> 16 / 8 |
+//! | 28 | [`D28`] (`i128`) | 32 / 16 | `Int<U96, [u32; 3]>` -> 16 / 4 | `Int<U128, [u64; 2]>` -> 24 / 8 |
+//! | 38 | [`D38`] (`i128`) | 32 / 16 | `Int<U128, [u32; 4]>` -> 20 / 4 | `Int<U128, [u64; 2]>` -> 24 / 8 |
+//! | 76 | [`D76`] (`i256`) | 40 / 8 | `Int<U256, [u32; 8]>` -> 36 / 4 | `Int<U256, [u64; 4]>` -> 40 / 8 |
+//! | 100 | [`D100`] (`i384`) | 56 / 8 | `Int<U384, [u32; 12]>` -> 52 / 4 | `Int<U384, [u64; 6]>` -> 56 / 8 |
+//! | 307 | [`D307`] (`i1024`) | 136 / 8 | `Int<U1024, [u32; 32]>` -> 132 / 4 | `Int<U1024, [u64; 16]>` -> 136 / 8 |
+//!
+//! On ABIs where `align_of::<i128>() == 8`, [`D28`] and [`D38`] take 24 bytes (align 8). On ABIs
+//! where `align_of::<u64>() == 4` (such as 32-bit `i686` Linux), `i64` and `[u64; N]` rows have
+//! 4-byte alignment and no trailing 4-byte padding (`D18` takes 12 / 4, `D76` takes 36 / 4, `D100`
+//! takes 52 / 4, `D307` takes 132 / 4). Fixed heap rows (`Box`, `Rc`, `Arc`, `triomphe::Arc`)
+//! store one thin pointer plus `scale: i32` and padding (16 / 8 on 64-bit targets, 8 / 4 on
+//! 32-bit targets) alongside the heap-allocated limb array.
+//!
+//! [`D28`] uses the generic default `i128` storage; callers optimizing memory density in large
+//! tables can opt into `DynamicDecimal<U28, Int<U96, [u32; 3]>>` (16 bytes, align 4 on ABIs with
+//! 4-byte `u32`/`i32` alignment) and benchmark both layouts on their target hardware.
 
 // The aliases follow the names of the primitive integers and floats.
 #![allow(non_camel_case_types)]
 
-use typenum::{U5, U10, U15, U112};
+use typenum::{U5, U10, U15, U18, U28, U38, U76, U100, U112, U307};
 
-use crate::Float;
+use crate::{DynamicDecimal, Float};
 
 /// Passes the aliases of the native storages to `$callback`. Each row is a sign, a native integer
 /// and the aliases that it stores, written `name nonzero_name = bits`: the integer alias and the
@@ -1197,6 +1233,41 @@ pub type f16 = Float<U5, U10>;
 /// `core::primitive` does not re-export, so import it under another name, as in
 /// `use karat::aliases::f128 as kf128`, or write the path `karat::aliases::f128`.
 pub type f128 = Float<U15, U112>;
+
+/// A run-time-scaled signed decimal with up to 18 coefficient digits, stored in an `i64`.
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D18 = DynamicDecimal<U18>;
+
+/// A run-time-scaled signed decimal with up to 28 coefficient digits, stored in an `i128`
+/// (32 bytes / align 16 on ABIs with 16-byte `i128` alignment; 24 bytes / align 8 where `i128` is
+/// 8-byte aligned).
+///
+/// For compact in-memory tables, `DynamicDecimal<U28, Int<U96, [u32; 3]>>` takes 16 bytes
+/// (align 4 on ABIs with 4-byte `u32`/`i32` alignment).
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D28 = DynamicDecimal<U28>;
+
+/// A run-time-scaled signed decimal with up to 38 coefficient digits, stored in an `i128`.
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D38 = DynamicDecimal<U38>;
+
+/// A run-time-scaled signed decimal with up to 76 coefficient digits, stored in an [`i256`].
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D76 = DynamicDecimal<U76>;
+
+/// A run-time-scaled signed decimal with up to 100 coefficient digits, stored in an [`i384`].
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D100 = DynamicDecimal<U100>;
+
+/// A run-time-scaled signed decimal with up to 307 coefficient digits, stored in an [`i1024`].
+///
+/// This alias lives in `karat::aliases` alone, not at the crate root.
+pub type D307 = DynamicDecimal<U307>;
 
 pub(crate) mod root;
 

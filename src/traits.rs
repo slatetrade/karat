@@ -57,8 +57,9 @@ pub use crate::bytes::{
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use crate::decimal::DecimalMaths;
 pub use crate::decimal::{
-  ConstDecimalOne, ConstFixedDecimal, ConvertTo, DecimalAssign, DecimalFloat, DecimalOne, DivRound,
-  ExactMul, FixedDecimal, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
+  ConstDecimalOne, ConstFixedDecimal, ConstVariableScale, ConvertTo, DecimalAssign, DecimalFloat,
+  DecimalOne, DivRound, FixedDecimal, SignedFixedDecimal, UnsignedFixedDecimal, VariableScale,
+  WidenTo, WideningMul,
 };
 #[cfg(feature = "maths")]
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
@@ -69,17 +70,19 @@ pub use crate::float::{
 };
 pub use crate::integer::{
   ArrayInteger, BoundedCastFrom, ByteArray, CheckedCastFrom, CheckedOps, ConstFixedInteger,
-  ConstIntegerOne, ConstNonZeroLimits, ExtendedGcd, FieldOf, FixedInteger, FixedNonZero,
-  FromByteArray, FromLimbs, IntegerAssign, IntegerBits, IntegerByteOrder, IntegerBytes,
-  IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, NativeInteger, NonZeroLimits,
-  OverflowingOps, SaturatingOps, SignedBits, SignedFixedInteger, SignedMath, SignedNonZero,
-  StrictOps, TruncateFrom, UncheckedOps, UnsignedBits, UnsignedDigits, UnsignedFixedInteger,
-  UnsignedMath, UnsignedNonZero, WidenFrom, WrappingOps,
+  ConstIntegerOne, ConstNonZeroLimits, DecimalInteger, ExtendedGcd, FieldOf, FixedInteger,
+  FixedNonZero, FromByteArray, FromLimbs, IntegerAssign, IntegerBits, IntegerByteOrder,
+  IntegerBytes, IntegerFloat, IntegerMath, IntegerNonZero, IntegerOne, ModularOps, MontyModulus,
+  MontyOps, NativeInteger, NonZeroLimits, OverflowingOps, SaturatingOps, SignedBits,
+  SignedFixedInteger, SignedMath, SignedNonZero, StrictOps, TruncateFrom, UncheckedOps,
+  UnsignedBits, UnsignedDigits, UnsignedFixedInteger, UnsignedMath, UnsignedNonZero, WidenFrom,
+  WrappingOps,
 };
 pub use crate::layout::{
   DigitCount, DivIntermediate, FitsDigits, InlineStorage, Layout, MutableStorage, Pick, Storage,
   Widen, WidenRepr,
 };
+pub use crate::number_text::{FixedHexText, QuantityText};
 pub use crate::rounding::RoundingPolicy;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 #[cfg_attr(
