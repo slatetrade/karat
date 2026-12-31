@@ -984,6 +984,39 @@ jobs:
       if: always()
       run: ci/test-parts.sh peaks
 
+  # Release builds turn overflow checks off, so overflowing operators and assignments must wrap
+  # instead of panicking. Run the feature suite with overflow checks off and debug assertions on.
+  test-wrapping:
+    name: test-wrapping-${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tests, storage, integers, floats]
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_BUILD_JOBS: 2
+      CARGO_PROFILE_DEV_OVERFLOW_CHECKS: "false"
+      CARGO_PROFILE_TEST_OVERFLOW_CHECKS: "false"
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Rust
+      run: rustup update stable --no-self-update && rustup default stable
+    - name: Run tests without overflow checks
+      shell: bash
+      run: |
+        features=$(ci/features.sh)
+        if [ "${{ matrix.part }}" = tests ]; then
+          ci/test-parts.sh tests cargo test --no-fail-fast --features "$features"
+        else
+          ci/test-parts.sh ${{ matrix.part }} cargo test --no-fail-fast --features "$features" --lib
+        fi
+    - name: Print library test compiler peaks
+      if: ${{ always() && matrix.part != 'tests' }}
+      run: ci/test-parts.sh peaks
+
   # The compile-fail suite, which `cargo test` leaves out: a new Rust release changes the messages
   # that it compares. No other job has this one in its `needs`, so that a changed message holds up
   # no other check. The cases differ between the feature sets, so each set runs.
