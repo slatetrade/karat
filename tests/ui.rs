@@ -16,10 +16,12 @@
 //! the types that `Atomic` holds and run in builds without the `portable-atomic` feature. The cases
 //! in `tests/ui/maths` need `--features maths`.
 //!
-//! A build with `alloy-primitives`, `parity-scale-codec`, `postgres-types`, `rkyv`, `schemars` or
-//! `zerocopy` takes no case at all. The list of conversions into `u64` in `native_from_karat`
-//! grows with `Compact<u64>`, `PgLsn` and the endian types of `rend`. A similarly named trait
-//! such as the private `Sealed` of `dyn_clone`, which `schemars` depends on, can add a note.
+//! A build with `alloy-primitives`, `bigdecimal`, `parity-scale-codec`, `postgres-types`, `rkyv`,
+//! `schemars` or `zerocopy` takes no case at all. The list of conversions into `u64` in
+//! `native_from_karat` grows with `Compact<u64>`, `PgLsn` and the endian types of `rend`. A
+//! similarly named trait such as the private `Sealed` of `dyn_clone`, which `schemars` depends on,
+//! can add a note. The dependencies of `bigdecimal` have traits with an item `MIN`, which raise the
+//! count of other candidates in the notes about a type without one.
 
 use std::process::Command;
 
@@ -29,6 +31,7 @@ fn ui() {
   if stable_compiler()
     && !cfg!(any(
       feature = "alloy-primitives",
+      feature = "bigdecimal",
       feature = "parity-scale-codec",
       feature = "postgres-types",
       feature = "rkyv",
