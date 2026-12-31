@@ -334,6 +334,10 @@ mod words;
 ///   `"expected a decimal value as a string"`, and invalid strings report [`DynamicDecimalError`]
 ///   without echoing the rejected input.
 ///
+/// Of the optional features, `DynamicDecimal` has `serde`, `num-traits`, `postgres-types`,
+/// `zeroize`, `rust-decimal` and `bigdecimal`; every other one that names decimals takes the fixed
+/// decimals only.
+///
 /// # Compile-time rejections
 ///
 /// Invalid type arguments and direct field construction are rejected at compile time:
