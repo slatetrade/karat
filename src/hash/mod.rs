@@ -7,7 +7,7 @@
 //! ([`ByteWidth`]), selectable native/array/heap storages ([`BytesRepr`]), canonical zero high-bit
 //! invariant, storage-independent big-endian `Ord`/`Hash`, lossless `0x` fixed-width hexadecimal
 //! formatting, and strict `FromStr` parsing, while adding Kademlia helpers (`xor_distance`,
-//! `common_prefix_len`), branchless equality (`ct_eq`), `into_option`, `const fn
+//! `common_prefix_len`), branchless equality (`ct_eq`), `into_nonzero`, `const fn
 //! try_from_hex_str` / `from_hex_str`, compile-time [`h!`](crate::h) literals, and zero-allocation
 //! `.abbr()` / `.abbr_bytes::<HEAD, TAIL>()` formatting.
 
@@ -32,7 +32,6 @@ use crate::{
   BitWidth, ByteWidth, ByteWidthOf, BytesRepr, BytesReprMut, ConstFixedByteSeq, FillsBytes,
   FitsBytes, FixedBits, FixedByteSeq, FixedBytes, InlineBytesRepr, ParseBytesError,
   TryFromSliceError, Uint,
-  bytes::repr::BytesCore,
   layout::Token,
   width::{LimbArray, WholeBytes},
 };
@@ -82,8 +81,8 @@ mod tests;
 /// const ZERO_ADDR: H160 = h!("0x0000000000000000000000000000000000000000");
 /// const VITALIK: HashBytes<20> = h!("d8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
 ///
-/// assert_eq!(ZERO_ADDR.into_option(), None);
-/// assert_eq!(VITALIK.into_option(), Some(VITALIK));
+/// assert_eq!(ZERO_ADDR.into_nonzero(), None);
+/// assert_eq!(VITALIK.into_nonzero(), Some(VITALIK));
 /// assert!(VITALIK.ct_eq(&VITALIK));
 /// assert_eq!(VITALIK.abbr().to_string(), "0xd8da6bf2..7aa96045");
 /// assert_eq!(VITALIK.to_string(), "0xd8da6bf26964af9d7eed9e03e53415d37aa96045");
@@ -262,9 +261,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedHash<B, R> {
     self
       .bytes
       .repr
-      .inline(Token::new())
-      .xor(other.bytes.repr.inline(Token::new()), Token::new())
-      .leading_zeros_bits(Self::BITS, Token::new())
+      .common_prefix_len_bits(&other.bytes.repr, Self::BITS, Token::new())
   }
 
   /// Returns a zero-allocation abbreviated formatter showing the first 4 bytes and last 4 bytes
@@ -507,7 +504,7 @@ macro_rules! native_fixed_hash_const_methods {
       /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
       #[must_use]
       #[inline(always)]
-      pub const fn into_option(self) -> Option<Self> {
+      pub const fn into_nonzero(self) -> Option<Self> {
         if self.is_zero() { None } else { Some(self) }
       }
 
@@ -623,7 +620,7 @@ macro_rules! array_fixed_hash_const_methods {
       /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
       #[must_use]
       #[inline]
-      pub const fn into_option(self) -> Option<Self> {
+      pub const fn into_nonzero(self) -> Option<Self> {
         if self.is_zero() { None } else { Some(self) }
       }
 
@@ -1076,8 +1073,8 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedByteSeq for FixedHash<B, R> {
   }
 
   #[inline]
-  fn into_option(self) -> Option<Self> {
-    <FixedBytes<B, R> as FixedByteSeq>::into_option(self.bytes).map(Self::from_fixed_bytes)
+  fn into_nonzero(self) -> Option<Self> {
+    <FixedBytes<B, R> as FixedByteSeq>::into_nonzero(self.bytes).map(Self::from_fixed_bytes)
   }
 
   #[inline]
