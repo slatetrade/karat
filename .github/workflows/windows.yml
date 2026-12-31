@@ -81,18 +81,24 @@ jobs:
       - name: Run Diesel, SQLx and Any against SQLite in memory
         if: ${{ !cancelled() && steps.rust.outcome == 'success' && matrix.piece == 'native' }}
         run: bash ci/sqlite.sh
-      - name: Install the PostgreSQL and MySQL client libraries
+      # The image has both servers installed, and their client libraries with them. vcpkg would
+      # build the two from source for 25 minutes.
+      - name: Find the PostgreSQL and MySQL client libraries
         id: clients
         if: ${{ !cancelled() && steps.rust.outcome == 'success' && matrix.piece == 'native' }}
         shell: pwsh
         run: |
-          $root = $env:VCPKG_INSTALLATION_ROOT
-          if (!$root) { $root = Split-Path (Get-Command vcpkg.exe).Source }
-          & "$root\vcpkg.exe" install libpq:x64-windows libmysql:x64-windows
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
-          "VCPKGRS_DYNAMIC=1" >> $env:GITHUB_ENV
-          "$root\installed\x64-windows\bin" >> $env:GITHUB_PATH
+          $mysql = (Get-ChildItem "$env:ProgramFiles\MySQL" -Directory -Filter 'MySQL Server *' | Select-Object -First 1).FullName
+          if (!$mysql -or !(Test-Path "$mysql\lib\libmysql.lib")) { throw "No libmysql.lib under $env:ProgramFiles\MySQL" }
+          if (!(Test-Path "$env:PGROOT\lib\libpq.lib")) { throw "No libpq.lib under $env:PGROOT" }
+          if ((& "$mysql\bin\mysql.exe" --version) -notmatch 'Ver (\d+\.\d+\.\d+)') { throw 'mysql.exe names no version' }
+          "MYSQLCLIENT_LIB_DIR=$mysql\lib" >> $env:GITHUB_ENV
+          "MYSQLCLIENT_LIBNAME=libmysql" >> $env:GITHUB_ENV
+          "MYSQLCLIENT_VERSION=$($Matches[1])" >> $env:GITHUB_ENV
+          "PQ_LIB_DIR=$env:PGROOT\lib" >> $env:GITHUB_ENV
+          "$env:PGROOT\bin" >> $env:GITHUB_PATH
+          "$mysql\bin" >> $env:GITHUB_PATH
+          "$mysql\lib" >> $env:GITHUB_PATH
       - name: Link and load the Diesel clients
         if: ${{ !cancelled() && steps.clients.outcome == 'success' && matrix.piece == 'native' }}
         run: bash ci/native.sh clients
