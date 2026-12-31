@@ -34,8 +34,6 @@ use super::{
   order::{cmp_b32, cmp_b64, cmp_u128, hash_key_b32, hash_key_b64, hash_key_u128},
   storage::read_archive_scale,
 };
-#[cfg(feature = "parity-scale-codec")]
-use crate::width::UintCore;
 #[cfg(any(feature = "std", feature = "alloc"))]
 use crate::width::{ArrayLimb, ArrayRepr};
 use crate::{
@@ -269,7 +267,7 @@ macro_rules! impl_heap_dynamic {
       const COEFF_BYTES: usize = core::mem::size_of::<[$limb; N]>();
 
       #[cfg(feature = "parity-scale-codec")]
-      const HEAP_BYTES: Option<usize> = <$pointer<[$limb; N]> as UintCore>::HEAP_BYTES;
+      const HEAP_BYTES: Option<usize> = crate::width::heap_bytes!($pointer, [$limb; N]);
 
       #[cfg(feature = "rkyv")]
       type ArchiveLen = <D as RowDigits<$int<B, $pointer<[$limb; N]>>, $int<B, [$limb; N]>>>::WireLen;

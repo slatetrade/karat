@@ -21,43 +21,52 @@ where
   fn schema_name() -> Cow<'static, str> {
     let prefix = if <Self as DynamicSealed>::IS_GROWING {
       "GrowingDecimal"
-    } else if Self::SIGNED {
+    } else if <Self as VariableScale>::SIGNED {
       "DynamicDecimal"
     } else {
       "UnsignedDynamicDecimal"
     };
-    Cow::Owned(format!("{prefix}_{}", Self::DIGITS))
+    Cow::Owned(format!("{prefix}_{}", <Self as VariableScale>::DIGITS))
   }
 
   fn schema_id() -> Cow<'static, str> {
     if <Self as DynamicSealed>::IS_GROWING {
-      return Cow::Owned(format!("karat::GrowingDecimal<{}>", Self::DIGITS));
+      return Cow::Owned(format!(
+        "karat::GrowingDecimal<{}>",
+        <Self as VariableScale>::DIGITS
+      ));
     }
-    let sign = if Self::SIGNED { "signed" } else { "unsigned" };
-    Cow::Owned(format!("karat::DynamicDecimal<{}, {sign}>", Self::DIGITS))
+    let sign = if <Self as VariableScale>::SIGNED {
+      "signed"
+    } else {
+      "unsigned"
+    };
+    Cow::Owned(format!(
+      "karat::DynamicDecimal<{}, {sign}>",
+      <Self as VariableScale>::DIGITS
+    ))
   }
 
   fn json_schema(_: &mut SchemaGenerator) -> Schema {
     let is_growing = <Self as DynamicSealed>::IS_GROWING;
-    let pattern = if Self::SIGNED {
+    let signed = <Self as VariableScale>::SIGNED;
+    let digits = <Self as VariableScale>::DIGITS;
+    let pattern = if signed {
       SIGNED_DYNAMIC_PATTERN
     } else {
       UNSIGNED_DYNAMIC_PATTERN
     };
     let description = if is_growing {
       format!(
-        "Signed growing decimal string with up to {} coefficient digits and a run-time i32 scale (plain or exponent notation).",
-        Self::DIGITS
+        "Signed growing decimal string with up to {digits} coefficient digits and a run-time i32 scale (plain or exponent notation)."
       )
-    } else if Self::SIGNED {
+    } else if signed {
       format!(
-        "Signed decimal string with up to {} coefficient digits and a run-time i32 scale (plain or exponent notation).",
-        Self::DIGITS
+        "Signed decimal string with up to {digits} coefficient digits and a run-time i32 scale (plain or exponent notation)."
       )
     } else {
       format!(
-        "Unsigned decimal string with up to {} coefficient digits and a run-time i32 scale (plain or exponent notation).",
-        Self::DIGITS
+        "Unsigned decimal string with up to {digits} coefficient digits and a run-time i32 scale (plain or exponent notation)."
       )
     };
     let rust_type = if is_growing {
@@ -71,8 +80,8 @@ where
       "pattern": pattern,
       "x-rust-type": rust_type,
       "x-karat-digits": {
-        "digits": Self::DIGITS,
-        "signed": Self::SIGNED,
+        "digits": digits,
+        "signed": signed,
       },
     })
   }
