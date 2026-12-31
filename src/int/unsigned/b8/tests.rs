@@ -344,7 +344,7 @@ fn sources_dirty_destinations() {
           match crate::int::float::check_range(rounded, bits, is_signed) {
             Ok(()) => {
               let mut out = dirty;
-              place_u64_into::<3>(&mut out, rounded, is_signed);
+              place_u64_into::<3, false>(&mut out, rounded, is_signed);
               assert_eq!(expected, Ok(out));
             }
             Err(err) => {
@@ -458,12 +458,14 @@ fn sources_dirty_destinations() {
   for &dirty in &dirty_patterns {
     for &wide in wide_unsigned {
       let mut out = dirty;
-      place_wide_into::<3>(&mut out, wide, false);
-      assert_eq!(out, place_wide::<3>(wide));
+      place_wide_into::<3, false>(&mut out, wide, false);
+      let mut zeroed = [0; 3];
+      place_wide_into::<3, true>(&mut zeroed, wide, false);
+      assert_eq!(out, zeroed);
     }
     for &wide in wide_signed {
       let mut out = dirty;
-      place_wide_into::<3>(&mut out, wide, true);
+      place_wide_into::<3, false>(&mut out, wide, true);
       assert_eq!(out, signed::place_wide::<3>(wide));
     }
   }
@@ -550,7 +552,7 @@ fn sources_dirty_destinations() {
           shift: 17,
         };
         let mut out = [0 as $limb; 0];
-        crate::int::unsigned::$mod_name::place_u64_into::<0>(&mut out, z64, is_signed);
+        crate::int::unsigned::$mod_name::place_u64_into::<0, false>(&mut out, z64, is_signed);
         assert_eq!(
           if is_signed {
             crate::int::signed::$mod_name::place_magnitude::<0>(z64, 0)
@@ -564,15 +566,11 @@ fn sources_dirty_destinations() {
           significand: 0u128,
           shift: 17,
         };
-        crate::int::unsigned::$mod_name::place_wide_into::<0>(&mut out, z128, is_signed);
-        assert_eq!(
-          if is_signed {
-            crate::int::signed::$mod_name::place_wide::<0>(z128)
-          } else {
-            crate::int::unsigned::$mod_name::place_wide::<0>(z128)
-          },
-          out
-        );
+        crate::int::unsigned::$mod_name::place_wide_into::<0, false>(&mut out, z128, is_signed);
+        assert_eq!(out, [0 as $limb; 0]);
+        if is_signed {
+          assert_eq!(crate::int::signed::$mod_name::place_wide::<0>(z128), out);
+        }
       }
 
       // `N = 3`: dirty patterns, byte slices covering empty, partial-limb, whole-limb `< N`,
@@ -845,7 +843,7 @@ fn sources_dirty_destinations() {
           for is_signed in [false, true] {
             if crate::int::float::check_range(r, full_bits, is_signed).is_ok() {
               let mut out = dirty;
-              crate::int::unsigned::$mod_name::place_u64_into::<3>(&mut out, r, is_signed);
+              crate::int::unsigned::$mod_name::place_u64_into::<3, false>(&mut out, r, is_signed);
               let ret = if is_signed {
                 crate::int::signed::$mod_name::place_magnitude::<3>(r, full_bits)
               } else {
@@ -859,13 +857,10 @@ fn sources_dirty_destinations() {
                 shift: r.shift,
               };
               let mut wout = dirty;
-              crate::int::unsigned::$mod_name::place_wide_into::<3>(&mut wout, w, is_signed);
-              let wret = if is_signed {
-                crate::int::signed::$mod_name::place_wide::<3>(w)
-              } else {
-                crate::int::unsigned::$mod_name::place_wide::<3>(w)
-              };
-              assert_eq!(wret, wout);
+              crate::int::unsigned::$mod_name::place_wide_into::<3, false>(&mut wout, w, is_signed);
+              if is_signed {
+                assert_eq!(crate::int::signed::$mod_name::place_wide::<3>(w), wout);
+              }
               assert_eq!(wout, out);
             }
           }
@@ -965,7 +960,7 @@ fn sources_dirty_destinations() {
             match crate::int::float::check_range(r, BITS, is_signed) {
               Ok(()) => {
                 let mut out = dirty;
-                crate::int::unsigned::b64::place_u64_into::<$n>(&mut out, r, is_signed);
+                crate::int::unsigned::b64::place_u64_into::<$n, false>(&mut out, r, is_signed);
                 assert_eq!(expected, Ok(out));
 
                 let w = Rounded {
@@ -974,13 +969,10 @@ fn sources_dirty_destinations() {
                   shift: r.shift,
                 };
                 let mut wout = dirty;
-                crate::int::unsigned::b64::place_wide_into::<$n>(&mut wout, w, is_signed);
-                let wret = if is_signed {
-                  crate::int::signed::b64::place_wide::<$n>(w)
-                } else {
-                  crate::int::unsigned::b64::place_wide::<$n>(w)
-                };
-                assert_eq!(wret, wout);
+                crate::int::unsigned::b64::place_wide_into::<$n, false>(&mut wout, w, is_signed);
+                if is_signed {
+                  assert_eq!(crate::int::signed::b64::place_wide::<$n>(w), wout);
+                }
                 assert_eq!(wout, out);
               }
               Err(err) => assert_eq!(expected, Err(err)),
@@ -1001,11 +993,13 @@ fn sources_dirty_destinations() {
                 continue;
               }
               let mut out = dirty;
-              crate::int::unsigned::b64::place_wide_into::<$n>(&mut out, w, is_signed);
+              crate::int::unsigned::b64::place_wide_into::<$n, false>(&mut out, w, is_signed);
               let ret = if is_signed {
                 crate::int::signed::b64::place_wide::<$n>(w)
               } else {
-                crate::int::unsigned::b64::place_wide::<$n>(w)
+                let mut zeroed = [0u64; $n];
+                crate::int::unsigned::b64::place_wide_into::<$n, true>(&mut zeroed, w, false);
+                zeroed
               };
               assert_eq!(ret, out);
             }
@@ -1110,7 +1104,7 @@ fn sources_dirty_destinations() {
           for is_signed in [false, true] {
             if crate::int::float::check_range(r, BITS, is_signed).is_ok() {
               let mut out = dirty;
-              crate::int::unsigned::b128::place_u64_into::<$n>(&mut out, r, is_signed);
+              crate::int::unsigned::b128::place_u64_into::<$n, false>(&mut out, r, is_signed);
               let ret = if is_signed {
                 crate::int::signed::b128::place_magnitude::<$n>(r, BITS)
               } else {
@@ -1124,13 +1118,10 @@ fn sources_dirty_destinations() {
                 shift: r.shift,
               };
               let mut wout = dirty;
-              crate::int::unsigned::b128::place_wide_into::<$n>(&mut wout, w, is_signed);
-              let wret = if is_signed {
-                crate::int::signed::b128::place_wide::<$n>(w)
-              } else {
-                crate::int::unsigned::b128::place_wide::<$n>(w)
-              };
-              assert_eq!(wret, wout);
+              crate::int::unsigned::b128::place_wide_into::<$n, false>(&mut wout, w, is_signed);
+              if is_signed {
+                assert_eq!(crate::int::signed::b128::place_wide::<$n>(w), wout);
+              }
               assert_eq!(wout, out);
             }
           }
@@ -1177,7 +1168,7 @@ fn sources_dirty_destinations() {
         for is_signed in [false, true] {
           if crate::int::float::check_range(r, BITS, is_signed).is_ok() {
             let mut out = dirty;
-            place_u64_into::<129>(&mut out, r, is_signed);
+            place_u64_into::<129, false>(&mut out, r, is_signed);
             let ret = if is_signed {
               signed::place_magnitude::<129>(r, BITS)
             } else {
@@ -1191,13 +1182,10 @@ fn sources_dirty_destinations() {
               shift: r.shift,
             };
             let mut wout = dirty;
-            place_wide_into::<129>(&mut wout, w, is_signed);
-            let wret = if is_signed {
-              signed::place_wide::<129>(w)
-            } else {
-              place_wide::<129>(w)
-            };
-            assert_eq!(wret, wout);
+            place_wide_into::<129, false>(&mut wout, w, is_signed);
+            if is_signed {
+              assert_eq!(signed::place_wide::<129>(w), wout);
+            }
             assert_eq!(wout, out);
           }
         }
