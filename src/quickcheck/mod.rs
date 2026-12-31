@@ -12,7 +12,7 @@
 extern crate std;
 
 use core::iter;
-use std::boxed::Box;
+pub(super) use std::boxed::Box;
 
 use ::quickcheck::{Arbitrary, Gen};
 
@@ -36,7 +36,7 @@ const INDEX: [u16; 512] = {
 };
 
 /// A source that draws from a `quickcheck` generator.
-struct Choices<'g>(&'g mut Gen);
+pub(super) struct Choices<'g>(pub(super) &'g mut Gen);
 
 impl Source for Choices<'_> {
   fn below(&mut self, n: u32) -> u32 {
@@ -185,6 +185,8 @@ where
     }))
   }
 }
+
+mod dynamic;
 
 #[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
 mod tests;
