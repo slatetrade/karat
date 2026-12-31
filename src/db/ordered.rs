@@ -358,8 +358,7 @@ impl<B: FitsBits<R>, R: UintRepr> OrderedCore for Uint<B, R> {
 
   #[inline]
   fn read_ordered(bytes: &[u8], _: Token) -> Result<Self, DbError> {
-    let value = read_unsigned::<R::Inline>(bytes, B::U32)?;
-    Ok(Self::wrap(R::from_inline(value, Token::new())))
+    Ok(Self::wrap(read_unsigned::<R>(bytes, B::U32)?))
   }
 }
 
@@ -377,8 +376,7 @@ impl<B: FitsBits<R>, R: IntRepr> OrderedCore for Int<B, R> {
 
   #[inline]
   fn read_ordered(bytes: &[u8], _: Token) -> Result<Self, DbError> {
-    let value = read_signed::<R::Inline>(bytes, B::U32)?;
-    Ok(Self::wrap(R::from_inline(value, Token::new())))
+    Ok(Self::wrap(read_signed::<R>(bytes, B::U32)?))
   }
 }
 
@@ -426,12 +424,10 @@ impl<B: FitsBits<R::Integer>, R: NonZeroUintRepr> OrderedCore for NonZeroUint<B,
 
   #[inline]
   fn read_ordered(bytes: &[u8], _: Token) -> Result<Self, DbError> {
-    let value = read_unsigned::<<R::Integer as UintCore>::Inline>(bytes, B::U32)?;
-    // Tested before the storage is built, so that an error builds none.
-    if value.is_zero(Token::new()) {
+    if bytes.iter().all(|&byte| byte == 0) {
       return Err(DbError::Zero);
     }
-    let value = <R::Integer as UintCore>::from_inline(value, Token::new());
+    let value = read_unsigned::<R::Integer>(bytes, B::U32)?;
     Ok(<Self as Parts>::known(Uint::wrap(value)))
   }
 }
@@ -446,12 +442,12 @@ impl<B: FitsBits<R::Integer>, R: NonZeroIntRepr> OrderedCore for NonZeroInt<B, R
 
   #[inline]
   fn read_ordered(bytes: &[u8], _: Token) -> Result<Self, DbError> {
-    let value = read_signed::<<R::Integer as IntCore>::Inline>(bytes, B::U32)?;
-    // Tested before the storage is built, so that an error builds none.
-    if value.is_zero(Token::new()) {
-      return Err(DbError::Zero);
+    match bytes {
+      [] => return Err(DbError::Zero),
+      [0x80, rest @ ..] if rest.iter().all(|&byte| byte == 0) => return Err(DbError::Zero),
+      _ => {}
     }
-    let value = <R::Integer as IntCore>::from_inline(value, Token::new());
+    let value = read_signed::<R::Integer>(bytes, B::U32)?;
     Ok(<Self as Parts>::known(Int::wrap(value)))
   }
 }
