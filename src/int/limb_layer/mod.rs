@@ -4623,12 +4623,13 @@ macro_rules! limb_layer {
                 return;
               }
               ProductDecision::Overflows => {
-                if matches!(mode, AssignMode::Forward) {
-                  $crate::integer::arithmetic::overflow::forward_mul();
+                if matches!(mode, AssignMode::Saturating) {
+                  let negative = SIGNED && (limbs_fill(acc, true) != limbs_fill(rhs, true));
+                  bound_into(acc, bits, SIGNED, !negative);
+                  return;
                 }
-                let negative = SIGNED && (limbs_fill(acc, true) != limbs_fill(rhs, true));
-                bound_into(acc, bits, SIGNED, !negative);
-                return;
+                // Without overflow checks this returns, and the product below wraps.
+                $crate::integer::arithmetic::overflow::forward_mul();
               }
               ProductDecision::Fits | ProductDecision::Open => {}
             }
