@@ -4056,6 +4056,38 @@ macro_rules! limb_layer {
       overflow
     }
 
+    /// What the bit lengths of two nonzero magnitudes, `sum` bits together, say of their product.
+    enum Lengths {
+      Fits,
+      /// Only the product itself tells.
+      Open,
+      /// The smallest signed value if both magnitudes are powers of two, and an overflow otherwise.
+      Limit,
+      Overflows,
+    }
+
+    #[inline]
+    const fn decide_lengths(sum: u64, bits: u32, signed: bool, negative: bool) -> Lengths {
+      let bits = bits as u64;
+      if !signed {
+        if sum <= bits {
+          Lengths::Fits
+        } else if sum == bits + 1 {
+          Lengths::Open
+        } else {
+          Lengths::Overflows
+        }
+      } else if sum < bits {
+        Lengths::Fits
+      } else if sum == bits {
+        Lengths::Open
+      } else if negative && sum == bits + 1 {
+        Lengths::Limit
+      } else {
+        Lengths::Overflows
+      }
+    }
+
     /// Total products only. A saturation proved by the lengths takes no scratch.
     #[inline]
     pub(crate) fn product_into_at<const N: usize, const SIGNED: bool>(
@@ -4068,8 +4100,12 @@ macro_rules! limb_layer {
       if saturate && N >= LENGTHS_FROM && !a.is_zero() && !b.is_zero() {
         let sum = a.bit_length() as u64 + b.bit_length() as u64;
         // At the negative limit equality is possible only for two powers of two.
-        if sum >= bits as u64 + 2 || (SIGNED && sum > bits as u64
-          && (!negative || a.exponent_of_two().is_none() || b.exponent_of_two().is_none())) {
+        let overflows = match decide_lengths(sum, bits, SIGNED, negative) {
+          Lengths::Overflows => true,
+          Lengths::Limit => a.exponent_of_two().is_none() || b.exponent_of_two().is_none(),
+          Lengths::Fits | Lengths::Open => false,
+        };
+        if overflows {
           bound_into(out, bits, SIGNED, !negative);
           return true;
         }
@@ -4122,26 +4158,17 @@ macro_rules! limb_layer {
         return ProductDecision::Zero;
       }
       let s = a.bit_length() as u64 + b.bit_length() as u64;
-      if !SIGNED {
-        if s <= bits as u64 {
-          ProductDecision::Fits
-        } else if s >= bits as u64 + 2 {
-          ProductDecision::Overflows
-        } else {
-          ProductDecision::Open
+      match decide_lengths(s, bits, SIGNED, a.neg != b.neg) {
+        Lengths::Fits => ProductDecision::Fits,
+        Lengths::Open => ProductDecision::Open,
+        Lengths::Limit => {
+          if a.exponent_of_two().is_some() && b.exponent_of_two().is_some() {
+            ProductDecision::Min
+          } else {
+            ProductDecision::Overflows
+          }
         }
-      } else if s < bits as u64 {
-        ProductDecision::Fits
-      } else if s >= bits as u64 + 2 {
-        ProductDecision::Overflows
-      } else if s == bits as u64 + 1 {
-        if a.neg != b.neg && a.exponent_of_two().is_some() && b.exponent_of_two().is_some() {
-          ProductDecision::Min
-        } else {
-          ProductDecision::Overflows
-        }
-      } else {
-        ProductDecision::Open
+        Lengths::Overflows => ProductDecision::Overflows,
       }
     }
 
@@ -4554,36 +4581,28 @@ macro_rules! limb_layer {
       if place.is_heap() && const { N.saturating_mul(LIMB_BYTES) > BOX_INLINE_BYTES } {
         use $crate::int::{AssignMode, ProductDecision};
         match mode {
-          AssignMode::Forward => match decide_product::<N, SIGNED>(acc, rhs, bits) {
-            ProductDecision::Zero => {
-              clear(acc);
-              return;
+          AssignMode::Forward | AssignMode::Saturating => {
+            match decide_product::<N, SIGNED>(acc, rhs, bits) {
+              ProductDecision::Zero => {
+                clear(acc);
+                return;
+              }
+              ProductDecision::Min => {
+                bound_into(acc, bits, SIGNED, false);
+                return;
+              }
+              ProductDecision::Overflows => {
+                if matches!(mode, AssignMode::Saturating) {
+                  let negative = SIGNED && (limbs_fill(acc, true) != limbs_fill(rhs, true));
+                  bound_into(acc, bits, SIGNED, !negative);
+                  return;
+                }
+                // Without overflow checks this returns, and the product below wraps.
+                $crate::integer::arithmetic::overflow::forward_mul();
+              }
+              ProductDecision::Fits | ProductDecision::Open => {}
             }
-            ProductDecision::Min => {
-              bound_into(acc, bits, SIGNED, false);
-              return;
-            }
-            ProductDecision::Overflows => {
-              $crate::integer::arithmetic::overflow::forward_mul();
-            }
-            ProductDecision::Fits | ProductDecision::Open => {}
-          },
-          AssignMode::Saturating => match decide_product::<N, SIGNED>(acc, rhs, bits) {
-            ProductDecision::Zero => {
-              clear(acc);
-              return;
-            }
-            ProductDecision::Min => {
-              bound_into(acc, bits, SIGNED, false);
-              return;
-            }
-            ProductDecision::Overflows => {
-              let negative = SIGNED && (limbs_fill(acc, true) != limbs_fill(rhs, true));
-              bound_into(acc, bits, SIGNED, !negative);
-              return;
-            }
-            ProductDecision::Fits | ProductDecision::Open => {}
-          },
+          }
           AssignMode::Wrapping => {
             if is_zero(acc) || is_zero(rhs) {
               clear(acc);
@@ -4798,15 +4817,13 @@ macro_rules! limb_layer {
             let a_bits = slice_bits(a_slice) as u64;
             let b_bits = b.bit_length() as u64;
             let sum = la + lb;
-            let length_overflows = if !SIGNED {
-              a_bits + b_bits >= bits as u64 + 2
-            } else if !negative {
-              a_bits + b_bits > bits as u64
-            } else {
-              a_bits + b_bits >= bits as u64 + 2
-                || (a_bits + b_bits == bits as u64 + 1
-                  && (MagSlice::<false>::plain(a_slice).exponent_of_two().is_none()
-                    || b.exponent_of_two().is_none()))
+            let length_overflows = match decide_lengths(a_bits + b_bits, bits, SIGNED, negative) {
+              Lengths::Overflows => true,
+              Lengths::Limit => {
+                MagSlice::<false>::plain(a_slice).exponent_of_two().is_none()
+                  || b.exponent_of_two().is_none()
+              }
+              Lengths::Fits | Lengths::Open => false,
             };
             if length_overflows && matches!(mode, $crate::int::AssignMode::Saturating) {
               *self = Self::Bound { max: !negative };
@@ -4960,7 +4977,10 @@ macro_rules! limb_layer {
         if !matches!(mode, AssignMode::Wrapping) {
           let a_bits = slice_bits(lhs.split_at(la).0) as u64;
           let b_bits = slice_bits(rhs.split_at(lb).0) as u64;
-          if a_bits + b_bits >= bits as u64 + 2 {
+          if matches!(
+            decide_lengths(a_bits + b_bits, bits, false, false),
+            Lengths::Overflows
+          ) {
             match mode {
               AssignMode::Forward => $crate::integer::arithmetic::overflow::forward_mul(),
               AssignMode::Saturating => {
@@ -5054,23 +5074,13 @@ macro_rules! limb_layer {
       let negative = a.neg != b.neg;
       if !matches!(mode, AssignMode::Wrapping) {
         let s = a.bit_length() as u64 + b.bit_length() as u64;
-        if s >= bits as u64 + 2 {
-          match mode {
-            AssignMode::Forward => $crate::integer::arithmetic::overflow::forward_mul(),
-            AssignMode::Saturating => {
-              bound_into(dst, bits, true, !negative);
-              *dst_dirty = N;
-              return;
-            }
-            AssignMode::Wrapping => unreachable!(),
-          }
-        } else if s == bits as u64 + 1 {
-          if negative && a.exponent_of_two().is_some() && b.exponent_of_two().is_some() {
+        match decide_lengths(s, bits, true, negative) {
+          Lengths::Limit if a.exponent_of_two().is_some() && b.exponent_of_two().is_some() => {
             bound_into(dst, bits, true, false);
             *dst_dirty = N;
             return;
           }
-          match mode {
+          Lengths::Overflows | Lengths::Limit => match mode {
             AssignMode::Forward => $crate::integer::arithmetic::overflow::forward_mul(),
             AssignMode::Saturating => {
               bound_into(dst, bits, true, !negative);
@@ -5078,7 +5088,8 @@ macro_rules! limb_layer {
               return;
             }
             AssignMode::Wrapping => unreachable!(),
-          }
+          },
+          Lengths::Fits | Lengths::Open => {}
         }
       }
       let (la, lb) = (a.len(), b.len());
