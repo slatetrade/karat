@@ -279,13 +279,15 @@ fn decimals(module: &Bound<'_, PyModule>) -> PyResult<()> {
     pair::<DynBoxed>(
       module,
       "dyn_boxed",
-      |py, x| (integer(py, x.to_inline().into_parts().0)?, x.scale()).into_py_any(py),
+      |py, x| {
+        let (coeff, scale) = x.into_parts();
+        (integer(py, coeff)?, scale).into_py_any(py)
+      },
       |raw| {
         let (bytes, scale) = raw.extract::<(Bound<'_, PyBytes>, i32)>()?;
-        let coeff = Int::<U256>::checked_from_be_slice(bytes.as_bytes()).ok_or_else(bad_sample)?;
-        let inline = DynamicDecimal::<U76, Int<U256>>::from_parts(coeff, scale)
-          .map_err(|_| bad_sample())?;
-        Ok(DynBoxed::from_inline(inline))
+        let coeff = Int::<U256, Box<[u64; 4]>>::checked_from_be_slice(bytes.as_bytes())
+          .ok_or_else(bad_sample)?;
+        DynBoxed::from_parts(coeff, scale).map_err(|_| bad_sample())
       },
     )?;
     pair::<DynGrowing>(
