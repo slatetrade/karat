@@ -1,0 +1,347 @@
+//! Integration tests for exact alignment, addition, subtraction, negation, summation, rescaling,
+//! and explicit rounding on [`DynamicDecimal<D, Growing>`].
+#![cfg(any(feature = "std", feature = "alloc"))]
+
+use core::num::NonZeroU32;
+
+use karat::{
+  DynamicDecimal, DynamicDecimalError, Growing, RoundingMode,
+  aliases::{D18, D76},
+  typenum::{U1, U2, U18, U76, U309, U4096},
+};
+use num_bigint::BigInt;
+
+const ALL_MODES: [RoundingMode; 8] = [
+  RoundingMode::Up,
+  RoundingMode::Down,
+  RoundingMode::Ceiling,
+  RoundingMode::Floor,
+  RoundingMode::HalfUp,
+  RoundingMode::HalfDown,
+  RoundingMode::HalfEven,
+  RoundingMode::Up05,
+];
+
+fn growing_to_bigint<D>(v: &DynamicDecimal<D, Growing>) -> (BigInt, i32)
+where
+  DynamicDecimal<D, Growing>: core::fmt::Display,
+{
+  let s = v.to_string();
+  let mut parts = s.split('e');
+  let mant = parts.next().unwrap();
+  let exp: i32 = parts.next().map_or(0, |e| e.parse().unwrap());
+  let (int_part, frac_part) = match mant.split_once('.') {
+    Some((i, f)) => (i, f),
+    None => (mant, ""),
+  };
+  let coeff: BigInt = format!("{int_part}{frac_part}").parse().unwrap();
+  let scale = frac_part.len() as i32 - exp;
+  (coeff, scale)
+}
+
+#[test]
+fn word_boundary_carry_and_d4096_gap_cancellation() {
+  type G4096 = DynamicDecimal<U4096, Growing>;
+
+  // Cross a 64-bit word boundary: (2^64 - 1) + 1 = 2^64.
+  let max_u64 = G4096::from_le_words(&[u64::MAX], false, 0).unwrap();
+  let one = G4096::one();
+  let sum = max_u64.try_add(&one).unwrap();
+  assert_eq!(sum.magnitude_len(), 2);
+  let mut words = [0_u64; 2];
+  assert_eq!(sum.copy_magnitude_to(&mut words), Ok(2));
+  assert_eq!(words, [0, 1]);
+  assert_eq!(sum.to_string(), "18446744073709551616");
+
+  // Carry across multiple all-ones words.
+  let all_ones = G4096::from_le_words(&[u64::MAX; 5], false, 3).unwrap();
+  let carried = all_ones
+    .try_add(&G4096::from_le_words(&[1], false, 3).unwrap())
+    .unwrap();
+  assert_eq!(carried.magnitude_len(), 6);
+  let mut w6 = [0_u64; 6];
+  assert_eq!(carried.copy_magnitude_to(&mut w6), Ok(6));
+  assert_eq!(w6, [0, 0, 0, 0, 0, 1]);
+
+  // Borrow back across all 5 words restores [u64::MAX; 5].
+  let back = carried
+    .try_sub(&G4096::from_le_words(&[1], false, 3).unwrap())
+    .unwrap();
+  assert_eq!(back, all_ones);
+  assert_eq!(back.magnitude_len(), 5);
+
+  // At D = 4096, add 1 @ -4096 to -(10^4096 - 1) @ 0 to get 1 @ 0, and reject gap 4097.
+  let a = G4096::parse("1e4096").unwrap();
+  let neg_m = G4096::parse(&format!("-{}", "9".repeat(4096))).unwrap();
+  let cancelled = a.try_add(&neg_m).unwrap();
+  assert_eq!(cancelled.scale(), 0);
+  assert_eq!(cancelled.to_string(), "1");
+  assert_eq!(
+    a.try_sub(&neg_m.try_neg().unwrap()).unwrap().to_string(),
+    "1"
+  );
+
+  let gap_4097 = G4096::parse("1e4097").unwrap();
+  assert_eq!(
+    gap_4097.try_add(&neg_m),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(gap_4097.checked_add(&neg_m), None);
+}
+
+#[test]
+fn add_sub_neg_abs_sum_edges_and_fixed_parity() {
+  type G2 = DynamicDecimal<U2, Growing>;
+  type G18 = DynamicDecimal<U18, Growing>;
+  type G76 = DynamicDecimal<U76, Growing>;
+
+  // D = 2 contract: 9.9 + 0.1 fails, 1e2 - 99 succeeds, zero participates in scale.
+  assert_eq!(
+    G2::parse("9.9")
+      .unwrap()
+      .try_add(&G2::parse("0.1").unwrap()),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    G2::parse("1e2")
+      .unwrap()
+      .try_sub(&G2::parse("99").unwrap())
+      .unwrap()
+      .to_string(),
+    "1"
+  );
+  assert_eq!(
+    G2::parse("1e2").unwrap().try_add(&G2::zero()),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+
+  // Negation, abs, and zero scaling.
+  let neg = G18::parse("-12.3400").unwrap();
+  assert_eq!(neg.try_neg().unwrap().to_string(), "12.3400");
+  assert_eq!(neg.checked_neg().unwrap().to_string(), "12.3400");
+  assert_eq!(neg.abs().to_string(), "12.3400");
+  let z_ext = G18::parse("0e-2147483647").unwrap();
+  assert_eq!(z_ext.try_neg().unwrap().scale(), i32::MAX);
+  assert_eq!(z_ext.abs().scale(), i32::MAX);
+  assert!(!z_ext.try_neg().unwrap().is_negative());
+
+  // Empty sum is 0 @ 0; prefix failure stops at first bad prefix.
+  let empty = G2::try_sum(core::iter::empty::<G2>()).unwrap();
+  assert!(empty.is_zero());
+  assert_eq!(empty.scale(), 0);
+  assert_eq!(
+    G2::try_sum([
+      G2::parse("50").unwrap(),
+      G2::parse("50").unwrap(),
+      G2::parse("-10").unwrap(),
+    ]),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+
+  // Differential check against D76 across signed mixed-scale inputs.
+  let inputs = [
+    "0",
+    "0.000",
+    "123456789012345678901234567890.1234",
+    "-98765432109876543210987654321.5",
+    "0.00000000000000000001",
+    "-0.00000000000000000001",
+  ];
+  for &a in &inputs {
+    for &b in &inputs {
+      let fa = D76::parse(a).unwrap();
+      let fb = D76::parse(b).unwrap();
+      let ga = G76::parse(a).unwrap();
+      let gb = G76::parse(b).unwrap();
+      assert_eq!(
+        ga.try_add(&gb).map(|v| (v.to_string(), v.scale())),
+        fa.try_add(&fb).map(|v| (v.to_string(), v.scale())),
+        "{a} + {b}"
+      );
+      assert_eq!(
+        ga.try_sub(&gb).map(|v| (v.to_string(), v.scale())),
+        fa.try_sub(&fb).map(|v| (v.to_string(), v.scale())),
+        "{a} - {b}"
+      );
+    }
+  }
+  let f_sum = D76::try_sum(inputs.iter().map(|s| D76::parse(s).unwrap())).unwrap();
+  let g_sum = G76::try_sum(inputs.iter().map(|s| G76::parse(s).unwrap())).unwrap();
+  assert_eq!(g_sum.to_string(), f_sum.to_string());
+  assert_eq!(g_sum.scale(), f_sum.scale());
+}
+
+#[test]
+fn rescale_rounding_ties_sticky_up05_and_significant_carry() {
+  type G1 = DynamicDecimal<U1, Growing>;
+  type G18 = DynamicDecimal<U18, Growing>;
+  type G309 = DynamicDecimal<U309, Growing>;
+  type G4096 = DynamicDecimal<U4096, Growing>;
+
+  // Exact parity with fixed D18 across all 8 modes on canonical rounding ties and sticky tails.
+  let values = [
+    "5.5",
+    "2.5",
+    "1.6",
+    "1.1",
+    "1.0",
+    "0.1",
+    "-0.1",
+    "-1.0",
+    "-1.1",
+    "-1.6",
+    "-2.5",
+    "-5.5",
+    "2.5000000000000001",
+    "-2.5000000000000001",
+    "5.1",
+    "-5.1",
+    "0.05",
+    "-0.05",
+  ];
+  for &s in &values {
+    let f = D18::parse(s).unwrap();
+    let g = G18::parse(s).unwrap();
+    for mode in ALL_MODES {
+      assert_eq!(
+        g.round_integer(mode).map(|v| (v.to_string(), v.scale())),
+        f.round_integer(mode).map(|v| (v.to_string(), v.scale())),
+        "{s} {mode}"
+      );
+      assert_eq!(
+        g.round_dp(1, mode).map(|v| (v.to_string(), v.scale())),
+        f.round_dp(1, mode).map(|v| (v.to_string(), v.scale())),
+        "dp1 {s} {mode}"
+      );
+      assert_eq!(
+        g.rescale(-1, mode).map(|v| (v.to_string(), v.scale())),
+        f.rescale(-1, mode).map(|v| (v.to_string(), v.scale())),
+        "s-1 {s} {mode}"
+      );
+    }
+  }
+
+  // Up05: 5.1 -> 6 (catches parity-only rounding).
+  assert_eq!(
+    G18::parse("5.1")
+      .unwrap()
+      .round_integer(RoundingMode::Up05)
+      .unwrap()
+      .to_string(),
+    "6"
+  );
+
+  // Tie plus deep sticky across >19 dropped digits (chunk boundary 19/20/38).
+  for drop_zeros in [18_usize, 19, 20, 38] {
+    let exact_tie = format!("2.5{}", "0".repeat(drop_zeros));
+    let tie_plus_sticky = format!("2.5{}1", "0".repeat(drop_zeros));
+    let v_tie = G4096::parse(&exact_tie).unwrap();
+    let v_sticky = G4096::parse(&tie_plus_sticky).unwrap();
+    assert_eq!(
+      v_tie
+        .round_integer(RoundingMode::HalfEven)
+        .unwrap()
+        .to_string(),
+      "2"
+    );
+    assert_eq!(
+      v_tie
+        .round_integer(RoundingMode::HalfDown)
+        .unwrap()
+        .to_string(),
+      "2"
+    );
+    assert_eq!(
+      v_tie
+        .round_integer(RoundingMode::HalfUp)
+        .unwrap()
+        .to_string(),
+      "3"
+    );
+    assert_eq!(
+      v_sticky
+        .round_integer(RoundingMode::HalfEven)
+        .unwrap()
+        .to_string(),
+      "3"
+    );
+    assert_eq!(
+      v_sticky
+        .round_integer(RoundingMode::HalfDown)
+        .unwrap()
+        .to_string(),
+      "3"
+    );
+  }
+
+  // Exact rescale: padding and trimming trailing zeros succeed, nonzero loss returns Inexact.
+  let x = G309::parse("12.3400").unwrap();
+  assert_eq!(x.rescale_exact(2).unwrap().to_string(), "12.34");
+  assert_eq!(x.rescale_exact(6).unwrap().to_string(), "12.340000");
+  assert_eq!(x.rescale_exact(1), Err(DynamicDecimalError::Inexact));
+
+  // D = 1 carry past 9 overflows on rescale, and drop == len still tests half (0.5 -> 1).
+  let nine = G1::parse("9").unwrap();
+  assert_eq!(
+    nine.rescale(1, RoundingMode::Down),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  let half = G1::parse("0.5").unwrap();
+  assert_eq!(
+    half
+      .round_integer(RoundingMode::HalfUp)
+      .unwrap()
+      .to_string(),
+    "1"
+  );
+  assert_eq!(
+    half
+      .round_integer(RoundingMode::HalfEven)
+      .unwrap()
+      .to_string(),
+    "0"
+  );
+  let tiny = G1::parse("0.0001").unwrap();
+  assert_eq!(
+    tiny.round_integer(RoundingMode::Up).unwrap().to_string(),
+    "1"
+  );
+  assert_eq!(
+    tiny.round_integer(RoundingMode::Down).unwrap().to_string(),
+    "0"
+  );
+
+  // round_significant carry to 10^p and i32::MIN scale underflow.
+  let nines = G4096::parse("999.9").unwrap();
+  let r = nines
+    .round_significant(NonZeroU32::new(3).unwrap(), RoundingMode::HalfUp)
+    .unwrap();
+  assert_eq!(r.to_string(), "100e1");
+  assert_eq!(r.scale(), -1);
+  assert_eq!(growing_to_bigint(&r), (BigInt::from(100), -1));
+
+  // Scale underflow at i32::MIN when dropping digits or carrying to 10^p.
+  let at_min = G4096::parse("99e2147483648").unwrap();
+  assert_eq!(at_min.scale(), i32::MIN);
+  assert_eq!(
+    at_min.round_significant(NonZeroU32::new(1).unwrap(), RoundingMode::Down),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+  let near_min = G4096::parse("99e2147483647").unwrap(); // scale = i32::MIN + 1
+  // Dropping 1 digit brings scale to i32::MIN, then carry 9 -> 10 pushes below i32::MIN.
+  assert_eq!(
+    near_min.round_significant(NonZeroU32::new(1).unwrap(), RoundingMode::HalfUp),
+    Err(DynamicDecimalError::ScaleOutOfRange)
+  );
+  // Down avoids carry and lands cleanly at scale i32::MIN.
+  let ok_min = near_min
+    .round_significant(NonZeroU32::new(1).unwrap(), RoundingMode::Down)
+    .unwrap();
+  assert_eq!(ok_min.scale(), i32::MIN);
+  assert_eq!(ok_min.to_string(), "9e2147483648");
+
+  // Carry across all live words on 10^20 - 1 rounded up.
+  let carry_20 = G4096::parse(&format!("{}.9", "9".repeat(20))).unwrap();
+  let rounded_20 = carry_20.round_integer(RoundingMode::Up).unwrap();
+  assert_eq!(rounded_20.to_string(), format!("1{}", "0".repeat(20)));
+}
