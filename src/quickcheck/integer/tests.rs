@@ -7,10 +7,9 @@ use ::quickcheck::{Arbitrary, Gen};
 use typenum::{U0, U1, U7, U8, U16, U32, U63, U64, U65, U100, U128, U256, U4096};
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-use crate::ArrayInteger;
+use crate::{ArrayInteger, FixedInteger, FixedNonZero};
 use crate::{
-  FixedBits, FixedByteSeq, FixedBytes, FixedInteger, FixedNonZero, Int, IntegerBytes, NonZeroInt,
-  NonZeroUint, Saturating, Uint, Wrapping,
+  FixedBits, FixedBytes, Int, NonZeroInt, NonZeroUint, Saturating, Uint, Wrapping,
   sample::integer::tests::{
     INT_SAMPLES, assert_canonical_int, assert_canonical_uint, check_int_values, check_uint_values,
     int_to_big, uint_to_big,

@@ -17,12 +17,12 @@ use super::{
 };
 #[cfg(any(feature = "std", feature = "alloc"))]
 use crate::{
-  ArrayInteger,
+  ArrayInteger, FixedNonZero,
   sample::integer::tests::{assert_canonical_int, assert_canonical_uint},
 };
 use crate::{
-  FitsBits, FixedBits, FixedByteSeq, FixedBytes, FixedInteger, FixedNonZero, Int, IntRepr,
-  IntegerBytes, NonZeroInt, NonZeroUint, Saturating, Uint, UintRepr, Wrapping,
+  FitsBits, FixedBits, FixedBytes, FixedInteger, Int, IntRepr, NonZeroInt, NonZeroUint, Saturating,
+  Uint, UintRepr, Wrapping,
   sample::integer::tests::{INT_SAMPLES, check_int_values, check_uint_values},
 };
 
@@ -60,7 +60,9 @@ fn drive_tree<T: Debug, VT: ValueTree<Value = T>>(
 #[test]
 fn public_strategy_and_tree_types_implement_debug_clone_copy() {
   fn assert_traits<T: Debug + Clone + Copy>() {}
+  fn assert_no_bounds<B, R>(_: Option<UintValueTree<B, R>>, _: Option<IntValueTree<B, R>>) {}
 
+  assert_no_bounds::<(), ()>(None, None);
   assert_traits::<UintStrategy<U64, u64>>();
   assert_traits::<UintValueTree<U64, u64>>();
   assert_traits::<IntStrategy<U64, i64>>();
@@ -231,6 +233,30 @@ fn uint_and_int_binary_search_converges_to_exact_threshold() {
   for t in i256_neg {
     check_int_threshold(Int::<U256>::MIN, t);
   }
+
+  // Calling `complicate` on a fresh tree returns `false` without overflowing at `MAX`/`MIN`,
+  // and once `simplify` exhausts at `0`, a subsequent `complicate` also returns `false`.
+  let mut fresh_u = UintValueTree::<U64, u64>::new(u64::MAX);
+  assert!(!fresh_u.complicate());
+  assert_eq!(fresh_u.current(), Uint::<U64>::MAX);
+
+  let mut fresh_i = IntValueTree::<U64, i64>::new(i64::MIN);
+  assert!(!fresh_i.complicate());
+  assert_eq!(fresh_i.current(), Int::<U64>::MIN);
+
+  let mut one_u = UintValueTree::<U64, u64>::new(1);
+  assert!(one_u.simplify());
+  assert_eq!(one_u.current(), Uint::<U64>::ZERO);
+  assert!(!one_u.simplify());
+  assert!(!one_u.complicate());
+  assert_eq!(one_u.current(), Uint::<U64>::ZERO);
+
+  let mut neg_one_i = IntValueTree::<U64, i64>::new(-1);
+  assert!(neg_one_i.simplify());
+  assert_eq!(neg_one_i.current(), Int::<U64>::ZERO);
+  assert!(!neg_one_i.simplify());
+  assert!(!neg_one_i.complicate());
+  assert_eq!(neg_one_i.current(), Int::<U64>::ZERO);
 }
 
 #[test]
