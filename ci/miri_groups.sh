@@ -199,10 +199,14 @@ miri_groups=(
   # These generators and codecs sweep thousands of draws or every encoding even under Miri.
   # Exercise their storage, shrink trees and wire formats here. Stable runs the sweeps.
   "3 extra arbitrary::tests fixed_bytes_and_hash_heap_arbitrary"
+  "3 extra arbitrary::integer::tests integer_heap_arbitrary"
   "3 extra float::tests::sample alternate_storages_draw_identical_bits arbitrary_tests::arbitrary_f128_short_data_prefixes"
   "3 extra proptest::tests fixed_bytes_and_hash_heap_proptest"
+  "3 extra proptest::integer::tests integer_heap_proptest"
   "3 extra quickcheck::tests fixed_bytes_and_hash_heap_quickcheck"
+  "3 extra quickcheck::integer::tests integer_heap_quickcheck"
   "3 extra sample::tests chain_examples bytes_scripted_edge_paths"
+  "3 extra sample::integer::tests nonzero_one_bit_signed_is_always_minus_one_and_never_zero"
   "3 extra rand::float::tests"
   "3 extra @alloy_primitives"
   "3 extra @borsh heap_storages_borsh triomphe_storages_borsh sequential_stream_decoding"
