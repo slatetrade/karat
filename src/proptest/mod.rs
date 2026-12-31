@@ -85,9 +85,19 @@ where
 /// A source that draws from a runner through integer range strategies, whose interface is stable
 /// across `proptest` 1.x, unlike the random number generator traits beneath them. It keeps the
 /// first reason that drawing reports, which the strategy returns instead of a tree.
-struct Runner<'a> {
+pub(super) struct Runner<'a> {
   runner: &'a mut TestRunner,
-  reason: Option<Reason>,
+  pub(super) reason: Option<Reason>,
+}
+
+impl<'a> Runner<'a> {
+  /// Wraps `runner` as a [`Source`].
+  pub(super) fn new(runner: &'a mut TestRunner) -> Self {
+    Self {
+      runner,
+      reason: None,
+    }
+  }
 }
 
 impl Source for Runner<'_> {
@@ -800,6 +810,11 @@ where
     FloatStrategy { float: PhantomData }
   }
 }
+
+mod dynamic;
+pub use dynamic::{
+  DynamicDecimalStrategy, DynamicDecimalValueTree, ScaledStrategy, ScaledValueTree,
+};
 
 #[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
 mod tests;
