@@ -1018,7 +1018,7 @@
 //! assignments update a `Box` in place (leaving the target unchanged on a panic), and `Sum` and
 //! `Product` keep one accumulator (and products at most one working-space block) across all items.
 //! The tables below give, for the main operations at each width, the deepest stack that one call
-//! took as measured by CI on `2026-12-22` from the frame sizes that the compiler reports, on
+//! took as measured by CI on `2026-12-31` from the frame sizes that the compiler reports, on
 //! `thumbv6m-none-eabi`, `thumbv7em-none-eabihf` and
 //! `riscv32imc-unknown-none-elf` (the largest of the three) and on `x86_64-unknown-linux-gnu`. A
 //! cycle that halves its operands counts for `ceil(log2(limbs)) + 1` levels. For integer conversion
