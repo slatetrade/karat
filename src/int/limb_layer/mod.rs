@@ -287,7 +287,7 @@ macro_rules! work_shells {
     fn $into:ident;
 
     $(#[$row_meta:meta])*
-    fn $row:ident;
+    fn $row:ident $(($row_inline:ident))?;
 
     $(place: $place:ident,)?
     entry<const $n:ident: usize>($($param:ident: $param_ty:ty),* $(,)?) { $($entry:tt)* }
@@ -303,7 +303,7 @@ macro_rules! work_shells {
     $(heap: { $($on_heap:tt)* },)?
   ) => {
     $(#[$row_meta])*
-    #[inline]
+    #[inline$(($row_inline))?]
     pub(crate) fn $row<const $n: usize, const ZEROED: bool>(
       $out: &mut [Limb; $n],
       $($param: $param_ty,)*
@@ -8710,7 +8710,8 @@ macro_rules! limb_layer {
     /// - `work[ln + 1..ln + 1 + dn]`: normalized divisor;
     /// - `work[ln + 1 + dn..]`: scratch, starting with the low quotient digits when `halves` and
     ///   `digits` is `None`.
-    #[inline]
+    // Written into each caller: one copy for all widths costs a tenth on a division.
+    #[inline(always)]
     const fn divide_long_in<const SIGNED: bool>(
       a: MagSlice<'_, SIGNED>,
       b: MagSlice<'_, SIGNED>,
@@ -8747,7 +8748,8 @@ macro_rules! limb_layer {
 
     /// Normalizes `a` and `b` into separate buffers `np` and `dp` and divides by rows, returning
     /// `(high, shift)`.
-    #[inline]
+    // Written into each caller: one copy for all widths costs a tenth on a division.
+    #[inline(always)]
     const fn divide_long_single<const SIGNED: bool>(
       np: &mut [Limb],
       dp: &mut [Limb],
@@ -19565,6 +19567,7 @@ macro_rules! limb_layer {
 
     /// Writes the inverse of the odd `value` modulo `2^bits` into the zeroed `out`, with the
     /// scratch in `work`. Requires `1 <= bits <= B * N` and `value < 2^bits`.
+    #[inline]
     const fn inv_ring_into<const N: usize>(
       out: &mut [Limb; N],
       value: &[Limb; N],
@@ -19859,7 +19862,7 @@ macro_rules! limb_layer {
 
       /// Writes `lhs * rhs / 2^bits` modulo `modulus` into `out` (already zeroed when `ZEROED`
       /// holds), returning `false` if `inv` does not match `modulus`.
-      fn mul_redc_row_into;
+      fn mul_redc_row_into(always);
 
       entry<const N: usize>(
         lhs: &[Limb; N],
