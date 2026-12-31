@@ -160,7 +160,7 @@ where
     let inline = sample::bytes::<B, R>(&mut source);
     source
       .finish(inline)
-      .map(|value| FixedBytes::wrap(R::from_inline(value, Token::new())))
+      .map(|value| FixedBytes::wrap(R::from_inline(&value, Token::new())))
   }
 
   fn size_hint(depth: usize) -> (usize, Option<usize>) {

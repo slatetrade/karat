@@ -101,7 +101,7 @@ where
   /// uniform canonical bytes. The size of `g` is not used.
   fn arbitrary(g: &mut Gen) -> Self {
     let inline = sample::bytes::<B, R>(&mut Choices(g));
-    FixedBytes::wrap(R::from_inline(inline, Token::new()))
+    FixedBytes::wrap(R::from_inline(&inline, Token::new()))
   }
 
   /// Shrinks toward zero by clearing trailing non-zero bytes and trailing set bits of the last

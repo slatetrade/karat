@@ -317,7 +317,7 @@ where
     match source.reason {
       Some(reason) => Err(reason),
       None => Ok(FixedBytesValueTree::new(R::from_inline(
-        inline,
+        &inline,
         Token::new(),
       ))),
     }
@@ -364,7 +364,7 @@ where
   fn move_to(&mut self, index: usize) -> bool {
     match bytes_shrink_candidate(self.parent.inline(Token::new()), B::U32, index) {
       Some(candidate) => {
-        self.current = R::from_inline(candidate, Token::new());
+        self.current = R::from_inline(&candidate, Token::new());
         self.cursor = Some(index);
         true
       }

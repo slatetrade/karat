@@ -28,6 +28,9 @@
 //! - [`UniformFloat`] samples a range of [`Float`](crate::Float): a number on an even grid between
 //!   the ends, rounded into the format. Its own text says how fine the grid is.
 //!
+//! When sampling a [`Uint`] or [`Int`], [`StandardUniform`] draws all the words into inline
+//! storage before allocating the result. A generator can panic on any draw.
+//!
 //! One state of a generator gives the same value in every storage of a type, and the same
 //! [`Float`](crate::Float) on every target. The sequence can change in any release.
 
@@ -273,7 +276,7 @@ where
   #[inline]
   fn sample<RngT: Rng + ?Sized>(&self, rng: &mut RngT) -> Uint<B, R> {
     let inline = sample_inline_uint_bits::<R::Inline, RngT>(B::U32, rng);
-    Uint::wrap(R::from_inline(inline, Token::new()))
+    Uint::wrap(R::from_inline(&inline, Token::new()))
   }
 }
 
@@ -286,7 +289,7 @@ where
   #[inline]
   fn sample<RngT: Rng + ?Sized>(&self, rng: &mut RngT) -> Int<B, R> {
     let inline = sample_inline_int_bits::<R::Inline, RngT>(B::U32, rng);
-    Int::wrap(R::from_inline(inline, Token::new()))
+    Int::wrap(R::from_inline(&inline, Token::new()))
   }
 }
 
@@ -301,7 +304,7 @@ where
     loop {
       let inline = sample_inline_uint_bits::<<R::Integer as UintCore>::Inline, RngT>(B::U32, rng);
       if !inline.is_zero(Token::new()) {
-        let repr = <R::Integer as UintCore>::from_inline(inline, Token::new());
+        let repr = <R::Integer as UintCore>::from_inline(&inline, Token::new());
         if let Some(nonzero) = <NonZeroUint<B, R> as FixedNonZero>::new(Uint::wrap(repr)) {
           return nonzero;
         }
@@ -321,7 +324,7 @@ where
     loop {
       let inline = sample_inline_int_bits::<<R::Integer as IntCore>::Inline, RngT>(B::U32, rng);
       if !inline.is_zero(Token::new()) {
-        let repr = <R::Integer as IntCore>::from_inline(inline, Token::new());
+        let repr = <R::Integer as IntCore>::from_inline(&inline, Token::new());
         if let Some(nonzero) = <NonZeroInt<B, R> as FixedNonZero>::new(Int::wrap(repr)) {
           return nonzero;
         }
@@ -545,7 +548,7 @@ where
     );
     Ok(Self {
       low: Uint::wrap(low_copy),
-      span: Uint::wrap(R::from_inline(span_inline, Token::new())),
+      span: Uint::wrap(R::from_inline(&span_inline, Token::new())),
       span_bits,
     })
   }
@@ -571,7 +574,7 @@ where
     );
     Ok(Self {
       low: Uint::wrap(low_copy),
-      span: Uint::wrap(R::from_inline(span_inline, Token::new())),
+      span: Uint::wrap(R::from_inline(&span_inline, Token::new())),
       span_bits,
     })
   }
@@ -582,7 +585,7 @@ where
     let span = self.span.repr.inline(Token::new());
     let offset = sample_uint_offset_inclusive(span, self.span_bits, rng);
     let (result, _) = low.overflowing_add_bits(&offset, B::U32, Token::new());
-    Uint::wrap(R::from_inline(result, Token::new()))
+    Uint::wrap(R::from_inline(&result, Token::new()))
   }
 
   #[inline]
@@ -600,7 +603,7 @@ where
     let (span_inline, span_bits) = uint_inline_span(low_inline, high_inline, B::U32, false)?;
     let offset = sample_uint_offset_inclusive(&span_inline, span_bits, rng);
     let (result, _) = low_inline.overflowing_add_bits(&offset, B::U32, Token::new());
-    Ok(Uint::wrap(R::from_inline(result, Token::new())))
+    Ok(Uint::wrap(R::from_inline(&result, Token::new())))
   }
 
   #[inline]
@@ -618,7 +621,7 @@ where
     let (span_inline, span_bits) = uint_inline_span(low_inline, high_inline, B::U32, true)?;
     let offset = sample_uint_offset_inclusive(&span_inline, span_bits, rng);
     let (result, _) = low_inline.overflowing_add_bits(&offset, B::U32, Token::new());
-    Ok(Uint::wrap(R::from_inline(result, Token::new())))
+    Ok(Uint::wrap(R::from_inline(&result, Token::new())))
   }
 }
 

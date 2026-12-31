@@ -139,7 +139,7 @@ macro_rules! integers {
         Token::new(),
       )?;
       store(input, R::HEAP_BYTES, || {
-        $int::wrap(R::from_inline(inline, Token::new()))
+        $int::wrap(R::from_inline(&inline, Token::new()))
       })
     }
 
@@ -239,7 +239,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> Wire for FixedBytes<B, R> {
       Token::new(),
     )?;
     store(input, R::HEAP_BYTES, || {
-      Self::wrap(R::from_inline(inline, Token::new()))
+      Self::wrap(R::from_inline(&inline, Token::new()))
     })
   }
 }
