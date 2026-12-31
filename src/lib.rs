@@ -735,8 +735,9 @@
 //! heap, with the same exception for the fixed logarithm arrays.
 //! Libraries should leave `small-stack` off and let the binary choose it. Code that must
 //! never allocate can call the inherent `const fn` methods or set `karat_work_stack = "max"`. Under
-//! either target default, integers whose storage holds at most 256 bits and all decimals never
-//! allocate working space. A power computes at the width of its storage, so a power of an integer
+//! either target default, integers whose storage holds at most 256 bits and decimals of a fixed
+//! width never allocate working space. A `GrowingDecimal` allocates what an operation needs beside
+//! its result. A power computes at the width of its storage, so a power of an integer
 //! in a wider storage can take the working space of that width.
 //!
 //! Results returned by value can cross the stack. The boxed result builder can stage one array

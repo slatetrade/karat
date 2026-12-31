@@ -571,6 +571,9 @@ uniform bits otherwise, and shrinks toward zero, few significant bits and one.
 `std` and `alloc` are independent tiers — neither enables the other, `small-stack` changes nothing
 without `std` or `alloc`, and no optional dependency feature enables `std` or `alloc`.
 
+Of the optional features, `DynamicDecimal` has `serde`, `num-traits`, `postgres-types`, `zeroize`,
+`rust-decimal` and `bigdecimal`; every other one that names decimals takes the fixed decimals only.
+
 The stack that the main operations take at each width, measured on CI on bare-metal targets and
 x86-64, is in the [Stack](https://docs.rs/karat/latest/karat/#stack) section of the crate docs.
 
