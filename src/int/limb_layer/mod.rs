@@ -24940,66 +24940,21 @@ macro_rules! limb_layer {
       )
     }
 
-    /// Quotient and remainder of `lhs / rhs`, rounding toward zero. As with `/` and `%`, the
-    /// remainder has the sign of `lhs`. Requires `rhs != 0`, and `rhs != -1` if `lhs == MIN`.
+    /// Truncating division with a nonzero divisor and a representable quotient.
     pub(crate) const fn div_rem<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
+      lhs: &[Limb; N], rhs: &[Limb; N],
     ) -> ([Limb; N], [Limb; N]) {
-      // The magnitudes are unsigned, which also holds `|MIN|`. The quotient's magnitude is at
-      // most `|lhs|`, and the remainder's below `|rhs|`.
-      let (quotient, remainder) = $unsigned::div_rem(&unsigned_abs(lhs), &unsigned_abs(rhs));
-      (
-        from_magnitude(&quotient, is_negative(lhs) != is_negative(rhs)),
-        from_magnitude(&remainder, is_negative(lhs)),
-      )
+      let (q, r, _) = $unsigned::rounded_pair::<N, true>(lhs, rhs, DivMode::Truncate);
+      (q, r)
     }
 
-    /// Quotient and remainder of `lhs / rhs` rounded toward zero, placing working space according
-    /// to `place`. Requires `rhs != 0`, and `rhs != -1` if `lhs == MIN`.
-    pub(crate) fn div_rem_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      place: Work,
-    ) -> ([Limb; N], [Limb; N]) {
-      let (quotient, remainder) =
-        $unsigned::div_rem_at(&unsigned_abs(lhs), &unsigned_abs(rhs), place);
-      (
-        from_magnitude(&quotient, is_negative(lhs) != is_negative(rhs)),
-        from_magnitude(&remainder, is_negative(lhs)),
-      )
-    }
-
-    /// `value / divisor` rounded to an integer with `mode`, the remainder of the division rounded
-    /// toward zero, which has the sign of `value`, and whether `mode` rounded the quotient away
-    /// from zero. Requires `divisor > 0`.
+    /// Rounded quotient, truncating remainder and whether rounding increased
+    /// the quotient magnitude. Requires a positive divisor.
+    #[cfg(test)]
     pub(crate) const fn round_div<const N: usize>(
-      value: &[Limb; N],
-      divisor: &[Limb; N],
-      mode: RoundingMode,
+      value: &[Limb; N], divisor: &[Limb; N], mode: RoundingMode,
     ) -> ([Limb; N], [Limb; N], bool) {
-      let (quotient, remainder) = div_rem(value, divisor);
-      // The sign of the value, which the quotient loses when it is zero. A positive divisor is its
-      // own magnitude.
-      let negative = is_negative(value);
-      let away = $unsigned::rounds_away(
-        &unsigned_abs(&quotient),
-        &unsigned_abs(&remainder),
-        divisor,
-        negative,
-        mode,
-      );
-      // Rounding away needs a nonzero remainder, so the divisor is at least 2 and `|quotient|` at
-      // most half of `|value|`: one step further from zero is representable, so the wrapping
-      // arithmetic is exact.
-      let rounded = if !away {
-        quotient
-      } else if negative {
-        $unsigned::overflowing_sub(&quotient, &$unsigned::one()).0
-      } else {
-        $unsigned::overflowing_add(&quotient, &$unsigned::one()).0
-      };
-      (rounded, remainder, away)
+      $unsigned::rounded_pair::<N, true>(value, divisor, DivMode::Round(mode))
     }
 
     /// Writes the decimal digits of `|value|` to the end of `buf`, without leading zeros (zero is a
@@ -25081,63 +25036,30 @@ macro_rules! limb_layer {
     /// complement integer of `bits` bits in the low bits of `value`, sign-extended to `N` limbs, or
     /// zero for zero bits. Requires `bits <= B * N`.
     pub(crate) const fn sign_extend<const N: usize>(value: &[Limb; N], bits: u32) -> [Limb; N] {
-      // Zero bits hold only zero, and have no sign bit to copy.
-      if bits == 0 {
-        return [0; N];
-      }
-      let top = ((bits - 1) / Limb::BITS) as usize;
-      // Shifting bit `bits - 1` to the top of its limb and back with an arithmetic shift copies it
-      // into the bits above.
-      let shift = Limb::BITS - 1 - (bits - 1) % Limb::BITS;
-      let mut extended = *value;
-      extended[top] = (((value[top] << shift) as SignedLimb) >> shift) as Limb;
-      let fill = if (extended[top] as SignedLimb) < 0 {
-        Limb::MAX
-      } else {
-        0
-      };
-      let mut i = top + 1;
-      while i < N {
-        extended[i] = fill;
-        i += 1;
-      }
-      extended
+      let mut out = *value;
+      $unsigned::extend_assign(&mut out, bits, true);
+      out
     }
 
     /// Returns `true` if `value` is within the range of `bits` bits, from `-2^(bits - 1)` to
     /// `2^(bits - 1) - 1`, or is zero for zero bits. Requires `bits <= B * N`.
     #[inline]
     pub(crate) const fn fits_bits<const N: usize>(value: &[Limb; N], bits: u32) -> bool {
-      // Sign-extending from bit `bits - 1` changes only a value outside the range.
-      $unsigned::eq(&sign_extend(value, bits), value)
+      $unsigned::limbs_fit_bits(value, bits, true)
     }
 
     /// `2^(bits - 1) - 1`, the largest value of `bits` bits, or zero for zero bits. Requires
     /// `bits <= B * N`.
     #[inline]
     pub(crate) const fn max_of_bits<const N: usize>(bits: u32) -> [Limb; N] {
-      if bits == 0 {
-        [0; N]
-      } else {
-        $unsigned::max_of_bits(bits - 1)
-      }
+      $unsigned::bound_of_bits(bits, true, true)
     }
 
     /// `-2^(bits - 1)`, the smallest value of `bits` bits, or zero for zero bits. Requires
     /// `bits <= B * N`.
+    #[inline]
     pub(crate) const fn min_of_bits<const N: usize>(bits: u32) -> [Limb; N] {
-      // Complementing the largest value, which is zero at zero bits, would give -1.
-      if bits == 0 {
-        return [0; N];
-      }
-      // Every bit from index `bits - 1` up is set, and every bit below it is clear.
-      let mut min = max_of_bits::<N>(bits);
-      let mut i = 0;
-      while i < N {
-        min[i] = !min[i];
-        i += 1;
-      }
-      min
+      $unsigned::bound_of_bits(bits, true, false)
     }
 
     /// `lhs + rhs` wrapped to `bits` bits, and whether the sum is outside the range of `bits`
@@ -25147,12 +25069,10 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (raw, _) = $unsigned::overflowing_add(lhs, rhs);
-      // The sum overflows `B * N` bits when the operands have the same sign and the wrapped sum
-      // the other.
-      let overflow = is_negative(lhs) == is_negative(rhs) && is_negative(&raw) != is_negative(lhs);
-      let wrapped = sign_extend(&raw, bits);
-      (wrapped, overflow || !$unsigned::eq(&wrapped, &raw))
+      let mut out = [0; N];
+      let flag =
+        $unsigned::add_sub_bits_into::<N, false, true>(&mut out, Some(lhs), rhs, false, bits);
+      (out, flag)
     }
 
     /// `lhs - rhs` wrapped to `bits` bits, and whether the difference is outside the range of
@@ -25162,12 +25082,10 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (raw, _) = $unsigned::overflowing_sub(lhs, rhs);
-      // The difference overflows `B * N` bits when the operands have different signs and the
-      // wrapped difference has the sign of `rhs`.
-      let overflow = is_negative(lhs) != is_negative(rhs) && is_negative(&raw) != is_negative(lhs);
-      let wrapped = sign_extend(&raw, bits);
-      (wrapped, overflow || !$unsigned::eq(&wrapped, &raw))
+      let mut out = [0; N];
+      let flag =
+        $unsigned::add_sub_bits_into::<N, true, true>(&mut out, Some(lhs), rhs, false, bits);
+      (out, flag)
     }
 
     /// Sign-extends the `magnitude` (negated if `negative`) to `B * N` limbs, wraps it to `bits`
@@ -25199,9 +25117,7 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let negative = is_negative(lhs) != is_negative(rhs);
-      let (magnitude, carried) = $unsigned::overflowing_mul(&unsigned_abs(lhs), &unsigned_abs(rhs));
-      finish_bits(magnitude, carried, negative, bits)
+      $unsigned::signed_low(lhs, rhs, bits)
     }
 
     /// `lhs * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
@@ -25213,27 +25129,9 @@ macro_rules! limb_layer {
       bits: u32,
       place: Work,
     ) -> ([Limb; N], bool) {
-      let negative = is_negative(lhs) != is_negative(rhs);
-      let (magnitude, carried) =
-        $unsigned::overflowing_mul_at(&unsigned_abs(lhs), &unsigned_abs(rhs), place);
-      finish_bits(magnitude, carried, negative, bits)
-    }
-
-    /// `lhs * rhs` wrapped to `bits` bits, and whether the product is outside the range of `bits`
-    /// bits, as a step of a fold of products whose steps share `work`: the product of the
-    /// magnitudes is the lower layer's `overflowing_mul_in_fold`. Requires `bits <= B * N` and both
-    /// values within that range.
-    pub(crate) fn overflowing_mul_bits_in_fold<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-      work: &mut $unsigned::ProductWork,
-    ) -> ([Limb; N], bool) {
-      let negative = is_negative(lhs) != is_negative(rhs);
-      let (magnitude, carried) =
-        $unsigned::overflowing_mul_in_fold(&unsigned_abs(lhs), &unsigned_abs(rhs), place, work);
-      finish_bits(magnitude, carried, negative, bits)
+      let mut out = [0; N];
+      let flag = $unsigned::product_into_at::<N, true>(&mut out, lhs, rhs, bits, false, place);
+      (out, flag)
     }
 
     /// The bits of `value` below the copies of its sign: `m` for a value from `2^(m - 1)` to
@@ -25303,26 +25201,6 @@ macro_rules! limb_layer {
       }
     }
 
-    /// `lhs * rhs` if it is within the range of `bits` bits, or `None` otherwise, as a step of a
-    /// fold of products whose steps share `work`, as [`overflowing_mul_bits_in_fold`] computes it:
-    /// a step takes no block where the bit lengths of the operands prove its overflow. Requires
-    /// `bits <= B * N` and both values within that range.
-    pub(crate) fn checked_mul_bits_in_fold<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-      work: &mut $unsigned::ProductWork,
-    ) -> Option<[Limb; N]> {
-      if mul_overflows_by_length(lhs, rhs, bits) {
-        return None;
-      }
-      match overflowing_mul_bits_in_fold(lhs, rhs, bits, place, work) {
-        (product, false) => Some(product),
-        (_, true) => None,
-      }
-    }
-
     /// `-value` wrapped to `bits` bits, and whether `value` is the smallest value of `bits` bits,
     /// whose negation is outside the range. Requires `bits <= B * N` and `value` within that
     /// range.
@@ -25330,12 +25208,9 @@ macro_rules! limb_layer {
       value: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let raw = wrapping_neg(value);
-      // Only `MIN` of `B * N` bits, whose sign the negation keeps, negates out of range. Zero
-      // keeps its sign as well, and does not overflow.
-      let overflow = !$unsigned::is_zero(value) && is_negative(&raw) == is_negative(value);
-      let wrapped = sign_extend(&raw, bits);
-      (wrapped, overflow || !$unsigned::eq(&wrapped, &raw))
+      let mut out = [0; N];
+      let flag = $unsigned::add_sub_bits_into::<N, true, true>(&mut out, None, value, false, bits);
+      (out, flag)
     }
 
     /// `lhs + rhs + carry` wrapped to `bits` bits, and whether the exact sum is outside the range
@@ -25346,20 +25221,10 @@ macro_rules! limb_layer {
       carry: bool,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (sum, overflow) = overflowing_add_bits(lhs, rhs, bits);
-      if !carry {
-        return (sum, overflow);
-      }
-      // Zero bits hold neither one nor minus one, so a carry is outside their range, as in the
-      // lower layer.
-      if bits == 0 {
-        return (sum, true);
-      }
-      // One more is minus one less, and minus one is within the range from one bit.
-      let (sum, stepped) = overflowing_sub_bits(&sum, &[Limb::MAX; N], bits);
-      // The exact sum is outside the range exactly when one of the two steps is: both are only for
-      // a sum of `MIN - 1`, which wraps to `MAX`, and one more is `MIN`.
-      (sum, overflow != stepped)
+      let mut out = [0; N];
+      let flag =
+        $unsigned::add_sub_bits_into::<N, false, true>(&mut out, Some(lhs), rhs, carry, bits);
+      (out, flag)
     }
 
     /// `lhs - rhs - borrow` wrapped to `bits` bits, and whether the exact difference is outside
@@ -25370,20 +25235,10 @@ macro_rules! limb_layer {
       borrow: bool,
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (difference, overflow) = overflowing_sub_bits(lhs, rhs, bits);
-      if !borrow {
-        return (difference, overflow);
-      }
-      // Zero bits hold neither one nor minus one, so a borrow is outside their range, as in the
-      // lower layer.
-      if bits == 0 {
-        return (difference, true);
-      }
-      // One less is minus one more, and minus one is within the range from one bit.
-      let (difference, stepped) = overflowing_add_bits(&difference, &[Limb::MAX; N], bits);
-      // The exact difference is outside the range exactly when one of the two steps is: both are
-      // only for a difference of `MAX + 1`, which wraps to `MIN`, and one less is `MAX`.
-      (difference, overflow != stepped)
+      let mut out = [0; N];
+      let flag =
+        $unsigned::add_sub_bits_into::<N, true, true>(&mut out, Some(lhs), rhs, borrow, bits);
+      (out, flag)
     }
 
     /// `lhs + rhs` wrapped to `bits` bits, with `rhs` unsigned, and whether the exact sum is
@@ -25394,17 +25249,9 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (raw, carry) = $unsigned::overflowing_add(lhs, rhs);
-      let overflow = match (is_negative(lhs), carry) {
-        // The limbs of a negative `lhs` read as `2^(B * N)` more than it: without a carry the
-        // sum is negative, and no less than `lhs`.
-        (true, false) => false,
-        // The sum is `2^(B * N)` or more.
-        (false, true) => true,
-        // The sum is `raw`, read as an unsigned integer.
-        _ => is_negative(&raw) || !$unsigned::limbs_fit_bits(&raw, bits, true),
-      };
-      (sign_extend(&raw, bits), overflow)
+      let mut out = [0; N];
+      let order = $unsigned::mixed_into::<N, false, true>(Some(&mut out), lhs, rhs, bits);
+      (out, !order.is_eq())
     }
 
     /// `lhs - rhs` wrapped to `bits` bits, with `rhs` unsigned, and whether the exact difference
@@ -25415,91 +25262,17 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], bool) {
-      let (raw, borrow) = $unsigned::overflowing_sub(lhs, rhs);
-      let overflow = match (is_negative(lhs), borrow) {
-        // The difference is not negative, and no more than `lhs`.
-        (false, false) => false,
-        // The limbs of a negative `lhs` read as `2^(B * N)` more than it: with a borrow the
-        // difference is below `-2^(B * N)`.
-        (true, true) => true,
-        // The difference is `2^(B * N)` less than `raw` read as an unsigned integer: `raw` in two's
-        // complement where that is negative, and below `-2^(B * N - 1)` otherwise.
-        _ => !is_negative(&raw) || !$unsigned::limbs_fit_bits(&raw, bits, true),
-      };
-      (sign_extend(&raw, bits), overflow)
+      let mut out = [0; N];
+      let order = $unsigned::mixed_into::<N, true, true>(Some(&mut out), lhs, rhs, bits);
+      (out, !order.is_eq())
     }
 
-    /// `-(high * 2^(B * N) + low)` modulo `2^(2 * B * N)`, the two's complement of the pair, the
-    /// low `N` limbs first: each limb complemented, and one added through both halves.
-    const fn negate_pair<const N: usize>(
-      low: &[Limb; N],
-      high: &[Limb; N],
-    ) -> ([Limb; N], [Limb; N]) {
-      let (mut negated_low, mut negated_high) = ([0; N], [0; N]);
-      let mut carry = true;
-      let mut i = 0;
-      while i < N {
-        (negated_low[i], carry) = (!low[i]).overflowing_add(carry as Limb);
-        i += 1;
-      }
-      i = 0;
-      while i < N {
-        (negated_high[i], carry) = (!high[i]).overflowing_add(carry as Limb);
-        i += 1;
-      }
-      (negated_low, negated_high)
-    }
-
-    /// `lhs * rhs` in the two's complement of `2 * N` limbs, in two arrays, the low `N` limbs
-    /// first. It is within the range of `2 * B * N` bits, so it does not overflow. The lower layer
-    /// multiplies the magnitudes, which hold `|MIN|` too, over their significant limbs, so that a
-    /// short negative value costs what a short positive one does; the pair is negated when exactly
-    /// one operand is negative.
+    /// Signed product in twice the physical width, low half first.
     pub(crate) const fn widening_mul<const N: usize>(
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) -> ([Limb; N], [Limb; N]) {
-      let (low, high) = $unsigned::widening_mul(&unsigned_abs(lhs), &unsigned_abs(rhs));
-      if is_negative(lhs) != is_negative(rhs) {
-        negate_pair(&low, &high)
-      } else {
-        (low, high)
-      }
-    }
-
-    /// `lhs * rhs` in the two's complement of `2 * N` limbs, placing working space according to
-    /// `place`.
-    pub(crate) fn widening_mul_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      place: Work,
-    ) -> ([Limb; N], [Limb; N]) {
-      let (low, high) = $unsigned::widening_mul_at(&unsigned_abs(lhs), &unsigned_abs(rhs), place);
-      if is_negative(lhs) != is_negative(rhs) {
-        negate_pair(&low, &high)
-      } else {
-        (low, high)
-      }
-    }
-
-    /// The `2 * N` limbs `low` and `high` of a value in two's complement, the low ones first, with
-    /// `addend` sign-extended to them and added. Requires the sum to be within the range of
-    /// `2 * B * N` bits.
-    const fn add_to_pair<const N: usize>(
-      low: &[Limb; N],
-      high: &[Limb; N],
-      addend: &[Limb; N],
-    ) -> ([Limb; N], [Limb; N]) {
-      let (low, carry) = $unsigned::overflowing_add(low, addend);
-      // The high limbs of a negative addend are all ones, minus one, which a carry out of the low
-      // limbs cancels. One more alone is the array of all ones less, and one less alone is that
-      // array more.
-      let high = match (carry, is_negative(addend)) {
-        (true, false) => $unsigned::overflowing_sub(high, &[Limb::MAX; N]).0,
-        (false, true) => $unsigned::overflowing_add(high, &[Limb::MAX; N]).0,
-        _ => *high,
-      };
-      (low, high)
+      $unsigned::signed_pair(lhs, rhs)
     }
 
     /// `lhs * rhs + carry` as two values of `bits` bits, the low one first: the sum modulo
@@ -25512,11 +25285,9 @@ macro_rules! limb_layer {
       carry: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], [Limb; N]) {
-      let (low, high) = widening_mul(lhs, rhs);
-      let (low, high) = add_to_pair(&low, &high, carry);
-      // The sum has `2 * bits` bits in two's complement, so the bits that the split takes from
-      // index `bits` up are the quotient sign-extended.
-      $unsigned::split_bits(&low, &high, bits)
+      let (mut low, mut high) = widening_mul(lhs, rhs);
+      $unsigned::add_and_split::<N, true>(&mut low, &mut high, (carry, None), bits);
+      (low, high)
     }
 
     /// `lhs * rhs + carry + add` as two values of `bits` bits, as [`carrying_mul_bits`] gives
@@ -25529,11 +25300,9 @@ macro_rules! limb_layer {
       add: &[Limb; N],
       bits: u32,
     ) -> ([Limb; N], [Limb; N]) {
-      let (low, high) = widening_mul(lhs, rhs);
-      let (low, high) = add_to_pair(&low, &high, carry);
-      let (low, high) = add_to_pair(&low, &high, add);
-      // As in `carrying_mul_bits`, the quotient that the split takes is sign-extended.
-      $unsigned::split_bits(&low, &high, bits)
+      let (mut low, mut high) = widening_mul(lhs, rhs);
+      $unsigned::add_and_split::<N, true>(&mut low, &mut high, (carry, Some(add)), bits);
+      (low, high)
     }
 
     /// `lhs * rhs + carry` as two values of `bits` bits, placing working space according to
@@ -25545,9 +25314,12 @@ macro_rules! limb_layer {
       bits: u32,
       place: Work,
     ) -> ([Limb; N], [Limb; N]) {
-      let (low, high) = widening_mul_at(lhs, rhs, place);
-      let (low, high) = add_to_pair(&low, &high, carry);
-      $unsigned::split_bits(&low, &high, bits)
+      let mut low = [0; N];
+      let mut high = [0; N];
+      $unsigned::carry_into_at::<N, true>(
+        &mut low, &mut high, lhs, rhs, (carry, None), bits, place,
+      );
+      (low, high)
     }
 
     /// `lhs * rhs + carry + add` as two values of `bits` bits, placing working space according to
@@ -25560,276 +25332,15 @@ macro_rules! limb_layer {
       bits: u32,
       place: Work,
     ) -> ([Limb; N], [Limb; N]) {
-      let (low, high) = widening_mul_at(lhs, rhs, place);
-      let (low, high) = add_to_pair(&low, &high, carry);
-      let (low, high) = add_to_pair(&low, &high, add);
-      $unsigned::split_bits(&low, &high, bits)
+      let mut low = [0; N];
+      let mut high = [0; N];
+      $unsigned::carry_into_at::<N, true>(
+        &mut low, &mut high, lhs, rhs, (carry, Some(add)), bits, place,
+      );
+      (low, high)
     }
 
-    /// Returns `true` if `value` is -1, which has every bit set. No limbs hold only zero.
-    const fn is_minus_one<const N: usize>(value: &[Limb; N]) -> bool {
-      N > 0 && $unsigned::eq(value, &[Limb::MAX; N])
-    }
-
-    /// The quotient and the remainder of `lhs / rhs` rounded toward zero, the remainder with the
-    /// sign of `lhs`, and whether the quotient is outside the range of `bits` bits, as it is only
-    /// for `MIN / -1`, whose quotient wraps to `MIN` with the remainder zero; or `None` if `rhs` is
-    /// zero. Requires `bits <= B * N` and both values within that range.
-    pub(crate) const fn div_rem_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> Option<([Limb; N], [Limb; N], bool)> {
-      if $unsigned::is_zero(rhs) {
-        return None;
-      }
-      // `lhs / -1` is `-lhs`. At a partial width `MIN / -1` does not overflow the storage, so the
-      // negation at the width detects it; at the full width `div_rem` would not accept it.
-      if is_minus_one(rhs) {
-        let (quotient, overflow) = overflowing_neg_bits(lhs, bits);
-        return Some((quotient, [0; N], overflow));
-      }
-      let (quotient, remainder) = div_rem(lhs, rhs);
-      Some((quotient, remainder, false))
-    }
-
-    /// `div_rem_bits` placing working space according to `place`. Requires `bits <= B * N` and
-    /// both values within that range.
-    pub(crate) fn div_rem_bits_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-    ) -> Option<([Limb; N], [Limb; N], bool)> {
-      if $unsigned::is_zero(rhs) {
-        return None;
-      }
-      if is_minus_one(rhs) {
-        let (quotient, overflow) = overflowing_neg_bits(lhs, bits);
-        return Some((quotient, [0; N], overflow));
-      }
-      let (quotient, remainder) = div_rem_at(lhs, rhs, place);
-      Some((quotient, remainder, false))
-    }
-
-    /// Converts a truncating division `(quotient, remainder, overflow)` to the Euclidean one.
-    #[inline]
-    const fn finish_div_rem_euclid<const N: usize>(
-      rhs: &[Limb; N],
-      division: Option<([Limb; N], [Limb; N], bool)>,
-    ) -> Option<([Limb; N], [Limb; N], bool)> {
-      match division {
-        // A negative remainder needs `|rhs| >= 2`, so the quotient one step further from zero and
-        // the remainder moved by `|rhs|`, between zero and `|rhs|`, are in range, and the wrapping
-        // arithmetic is exact.
-        Some((quotient, remainder, _)) if is_negative(&remainder) => Some(if is_negative(rhs) {
-          (
-            $unsigned::overflowing_add(&quotient, &$unsigned::one()).0,
-            $unsigned::overflowing_sub(&remainder, rhs).0,
-            false,
-          )
-        } else {
-          (
-            $unsigned::overflowing_sub(&quotient, &$unsigned::one()).0,
-            $unsigned::overflowing_add(&remainder, rhs).0,
-            false,
-          )
-        }),
-        division => division,
-      }
-    }
-
-    /// The Euclidean quotient and remainder of `lhs / rhs`, the remainder never negative, and
-    /// whether the quotient is outside the range of `bits` bits, as [`div_rem_bits`] gives them.
-    pub(crate) const fn div_rem_euclid_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> Option<([Limb; N], [Limb; N], bool)> {
-      finish_div_rem_euclid(rhs, div_rem_bits(lhs, rhs, bits))
-    }
-
-    /// `div_rem_euclid_bits` placing working space according to `place`.
-    pub(crate) fn div_rem_euclid_bits_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-    ) -> Option<([Limb; N], [Limb; N], bool)> {
-      finish_div_rem_euclid(rhs, div_rem_bits_at(lhs, rhs, bits, place))
-    }
-
-    /// Adjusts a truncating division result to the floor quotient.
-    #[inline]
-    const fn finish_div_floor<const N: usize>(
-      rhs: &[Limb; N],
-      division: Option<([Limb; N], [Limb; N], bool)>,
-    ) -> Option<([Limb; N], bool)> {
-      match division {
-        // The quotient rounded toward zero is one above the floor when the remainder, of the sign
-        // of `lhs`, differs in sign from `rhs`; then `|rhs| >= 2`, and one less is in range.
-        Some((quotient, remainder, _))
-          if !$unsigned::is_zero(&remainder) && is_negative(&remainder) != is_negative(rhs) =>
-        {
-          Some(($unsigned::overflowing_sub(&quotient, &$unsigned::one()).0, false))
-        }
-        Some((quotient, _, overflow)) => Some((quotient, overflow)),
-        None => None,
-      }
-    }
-
-    /// `lhs / rhs` rounded down, and whether it is outside the range of `bits` bits, as it is only
-    /// for `MIN / -1`; or `None` if `rhs` is zero. Requires `bits <= B * N` and both values within
-    /// that range.
-    pub(crate) const fn div_floor_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> Option<([Limb; N], bool)> {
-      finish_div_floor(rhs, div_rem_bits(lhs, rhs, bits))
-    }
-
-    /// `div_floor_bits` placing working space according to `place`. Requires `bits <= B * N` and
-    /// both values within that range.
-    pub(crate) fn div_floor_bits_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-    ) -> Option<([Limb; N], bool)> {
-      finish_div_floor(rhs, div_rem_bits_at(lhs, rhs, bits, place))
-    }
-
-    /// Adjusts a truncating division result to the ceiling quotient.
-    #[inline]
-    const fn finish_div_ceil<const N: usize>(
-      rhs: &[Limb; N],
-      division: Option<([Limb; N], [Limb; N], bool)>,
-    ) -> Option<([Limb; N], bool)> {
-      match division {
-        // The quotient rounded toward zero is one below the ceiling when the remainder has the
-        // sign of `rhs`; then `|rhs| >= 2`, and one more is in range.
-        Some((quotient, remainder, _))
-          if !$unsigned::is_zero(&remainder) && is_negative(&remainder) == is_negative(rhs) =>
-        {
-          Some(($unsigned::overflowing_add(&quotient, &$unsigned::one()).0, false))
-        }
-        Some((quotient, _, overflow)) => Some((quotient, overflow)),
-        None => None,
-      }
-    }
-
-    /// `lhs / rhs` rounded up, and whether it is outside the range of `bits` bits, as it is only
-    /// for `MIN / -1`; or `None` if `rhs` is zero. Requires `bits <= B * N` and both values within
-    /// that range.
-    pub(crate) const fn div_ceil_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> Option<([Limb; N], bool)> {
-      finish_div_ceil(rhs, div_rem_bits(lhs, rhs, bits))
-    }
-
-    /// `div_ceil_bits` placing working space according to `place`. Requires `bits <= B * N` and
-    /// both values within that range.
-    pub(crate) fn div_ceil_bits_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-    ) -> Option<([Limb; N], bool)> {
-      finish_div_ceil(rhs, div_rem_bits_at(lhs, rhs, bits, place))
-    }
-
-    /// Completes signed `next_multiple_of_bits` from the truncating `remainder` of `lhs / rhs`.
-    #[inline]
-    const fn finish_next_multiple_of<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      remainder: &[Limb; N],
-      bits: u32,
-    ) -> ([Limb; N], bool) {
-      // The remainder of the division rounded toward negative infinity, which has the sign of
-      // `rhs`: a remainder of the other sign plus `rhs`, which then differ in sign.
-      let differs = !$unsigned::is_zero(remainder) && is_negative(remainder) != is_negative(rhs);
-      let rounded = if differs {
-        $unsigned::overflowing_add(remainder, rhs).0
-      } else {
-        *remainder
-      };
-      if $unsigned::is_zero(&rounded) {
-        return (*lhs, false);
-      }
-      // `rounded` has the sign of `rhs` and a smaller magnitude, so `rhs - rounded` is exact and
-      // within the range of `bits` bits.
-      overflowing_add_bits(lhs, &$unsigned::overflowing_sub(rhs, &rounded).0, bits)
-    }
-
-    /// For a positive `rhs` the smallest multiple of `rhs` at least `lhs`, and for a negative `rhs`
-    /// the largest at most `lhs`, wrapped to `bits` bits, and whether it is outside the range of
-    /// `bits` bits; or `None` if `rhs` is zero. Requires `bits <= B * N` and both values within
-    /// that range.
-    pub(crate) const fn next_multiple_of_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> Option<([Limb; N], bool)> {
-      if $unsigned::is_zero(rhs) {
-        return None;
-      }
-      // Every value is a multiple of -1, and `MIN / -1` would overflow the division below.
-      if is_minus_one(rhs) {
-        return Some((*lhs, false));
-      }
-      let remainder = div_rem(lhs, rhs).1;
-      Some(finish_next_multiple_of(lhs, rhs, &remainder, bits))
-    }
-
-    /// `next_multiple_of_bits` placing working space according to `place`. Requires `bits <= B * N`
-    /// and both values within that range.
-    pub(crate) fn next_multiple_of_bits_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-    ) -> Option<([Limb; N], bool)> {
-      if $unsigned::is_zero(rhs) {
-        return None;
-      }
-      if is_minus_one(rhs) {
-        return Some((*lhs, false));
-      }
-      let remainder = div_rem_at(lhs, rhs, place).1;
-      Some(finish_next_multiple_of(lhs, rhs, &remainder, bits))
-    }
-
-    /// `lhs / rhs` if `rhs` divides `lhs` and the quotient is within the range of `bits` bits, or
-    /// `None` if `rhs` is zero, the division leaves a remainder, or `lhs` is `MIN` and `rhs` is -1.
-    /// Requires `bits <= B * N` and both values within that range.
-    pub(crate) const fn checked_div_exact_bits<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-    ) -> Option<[Limb; N]> {
-      match div_rem_bits(lhs, rhs, bits) {
-        Some((quotient, remainder, false)) if $unsigned::is_zero(&remainder) => Some(quotient),
-        _ => None,
-      }
-    }
-
-    /// `checked_div_exact_bits` placing working space according to `place`. Requires
-    /// `bits <= B * N` and both values within that range.
-    pub(crate) fn checked_div_exact_bits_at<const N: usize>(
-      lhs: &[Limb; N],
-      rhs: &[Limb; N],
-      bits: u32,
-      place: Work,
-    ) -> Option<[Limb; N]> {
-      match div_rem_bits_at(lhs, rhs, bits, place) {
-        Some((quotient, remainder, false)) if $unsigned::is_zero(&remainder) => Some(quotient),
-        _ => None,
-      }
-    }
+    $crate::int::limb_layer::division_rows!($unsigned, true);
 
     /// The quotient of `lhs / rhs` when `rhs` divides `lhs` and the quotient is within the range of
     /// `bits` bits: the lower layer's quotient of the magnitudes, with the sign of the quotient.
@@ -25840,54 +25351,30 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       bits: u32,
     ) -> [Limb; N] {
-      let magnitude = $unsigned::exact_quotient(&unsigned_abs(lhs), &unsigned_abs(rhs));
-      // The quotient is negative when exactly one operand is. `MIN / -1` keeps the magnitude
-      // `2^(bits - 1)` with a positive sign, which the extension to the width wraps to `MIN`.
-      let quotient = if is_negative(lhs) != is_negative(rhs) {
-        wrapping_neg(&magnitude)
-      } else {
-        magnitude
-      };
-      sign_extend(&quotient, bits)
-    }
-
-    /// `value >> 1`, an arithmetic shift: the sign bit stays.
-    const fn sar1<const N: usize>(value: &[Limb; N]) -> [Limb; N] {
-      let mut shifted = $unsigned::shr(value, 1);
-      if N > 0 {
-        shifted[N - 1] |= value[N - 1] & (1 << (Limb::BITS - 1));
-      }
-      shifted
+      $unsigned::signed_exact_quotient(lhs, rhs, bits)
     }
 
     /// `(lhs + rhs) / 2` rounded toward zero, which cannot overflow.
     pub(crate) const fn midpoint<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      // `lhs + rhs = 2 * (lhs & rhs) + (lhs ^ rhs)`, so this is the floor of the half sum. On
-      // values sign-extended from a width, every step stays sign-extended.
-      let odd = $unsigned::xor(lhs, rhs);
-      let floor = $unsigned::overflowing_add(&$unsigned::and(lhs, rhs), &sar1(&odd)).0;
-      // The floor of an odd negative sum is one below the quotient rounded toward zero.
-      if is_negative(&floor) && odd[0] & 1 == 1 {
-        $unsigned::overflowing_add(&floor, &$unsigned::one()).0
-      } else {
-        floor
-      }
+      let mut out = [0; N];
+      $unsigned::midpoint_into(&mut out, lhs, rhs, true);
+      out
     }
 
     /// `|lhs - rhs|` as an unsigned integer, which holds it: the difference of two values within
     /// the range of `bits` bits is below `2^bits`.
     pub(crate) const fn abs_diff<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      if matches!(cmp(lhs, rhs), Ordering::Less) {
-        $unsigned::overflowing_sub(rhs, lhs).0
-      } else {
-        $unsigned::overflowing_sub(lhs, rhs).0
-      }
+      let mut out = [0; N];
+      $unsigned::abs_diff_into(&mut out, lhs, rhs, true);
+      out
     }
 
     /// Greatest common divisor of `|lhs|` and `|rhs|` as an unsigned integer, which also holds
     /// `|MIN|`: `0` when both are zero.
     pub(crate) const fn gcd<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> [Limb; N] {
-      $unsigned::gcd(&unsigned_abs(lhs), &unsigned_abs(rhs))
+      let mut out = [0; N];
+      $unsigned::gcd_into::<N, true, true>(&mut out, lhs, rhs);
+      out
     }
 
     /// Greatest common divisor of `|lhs|` and `|rhs|` as an unsigned integer, placing working space
@@ -25897,7 +25384,9 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       place: Work,
     ) -> [Limb; N] {
-      $unsigned::gcd_at(&unsigned_abs(lhs), &unsigned_abs(rhs), place)
+      let mut out = [0; N];
+      $unsigned::gcd_into_at::<N, true, true>(&mut out, lhs, rhs, place);
+      out
     }
 
     /// Least common multiple of `|lhs|` and `|rhs|` as an unsigned integer if it is below
@@ -25930,13 +25419,8 @@ macro_rules! limb_layer {
       lhs: &[Limb; N],
       rhs: &[Limb; N],
     ) -> ([Limb; N], [Limb; N], [Limb; N]) {
-      let (gcd, mut x, mut y) = $unsigned::extended_gcd(&unsigned_abs(lhs), &unsigned_abs(rhs));
-      if is_negative(lhs) {
-        x = wrapping_neg(&x);
-      }
-      if is_negative(rhs) {
-        y = wrapping_neg(&y);
-      }
+      let (mut gcd, mut x, mut y) = ([0; N], [0; N], [0; N]);
+      $unsigned::extended_gcd_into::<N, true, true>((&mut gcd, &mut x, &mut y), lhs, rhs);
       (gcd, x, y)
     }
 
@@ -25947,40 +25431,14 @@ macro_rules! limb_layer {
       rhs: &[Limb; N],
       place: Work,
     ) -> ([Limb; N], [Limb; N], [Limb; N]) {
-      let (gcd, mut x, mut y) =
-        $unsigned::extended_gcd_at(&unsigned_abs(lhs), &unsigned_abs(rhs), place);
-      if is_negative(lhs) {
-        x = wrapping_neg(&x);
-      }
-      if is_negative(rhs) {
-        y = wrapping_neg(&y);
-      }
+      let (mut gcd, mut x, mut y) = ([0; N], [0; N], [0; N]);
+      $unsigned::extended_gcd_into_at::<N, true, true>((&mut gcd, &mut x, &mut y), lhs, rhs, place);
       (gcd, x, y)
     }
 
     /// The magnitude of `value`, read without a copy.
     pub(crate) const fn mag_slice<const N: usize>(value: &[Limb; N]) -> $unsigned::MagSlice<'_, true> {
-      if !is_negative(value) {
-        return $unsigned::MagSlice::plain($unsigned::trim(value));
-      }
-      let mut first_nz = 0;
-      while first_nz < N && value[first_nz] == 0 {
-        first_nz += 1;
-      }
-      let mut len = first_nz + 1;
-      let mut i = N;
-      while i > first_nz + 1 {
-        if value[i - 1] != Limb::MAX {
-          len = i;
-          break;
-        }
-        i -= 1;
-      }
-      $unsigned::MagSlice {
-        limbs: value.split_at(len).0,
-        neg: true,
-        first_nz,
-      }
+      $unsigned::operand_view(value, true)
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -25992,6 +25450,9 @@ macro_rules! limb_layer {
       /// `lhs + rhs` modulo `|modulus|`, placing working space according to `place`.
       fn add_mod_at;
 
+      /// Writes `lhs + rhs` modulo `|modulus|` into the zeroed `out`.
+      fn add_mod_into_at;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
@@ -26002,17 +25463,56 @@ macro_rules! limb_layer {
           return Some($unsigned::add_sub_mod_short::<N, true, false>(lhs, rhs, modulus));
         }
       }
-      body(
+      write(
         lhs: $unsigned::MagSlice<'_, true>,
         rhs: $unsigned::MagSlice<'_, true>,
         modulus: $unsigned::MagSlice<'_, true>,
-      ) -> [Limb; N] {
-        |work, t| $unsigned::add_sub_mod_in::<N, true, false>(lhs, rhs, modulus, work, t)
+      ) {
+        |out, work, t| $unsigned::add_sub_into::<true, false>(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+          work,
+          t,
+        )
       }
       need: |t| $unsigned::add_mod_need(lhs, rhs, modulus, t),
       bound: $unsigned::add_mod_bound,
       arrays: $unsigned::add_mod_arrays => 4, 5;
       single: $unsigned::add_sub_mod_single_arrays::<N, true, false>(lhs, rhs, modulus),
+    }
+
+    /// Writes `lhs + rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
+    /// holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) fn signed_add_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        $unsigned::clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+      if $unsigned::add_mod_need(lhs, rhs, modulus, $unsigned::THRESHOLDS) == 0 {
+        $unsigned::add_sub_short_into::<true, false>(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+        );
+        return;
+      }
+      add_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -26024,6 +25524,9 @@ macro_rules! limb_layer {
       /// `lhs - rhs` modulo `|modulus|`, placing working space according to `place`.
       fn sub_mod_at;
 
+      /// Writes `lhs - rhs` modulo `|modulus|` into the zeroed `out`.
+      fn sub_mod_into_at;
+
       entry<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
         if modulus.is_zero() {
@@ -26034,17 +25537,56 @@ macro_rules! limb_layer {
           return Some($unsigned::add_sub_mod_short::<N, true, true>(lhs, rhs, modulus));
         }
       }
-      body(
+      write(
         lhs: $unsigned::MagSlice<'_, true>,
         rhs: $unsigned::MagSlice<'_, true>,
         modulus: $unsigned::MagSlice<'_, true>,
-      ) -> [Limb; N] {
-        |work, t| $unsigned::add_sub_mod_in::<N, true, true>(lhs, rhs, modulus, work, t)
+      ) {
+        |out, work, t| $unsigned::add_sub_into::<true, true>(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+          work,
+          t,
+        )
       }
       need: |t| $unsigned::add_mod_need(lhs, rhs, modulus, t),
       bound: $unsigned::add_mod_bound,
       arrays: $unsigned::add_mod_arrays => 4, 5;
       single: $unsigned::add_sub_mod_single_arrays::<N, true, true>(lhs, rhs, modulus),
+    }
+
+    /// Writes `lhs - rhs` modulo nonzero `|modulus|` into `out` (already zeroed when `ZEROED`
+    /// holds).
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) fn signed_sub_mod_row_into<const N: usize, const ZEROED: bool>(
+      out: &mut [Limb; N],
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      modulus: &[Limb; N],
+      place: Work,
+    ) {
+      if !ZEROED {
+        $unsigned::clear(out);
+      }
+      let modulus = mag_slice(modulus);
+      let (lhs, rhs) = (mag_slice(lhs), mag_slice(rhs));
+      if $unsigned::add_mod_need(lhs, rhs, modulus, $unsigned::THRESHOLDS) == 0 {
+        $unsigned::add_sub_short_into::<true, true>(
+          out.split_at_mut(modulus.len()).0,
+          lhs,
+          rhs,
+          modulus,
+        );
+        return;
+      }
+      sub_mod_into_at(out, (lhs, rhs, modulus), place);
     }
 
     $crate::int::limb_layer::work_shells! {
@@ -26055,6 +25597,9 @@ macro_rules! limb_layer {
 
       /// `-value` modulo `|modulus|`, placing working space according to `place`.
       fn neg_mod_at;
+
+      /// Writes `-value` modulo `|modulus|` into the zeroed `out`.
+      fn neg_mod_into_at;
 
       entry<const N: usize>(value: &[Limb; N], modulus: &[Limb; N]) {
         let modulus = mag_slice(modulus);
@@ -26067,7 +25612,7 @@ macro_rules! limb_layer {
           return Some($unsigned::neg_mod_in(value, modulus, &mut [], t));
         }
       }
-      body(
+      write(
         value: $unsigned::MagSlice<'_, true>,
         modulus: $unsigned::MagSlice<'_, true>,
       ) -> [Limb; N] {
