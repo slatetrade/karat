@@ -1,18 +1,18 @@
-//! Shared generator and shrinking helpers for [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`],
-//! and [`FixedBits`].
+//! Shared generator and shrinking helpers for `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, and
+//! `FixedBits`.
 //!
 //! `arbitrary`, `proptest`, and `quickcheck` all call into this module through [`Source`]:
 //!
 //! - [`uint`] and [`int`] draw an edge value with probability 1/8, a word-patterned value with
 //!   probability 1/8 above 64 bits, and a uniform bit-length value otherwise, building the inline
 //!   storage through `from_words` so unused high bits are canonical by construction.
-//! - [`nonzero_uint`] and [`nonzero_int`] reuse the same draw and map zero to `1` (or `-1` at one
+//! - `nonzero_uint` and `nonzero_int` reuse the same draw and map zero to `1` (or `-1` at one
 //!   signed bit).
-//! - [`bits`] mirrors `sample::bytes` for [`FixedBits`], reading the exact same sequence of choices
+//! - [`bits`] mirrors `sample::bytes` for `FixedBits`, reading the exact same sequence of choices
 //!   from `Source` as `FixedBytes` at the same width.
-//! - Shrinking helpers cover `quickcheck`'s native-integer halving chain ([`UintChain`],
-//!   [`IntChain`]), `proptest`'s overflow-free binary search ([`UintSearch`], [`IntSearch`]), and
-//!   `FixedBits` trailing-byte/bit clearing ([`bits_shrink_candidate`], [`BitsChain`]).
+//! - Shrinking helpers cover `quickcheck`'s native-integer halving chain (`UintChain`,
+//!   `IntChain`), `proptest`'s overflow-free binary search (`UintSearch`, `IntSearch`), and
+//!   `FixedBits` trailing-byte/bit clearing (`bits_shrink_candidate`, `BitsChain`).
 
 use core::cell::RefCell;
 #[cfg(feature = "proptest")]
@@ -429,7 +429,11 @@ where
 }
 
 /// Draws a canonical non-zero inline unsigned integer (`bits >= 1`): maps zero to `1`.
-#[cfg(any(test, feature = "arbitrary", feature = "quickcheck"))]
+#[cfg(any(
+  all(test, not(any(karat_test_integers, karat_test_storage))),
+  feature = "arbitrary",
+  feature = "quickcheck"
+))]
 pub(crate) fn nonzero_uint_generate<V: UintCore>(source: &mut impl Source, bits: u32) -> V {
   debug_assert!(bits >= 1);
   let value = uint_generate::<V>(source, bits);
@@ -442,7 +446,11 @@ pub(crate) fn nonzero_uint_generate<V: UintCore>(source: &mut impl Source, bits:
 
 /// Draws a canonical non-zero inline signed integer (`bits >= 1`): maps zero to `1`, or to `-1` at
 /// one signed bit whose only non-zero value is `-1`.
-#[cfg(any(test, feature = "arbitrary", feature = "quickcheck"))]
+#[cfg(any(
+  all(test, not(any(karat_test_integers, karat_test_storage))),
+  feature = "arbitrary",
+  feature = "quickcheck"
+))]
 pub(crate) fn nonzero_int_generate<V: IntCore>(source: &mut impl Source, bits: u32) -> V
 where
   V::Magnitude: UintCore,
@@ -547,8 +555,9 @@ fn bits_from_be_wide<V: UintCore>(
   acc
 }
 
-/// Draws a structured boundary value of `bits >= 1` bits for [`FixedBits`], reading the exact same
-/// choices from `source` as `bytes_edge` does for [`FixedBytes`](crate::FixedBytes).
+/// Draws a structured boundary value of `bits >= 1` bits for [`FixedBits`](crate::FixedBits),
+/// reading the exact same choices from `source` as `bytes_edge` does for
+/// [`FixedBytes`](crate::FixedBytes).
 fn bits_edge<V: UintCore>(source: &mut impl Source, bits: u32) -> V {
   let byte_len = byte_count(bits);
   let mut kinds = [BytesEdge::Zero; BytesEdge::ALL.len()];
@@ -612,7 +621,7 @@ where
   bits_generate::<R::Inline>(source, B::U32)
 }
 
-/// Draws a canonical `bits`-bit value for [`FixedBits`] in inline storage `V`.
+/// Draws a canonical `bits`-bit value for [`FixedBits`](crate::FixedBits) in inline storage `V`.
 fn bits_generate<V: UintCore>(source: &mut impl Source, bits: u32) -> V {
   if bits == 0 {
     return V::zero(Token::new());
@@ -691,7 +700,7 @@ pub(crate) fn bits_shrink_candidate<V: UintCore + Copy>(
   )
 }
 
-/// Iterator yielding shrinking candidates of [`FixedBits<B, R>`] toward `ZERO`.
+/// Iterator yielding shrinking candidates of [`FixedBits<B, R>`](FixedBits) toward `ZERO`.
 #[cfg(feature = "quickcheck")]
 pub(crate) struct BitsChain<B, R, V> {
   value: V,
@@ -884,6 +893,11 @@ pub(crate) struct UintSearch<V> {
 
 #[cfg(feature = "proptest")]
 impl<V: UintCore + Copy> UintSearch<V> {
+  /// Constructs a search from explicit `(lo, curr, hi)` endpoints (`lo <= curr <= hi`).
+  pub(crate) fn from_parts(lo: V, curr: V, hi: V) -> Self {
+    Self { lo, curr, hi }
+  }
+
   /// Starts searching from `start` down to `0`.
   pub(crate) fn new(start: V) -> Self {
     Self {
@@ -939,10 +953,10 @@ impl<V: UintCore + Copy> UintSearch<V> {
   }
 
   pub(crate) fn complicate(&mut self, bits: u32) -> bool {
-    if self.hi.compare(&self.lo, Token::new()) != Ordering::Greater {
+    if self.curr.compare(&self.hi, Token::new()) != Ordering::Less {
       return false;
     }
-    // `curr < hi <= MAX`, so `curr + 1` never overflows; `bits >= 1` because `hi > lo`.
+    // `curr < hi <= MAX`, so `curr + 1` never overflows; `bits >= 1` because `hi > curr`.
     let one = uint_one::<V>(bits);
     self.lo = self.curr.overflowing_add_bits(&one, bits, Token::new()).0;
     self.reposition(bits)
@@ -967,6 +981,19 @@ impl<V: IntCore + Copy> IntSearch<V>
 where
   V::Magnitude: UintCore + Copy,
 {
+  /// Constructs a signed magnitude search from explicit `(lo, curr, hi)` values where `lo`,
+  /// `curr`, and `hi` share the sign of `hi` (or are zero) and `|lo| <= |curr| <= |hi|`.
+  pub(crate) fn from_parts(lo: V, curr: V, hi: V) -> Self {
+    Self {
+      mag: UintSearch::from_parts(
+        lo.unsigned_abs(Token::new()),
+        curr.unsigned_abs(Token::new()),
+        hi.unsigned_abs(Token::new()),
+      ),
+      negative: hi.is_negative(Token::new()),
+    }
+  }
+
   /// Starts searching from `start` toward `0`, keeping `start`'s sign.
   pub(crate) fn new(start: V) -> Self {
     Self {
@@ -998,8 +1025,16 @@ where
     }
   }
 
+  pub(crate) fn lo(&self, bits: u32) -> V {
+    int_from_magnitude(bits, self.mag.lo, self.negative)
+  }
+
   pub(crate) fn current(&self, bits: u32) -> V {
     int_from_magnitude(bits, self.mag.curr, self.negative)
+  }
+
+  pub(crate) fn hi(&self, bits: u32) -> V {
+    int_from_magnitude(bits, self.mag.hi, self.negative)
   }
 
   pub(crate) fn simplify(&mut self, bits: u32) -> bool {

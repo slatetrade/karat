@@ -18,7 +18,6 @@ use crate::{
   sample::integer::{
     self, FixedBitsMarker, IntMarker, IntSearch, UintMarker, UintSearch, bits_shrink_candidate,
   },
-  width::IntCore,
 };
 
 /// The strategy of [`Uint<B, R>`](Uint), returned by `any::<Uint<B, R>>()`.
@@ -68,11 +67,10 @@ where
 
 /// The value tree of [`Uint<B, R>`](Uint), which shrinks toward zero (or toward one for
 /// [`NonZeroUint`]) by binary search, matching `proptest::num::u*::BinarySearch`.
-pub struct UintValueTree<B, R>
-where
-  R: UintRepr,
-{
-  search: UintSearch<R::Inline>,
+pub struct UintValueTree<B, R> {
+  lo: R,
+  curr: R,
+  hi: R,
   uint: UintMarker<B, R>,
 }
 
@@ -82,48 +80,69 @@ where
   R: UintRepr,
 {
   /// Returns a tree that starts from canonical inline value `start` and searches down to zero.
-  #[cfg(test)]
+  #[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
   pub(crate) fn new(start: R::Inline) -> Self {
-    Self {
-      search: UintSearch::new(start),
-      uint: PhantomData,
-    }
+    Self::from_search(UintSearch::new(start))
   }
 
   /// Returns a tree that starts from `start` and searches down to zero, or down to one when
   /// `nonzero` is `true` (`B::U32 >= 1`).
   pub(crate) fn new_with_min(start: R::Inline, nonzero: bool) -> Self {
+    Self::from_search(UintSearch::new_with_min(start, B::U32, nonzero))
+  }
+
+  fn from_search(search: UintSearch<R::Inline>) -> Self {
     Self {
-      search: UintSearch::new_with_min(start, B::U32, nonzero),
+      lo: R::from_inline(&search.lo, Token::new()),
+      curr: R::from_inline(&search.curr, Token::new()),
+      hi: R::from_inline(&search.hi, Token::new()),
       uint: PhantomData,
     }
+  }
+
+  fn to_search(&self) -> UintSearch<R::Inline> {
+    UintSearch::from_parts(
+      *self.lo.inline(Token::new()),
+      *self.curr.inline(Token::new()),
+      *self.hi.inline(Token::new()),
+    )
+  }
+
+  fn store(&mut self, search: UintSearch<R::Inline>) {
+    self.lo = R::from_inline(&search.lo, Token::new());
+    self.curr = R::from_inline(&search.curr, Token::new());
+    self.hi = R::from_inline(&search.hi, Token::new());
   }
 }
 
 impl<B, R> fmt::Debug for UintValueTree<B, R>
 where
-  R: UintRepr,
-  R::Inline: fmt::Debug,
+  R: fmt::Debug,
 {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.debug_struct("UintValueTree")
-      .field("lo", &self.search.lo)
-      .field("curr", &self.search.curr)
-      .field("hi", &self.search.hi)
+      .field("lo", &self.lo)
+      .field("curr", &self.curr)
+      .field("hi", &self.hi)
       .finish()
   }
 }
 
 impl<B, R> Clone for UintValueTree<B, R>
 where
-  R: UintRepr,
+  R: Clone,
 {
   fn clone(&self) -> Self {
-    *self
+    Self {
+      lo: self.lo.clone(),
+      curr: self.curr.clone(),
+      hi: self.hi.clone(),
+      uint: PhantomData,
+    }
   }
 }
 
-impl<B, R> Copy for UintValueTree<B, R> where R: UintRepr {}
+impl<B, R> Copy for UintValueTree<B, R> where R: Copy {}
 
 impl<B, R> ValueTree for UintValueTree<B, R>
 where
@@ -133,15 +152,21 @@ where
   type Value = Uint<B, R>;
 
   fn current(&self) -> Uint<B, R> {
-    Uint::wrap(R::from_inline(&self.search.curr, Token::new()))
+    Uint::wrap(R::from_inline(self.curr.inline(Token::new()), Token::new()))
   }
 
   fn simplify(&mut self) -> bool {
-    self.search.simplify(B::U32)
+    let mut search = self.to_search();
+    let changed = search.simplify(B::U32);
+    self.store(search);
+    changed
   }
 
   fn complicate(&mut self) -> bool {
-    self.search.complicate(B::U32)
+    let mut search = self.to_search();
+    let changed = search.complicate(B::U32);
+    self.store(search);
+    changed
   }
 }
 
@@ -210,11 +235,10 @@ where
 /// The value tree of [`Int<B, R>`](Int), which shrinks by unsigned magnitude toward zero (or
 /// toward `1`/`-1` for [`NonZeroInt`]) while keeping sign, avoiding overflow at `MIN`, `MAX`, and
 /// one bit.
-pub struct IntValueTree<B, R>
-where
-  R: IntRepr,
-{
-  search: IntSearch<R::Inline>,
+pub struct IntValueTree<B, R> {
+  lo: R,
+  curr: R,
+  hi: R,
   int: IntMarker<B, R>,
 }
 
@@ -224,49 +248,75 @@ where
   R: IntRepr,
 {
   /// Returns a tree that starts from canonical inline value `start` and searches toward zero.
-  #[cfg(test)]
+  #[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
   pub(crate) fn new(start: R::Inline) -> Self {
-    Self {
-      search: IntSearch::new(start),
-      int: PhantomData,
-    }
+    Self::from_search(IntSearch::new(start))
   }
 
   /// Returns a tree that starts from `start` and searches toward zero, or toward `1`/`-1` when
   /// `nonzero` is `true` (`B::U32 >= 1`).
   pub(crate) fn new_with_min(start: R::Inline, nonzero: bool) -> Self {
+    Self::from_search(IntSearch::new_with_min(start, B::U32, nonzero))
+  }
+
+  fn from_search(search: IntSearch<R::Inline>) -> Self {
+    let lo = search.lo(B::U32);
+    let curr = search.current(B::U32);
+    let hi = search.hi(B::U32);
     Self {
-      search: IntSearch::new_with_min(start, B::U32, nonzero),
+      lo: R::from_inline(&lo, Token::new()),
+      curr: R::from_inline(&curr, Token::new()),
+      hi: R::from_inline(&hi, Token::new()),
       int: PhantomData,
     }
+  }
+
+  fn to_search(&self) -> IntSearch<R::Inline> {
+    IntSearch::from_parts(
+      *self.lo.inline(Token::new()),
+      *self.curr.inline(Token::new()),
+      *self.hi.inline(Token::new()),
+    )
+  }
+
+  fn store(&mut self, search: IntSearch<R::Inline>) {
+    let lo = search.lo(B::U32);
+    let curr = search.current(B::U32);
+    let hi = search.hi(B::U32);
+    self.lo = R::from_inline(&lo, Token::new());
+    self.curr = R::from_inline(&curr, Token::new());
+    self.hi = R::from_inline(&hi, Token::new());
   }
 }
 
 impl<B, R> fmt::Debug for IntValueTree<B, R>
 where
-  R: IntRepr,
-  <R::Inline as IntCore>::Magnitude: fmt::Debug,
+  R: fmt::Debug,
 {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.debug_struct("IntValueTree")
-      .field("lo", &self.search.mag.lo)
-      .field("curr", &self.search.mag.curr)
-      .field("hi", &self.search.mag.hi)
-      .field("negative", &self.search.negative)
+      .field("lo", &self.lo)
+      .field("curr", &self.curr)
+      .field("hi", &self.hi)
       .finish()
   }
 }
 
 impl<B, R> Clone for IntValueTree<B, R>
 where
-  R: IntRepr,
+  R: Clone,
 {
   fn clone(&self) -> Self {
-    *self
+    Self {
+      lo: self.lo.clone(),
+      curr: self.curr.clone(),
+      hi: self.hi.clone(),
+      int: PhantomData,
+    }
   }
 }
 
-impl<B, R> Copy for IntValueTree<B, R> where R: IntRepr {}
+impl<B, R> Copy for IntValueTree<B, R> where R: Copy {}
 
 impl<B, R> ValueTree for IntValueTree<B, R>
 where
@@ -276,16 +326,21 @@ where
   type Value = Int<B, R>;
 
   fn current(&self) -> Int<B, R> {
-    let inline = self.search.current(B::U32);
-    Int::wrap(R::from_inline(&inline, Token::new()))
+    Int::wrap(R::from_inline(self.curr.inline(Token::new()), Token::new()))
   }
 
   fn simplify(&mut self) -> bool {
-    self.search.simplify(B::U32)
+    let mut search = self.to_search();
+    let changed = search.simplify(B::U32);
+    self.store(search);
+    changed
   }
 
   fn complicate(&mut self) -> bool {
-    self.search.complicate(B::U32)
+    let mut search = self.to_search();
+    let changed = search.complicate(B::U32);
+    self.store(search);
+    changed
   }
 }
 

@@ -10,6 +10,7 @@ use super::Choices;
 use crate::{
   FitsBits, FixedBits, FixedNonZero, Int, IntRepr, NonZeroInt, NonZeroIntRepr, NonZeroUint,
   NonZeroUintRepr, Saturating, Uint, UintRepr, Wrapping,
+  integer::Parts,
   layout::Token,
   sample::integer::{self, BitsChain, IntChain, UintChain},
   width::{IntCore, UintCore},
@@ -74,7 +75,7 @@ where
 
   /// Shrinks toward one using [`Uint`]'s halving sequence without zero.
   fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
-    let inline = *self.clone().get().repr.inline(Token::new());
+    let inline = *Parts::integer(self).repr.inline(Token::new());
     Box::new(UintChain::new(inline, B::U32, false).map(|candidate| {
       let repr = <R::Integer as UintCore>::from_inline(&candidate, Token::new());
       <Self as FixedNonZero>::new(Uint::wrap(repr)).expect("nonzero uint shrink never yields zero")
@@ -96,7 +97,7 @@ where
 
   /// Shrinks toward one (or `-1` at one signed bit) using [`Int`]'s halving sequence without zero.
   fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
-    let inline = *self.clone().get().repr.inline(Token::new());
+    let inline = *Parts::integer(self).repr.inline(Token::new());
     Box::new(IntChain::new(inline, B::U32, false).map(|candidate| {
       let repr = <R::Integer as IntCore>::from_inline(&candidate, Token::new());
       <Self as FixedNonZero>::new(Int::wrap(repr)).expect("nonzero int shrink never yields zero")

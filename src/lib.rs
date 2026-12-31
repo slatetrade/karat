@@ -1129,8 +1129,8 @@
 //! A [`DynamicDecimal`] draws digits the same way (for `GrowingDecimal`, capped at `min(DIGITS,
 //! 100)`, or `min(DIGITS, 1000)` with probability 1/8) with a scale uniform in `0..=DIGITS` with
 //! probability 7/8 and in `-DIGITS..=2 * DIGITS` otherwise (using 100 for `GrowingDecimal`);
-//! extreme `i32` scales are left to [`DynamicDecimal::from_parts`] so two drawn values can still
-//! be added without immediately hitting `OutOfRange`.
+//! extreme `i32` scales are left to [`from_parts`](traits::VariableScale::from_parts) so two
+//! drawn values can still be added without immediately hitting `OutOfRange`.
 //!
 //! [`Uint`] and [`Int`] draw zero at 0 bits with no choices read. Otherwise, with probability 1/8
 //! they draw an edge value uniform among those that fit (`0`, `1`, `MAX`, plus `MIN` and `-1` for
