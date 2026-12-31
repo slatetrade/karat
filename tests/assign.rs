@@ -2018,18 +2018,103 @@ where
   }
 }
 
+#[cfg(feature = "num-traits")]
+fn check_overflow_owned_pow<T>(cases: &[(T, u32)])
+where
+  T: IntegerMath + OverflowingOps + WrappingOps + Pow<u32, Output = T> + Clone + PartialEq + Debug,
+{
+  let checked = overflow_checks_enabled();
+  for (base, exp) in cases {
+    let (w_pow, pow_over) = base.overflowing_pow(*exp);
+    assert_eq!(w_pow, base.wrapping_pow(*exp));
+    if !pow_over || !checked {
+      assert_eq!(Pow::pow(base.clone(), *exp), IntegerMath::pow(base, *exp));
+      assert_eq!(Pow::pow(base.clone(), *exp), w_pow);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| Pow::pow(base.clone(), *exp))).is_err());
+    }
+  }
+}
+
+#[cfg(feature = "num-traits")]
+fn check_overflow_owned_pow_uint<U>()
+where
+  U: FixedInteger
+    + IntegerOne
+    + IntegerBytes
+    + IntegerMath
+    + OverflowingOps
+    + WrappingOps
+    + Pow<u32, Output = U>
+    + Clone
+    + PartialEq
+    + Debug,
+{
+  let bits = U::BITS;
+  let max_u = U::max_value();
+  let one = U::one();
+  let two = u_from_big::<U>(&BigUint::from(2u8));
+  let three = u_from_big::<U>(&BigUint::from(3u8));
+  check_overflow_owned_pow(&[
+    (max_u.clone(), 2u32),
+    (max_u, 3u32),
+    (two, bits),
+    (one, 3u32),
+    (three, 2u32),
+  ]);
+}
+
+#[cfg(feature = "num-traits")]
+fn check_overflow_owned_pow_int<I>()
+where
+  I: FixedInteger
+    + IntegerBytes
+    + IntegerMath
+    + OverflowingOps
+    + WrappingOps
+    + Pow<u32, Output = I>
+    + Clone
+    + PartialEq
+    + Debug,
+{
+  let bits = I::BITS;
+  let max_i = I::max_value();
+  let min_i = I::min_value();
+  let two = i_from_big::<I>(&BigInt::from(2i8));
+  let three = i_from_big::<I>(&BigInt::from(3i8));
+  check_overflow_owned_pow(&[
+    (max_i.clone(), 2u32),
+    (max_i, 3u32),
+    (min_i, 2u32),
+    (two, bits),
+    (three, 2u32),
+  ]);
+}
+
 #[test]
 fn overflowing_assignments_agree_with_borrowed_operands_in_both_modes() {
   macro_rules! check_storage_width {
     ($bits:ty, $n:literal) => {{
       check_overflow_assign_uint::<Uint<$bits, [u64; $n]>>();
       check_overflow_assign_int::<Int<$bits, [u64; $n]>>();
+      #[cfg(feature = "num-traits")]
+      {
+        check_overflow_owned_pow_uint::<Uint<$bits, [u64; $n]>>();
+        check_overflow_owned_pow_int::<Int<$bits, [u64; $n]>>();
+      }
       #[cfg(any(feature = "std", feature = "alloc"))]
       {
         check_overflow_assign_uint::<Uint<$bits, Box<[u64; $n]>>>();
         check_overflow_assign_int::<Int<$bits, Box<[u64; $n]>>>();
         check_overflow_owned_uint::<Uint<$bits, Rc<[u64; $n]>>>();
         check_overflow_owned_int::<Int<$bits, Rc<[u64; $n]>>>();
+        #[cfg(feature = "num-traits")]
+        {
+          check_overflow_owned_pow_uint::<Uint<$bits, Box<[u64; $n]>>>();
+          check_overflow_owned_pow_int::<Int<$bits, Box<[u64; $n]>>>();
+          check_overflow_owned_pow_uint::<Uint<$bits, Rc<[u64; $n]>>>();
+          check_overflow_owned_pow_int::<Int<$bits, Rc<[u64; $n]>>>();
+        }
       }
     }};
   }
