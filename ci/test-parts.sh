@@ -1,10 +1,45 @@
 #!/bin/bash
-# Run a Cargo command in one library test part, or run the integration and doc tests
-# with the first part and only the library with the others.
+# Run a Cargo command in one library test part, run the integration and doc tests with the first
+# part and only the library with the others, or name every enabled integration test binary.
 set -euo pipefail
 
 parts=(storage integers floats)
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+integration_tests() {
+  local root="$here/.."
+  local skipped
+  skipped=$(awk '
+    { sub(/\r$/, "") }
+    function flush() { if (in_test && disabled && name != "") print name }
+    /^[[:space:]]*\[/ {
+      flush()
+      in_test = ($0 ~ /^[[:space:]]*\[\[test\]\][[:space:]]*(#.*)?$/)
+      disabled = 0
+      name = ""
+      next
+    }
+    in_test && /^[[:space:]]*name[[:space:]]*=/ {
+      line = $0
+      sub(/^[^"'\'']*["'\'']/, "", line)
+      sub(/["'\''].*$/, "", line)
+      name = line
+    }
+    in_test && /^[[:space:]]*test[[:space:]]*=[[:space:]]*false([[:space:]]*(#.*)?)?$/ {
+      disabled = 1
+    }
+    END { flush() }
+  ' "$root/Cargo.toml")
+  local path base
+  for path in "$root"/tests/*.rs; do
+    [ -e "$path" ] || continue
+    base=$(basename "$path" .rs)
+    if [ -n "$skipped" ] && printf '%s\n' "$skipped" | grep -Fxq "$base"; then
+      continue
+    fi
+    printf '%s\n' "$base"
+  done
+}
 
 run_part() (
   local part=$1
@@ -27,6 +62,18 @@ shift
 case "$mode" in
   integers | floats | storage)
     run_part "$mode" "$@"
+    ;;
+  tests)
+    list=$(integration_tests)
+    args=()
+    while IFS= read -r name; do
+      [ -n "$name" ] && args+=(--test "$name")
+    done <<< "$list"
+    if [ "${#args[@]}" -eq 0 ]; then
+      echo "No integration tests found under tests/" >&2
+      exit 1
+    fi
+    exec "$@" "${args[@]}"
     ;;
   all)
     failed=0
