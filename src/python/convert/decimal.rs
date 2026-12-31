@@ -1,13 +1,16 @@
 //! Decimal construction and conversion without a context operation.
 
+extern crate alloc;
+
 use core::str::FromStr;
-use std::string::ToString;
 
 use pyo3::{
   prelude::*,
   sync::PyOnceLock,
   types::{PyBool, PyInt, PyString, PyType},
 };
+
+use self::alloc::string::ToString;
 
 use super::{Value, cached_import, codec, conversion, expected, integer, invalid, text::render};
 use crate::{

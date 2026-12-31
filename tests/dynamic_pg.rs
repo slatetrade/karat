@@ -278,17 +278,13 @@ fn growing_decimal_postgres_types_roundtrip_and_refusals() {
   // Negative scale -> DbError::Scale; scale > 16383 -> DbError::ScaleTooLarge.
   let neg_scale = GrowingDecimal::<U4096>::parse("1e3").unwrap();
   out.clear();
-  let err = neg_scale
-    .to_sql_checked(&Type::NUMERIC, &mut out)
-    .unwrap_err();
+  let err = expect_to_sql_err(neg_scale.to_sql_checked(&Type::NUMERIC, &mut out));
   assert_eq!(DbError::find(err.as_ref()), Some(DbError::Scale));
   assert!(out.is_empty());
 
   let huge_scale = GrowingDecimal::<U4096>::from_le_words(&[1], false, 16_384).unwrap();
   out.clear();
-  let err = huge_scale
-    .to_sql_checked(&Type::NUMERIC, &mut out)
-    .unwrap_err();
+  let err = expect_to_sql_err(huge_scale.to_sql_checked(&Type::NUMERIC, &mut out));
   assert_eq!(DbError::find(err.as_ref()), Some(DbError::ScaleTooLarge));
   assert!(out.is_empty());
 
@@ -296,9 +292,7 @@ fn growing_decimal_postgres_types_roundtrip_and_refusals() {
   let huge_int_text = format!("1{}", "0".repeat(131_072));
   let huge_int = GrowingDecimal::<U1048576>::parse(&huge_int_text).unwrap();
   out.clear();
-  let err = huge_int
-    .to_sql_checked(&Type::NUMERIC, &mut out)
-    .unwrap_err();
+  let err = expect_to_sql_err(huge_int.to_sql_checked(&Type::NUMERIC, &mut out));
   assert_eq!(DbError::find(err.as_ref()), Some(DbError::OutOfRange));
   assert!(out.is_empty());
 

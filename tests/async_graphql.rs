@@ -631,7 +631,6 @@ fn decimal_scaled_and_wrappers_roundtrip_and_errors() {
 fn dynamic_decimal_graphql_names_strings_and_rejections() {
   use karat::{
     DynamicDecimal,
-    traits::VariableScale,
     typenum::{U18, U76},
   };
 
