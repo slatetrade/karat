@@ -54,7 +54,7 @@ macro_rules! check_type {
     let values: Vec<$t> = (0..samples(<$t>::DIGITS))
       .map(|_| strategy.new_tree(&mut runner).expect("a tree").current())
       .collect();
-    check_values(stringify!($t), &values, <$t>::repr, <$t>::from_repr);
+    check_values(stringify!($t), &values, <$t>::into_repr, <$t>::from_repr);
   }};
 }
 
@@ -191,7 +191,7 @@ fn shrinking_examples() {
   assert_eq!(shrink(123_456_789, large), 123_456);
   assert_eq!(shrink(-123_456_789, large), 123_456);
   assert_eq!(shrink(-123, FAILURES[1]), -1);
-  assert_eq!(shrink(D::MAX.repr(), large), 999_999);
+  assert_eq!(shrink(D::MAX.into_repr(), large), 999_999);
 }
 
 /// The values that the tree moves to while `fails` holds, from `start`.
@@ -245,8 +245,8 @@ where
 /// fails, the tree moves to each of them in order, past the 255th, and returns to the start.
 #[test]
 fn the_tree_walks_every_candidate_of_308_digits() {
-  let unsigned = Decimal::<U308, U0, u1024>::MAX.repr();
-  let signed = Decimal::<U0, U307, i1024>::MIN.repr();
+  let unsigned = Decimal::<U308, U0, u1024>::MAX.into_repr();
+  let signed = Decimal::<U0, U307, i1024>::MIN.into_repr();
   for (start, visits) in [
     (
       big(unsigned),
@@ -327,14 +327,17 @@ fn exhausted_trees_stay_put() {
 fn a_failing_run_shrinks_to_six_digits() {
   type D = Decimal<U10, U8, i64>;
   let result = runner().run(&any::<D>(), |value| {
-    prop_assert!(value.repr().unsigned_abs() < 100_000);
+    prop_assert!(value.into_repr().unsigned_abs() < 100_000);
     Ok(())
   });
   match result {
     // A candidate of a negative value is its magnitude, and one of a value with seven or more
     // digits has six, both of which fail.
     Err(TestError::Fail(_, value)) => {
-      assert!((100_000..1_000_000).contains(&value.repr()), "{value:?}");
+      assert!(
+        (100_000..1_000_000).contains(&value.into_repr()),
+        "{value:?}"
+      );
     }
     result => panic!("expected a failure, got {result:?}"),
   }
@@ -415,7 +418,7 @@ fn the_tree_ends_where_quickcheck_shrinking_ends() {
     let tree = strategy.new_tree(&mut runner).expect("a tree");
     for (index, fails) in FAILURES.into_iter().enumerate() {
       let start = tree.current();
-      if !fails(&big(start.repr())) {
+      if !fails(&big(start.into_repr())) {
         continue;
       }
       let mut value = start;
@@ -424,12 +427,12 @@ fn the_tree_ends_where_quickcheck_shrinking_ends() {
       while let Some(candidate) = candidates.next() {
         tests += 1;
         assert!(tests <= max_tests::<U10, U8, i64>(), "{tests} tests");
-        if fails(&big(candidate.repr())) {
+        if fails(&big(candidate.into_repr())) {
           value = candidate;
           candidates = ::quickcheck::Arbitrary::shrink(&value);
         }
       }
-      assert_eq!(shrink_tree(tree, fails).0, value.repr());
+      assert_eq!(shrink_tree(tree, fails).0, value.into_repr());
       compared[index] += 1;
     }
   }

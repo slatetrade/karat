@@ -56,7 +56,7 @@ fn decimal_spellings() {
   type Price = Decimal<U10, U8>;
   type Quote = Scaled<Price>;
   let x = decimal::<Quote>(b"-1.200E-5").unwrap();
-  assert_eq!(x.value().repr(), -1200);
+  assert_eq!(x.value().into_repr(), -1200);
   assert_eq!(x.scale(), 8);
   assert_eq!(decimal::<Quote>(b"1.2e3").unwrap().scale(), 0);
   assert_eq!(decimal::<Quote>(b"-0.00").unwrap().scale(), 2);

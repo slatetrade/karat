@@ -1,8 +1,8 @@
 error[E0277]: a `Decimal` must have between 1 and 307 digits in total
   --> tests/ui/unsigned_product_too_many_digits.rs:11:22
    |
-11 |   let _product = lhs.exact_mul(&rhs);
-   |                      ^^^^^^^^^ `Integral + Fraction` is zero or greater than 307
+11 |   let _product = lhs.widening_mul(&rhs);
+   |                      ^^^^^^^^^^^^ `Integral + Fraction` is zero or greater than 307
    |
    = help: the trait `DigitCount` is not implemented for `UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B1>, B1>, B0>, B1>, B0>, B1>`
    = note: an explicit `u1024` storage holds up to 308 digits, as in `Decimal<I, F, u1024>`

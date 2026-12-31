@@ -427,17 +427,17 @@ fn decimal_scaled_rounded_and_wrappers_inline_zeroize() {
   let mut d_u320 = Decimal::<U60, U18, u320>::MAX;
   d_u320.zeroize();
   assert!(d_u320.is_zero());
-  assert_eq!(d_u320.repr().to_limbs(), [0u64; 5]);
+  assert_eq!(d_u320.into_repr().to_limbs(), [0u64; 5]);
 
   let mut d_i1024 = Decimal::<U100, U207, i1024>::MIN;
   d_i1024.zeroize();
   assert!(d_i1024.is_zero());
-  assert_eq!(d_i1024.repr().to_limbs(), [0u64; 16]);
+  assert_eq!(d_i1024.into_repr().to_limbs(), [0u64; 16]);
 
   let mut d_u1024 = Decimal::<U308, U0, u1024>::MAX;
   d_u1024.zeroize();
   assert!(d_u1024.is_zero());
-  assert_eq!(d_u1024.repr().to_limbs(), [0u64; 16]);
+  assert_eq!(d_u1024.into_repr().to_limbs(), [0u64; 16]);
 
   // `Scaled<D>`: zeroes BOTH the decimal coefficient AND its presentation `scale`.
   let mut scaled: Scaled<Decimal<U10, U8>> = "12345.67800".parse().unwrap();
@@ -828,7 +828,7 @@ mod heap {
     let mut dec_box = BoxDec::from_repr(Int::<U256, Box<[u64; 4]>>::from(raw_dec)).unwrap();
     wipe_decimal(&mut dec_box);
     assert!(dec_box.is_zero());
-    let coeff = dec_box.repr();
+    let coeff = dec_box.into_repr();
     assert_eq!(coeff.as_limbs(), &[0u64; 4]);
     assert_eq!(core::ptr::from_ref(coeff.as_limbs()), addr);
 
@@ -838,7 +838,7 @@ mod heap {
       BoxUnsignedDec::from_repr(Uint::<U320, Box<[u64; 5]>>::from(raw_udec)).unwrap();
     udec_box.zeroize();
     assert!(udec_box.is_zero());
-    let coeff = udec_box.repr();
+    let coeff = udec_box.into_repr();
     assert_eq!(coeff.as_limbs(), &[0u64; 5]);
     assert_eq!(core::ptr::from_ref(coeff.as_limbs()), addr);
 
@@ -851,7 +851,7 @@ mod heap {
     scaled_box.zeroize();
     assert!(scaled_box.value().is_zero());
     assert_eq!(scaled_box.scale(), 0);
-    let coeff = scaled_box.into_value().repr();
+    let coeff = scaled_box.into_value().into_repr();
     assert_eq!(coeff.as_limbs(), &[0u64; 4]);
     assert_eq!(core::ptr::from_ref(coeff.as_limbs()), addr);
 
@@ -861,7 +861,7 @@ mod heap {
       Rounded::new(BoxDec::from_repr(Int::<U256, Box<[u64; 4]>>::from(raw_rounded)).unwrap());
     rounded_box.zeroize();
     assert!(rounded_box.as_inner().is_zero());
-    let coeff = rounded_box.into_inner().repr();
+    let coeff = rounded_box.into_inner().into_repr();
     assert_eq!(coeff.as_limbs(), &[0u64; 4]);
     assert_eq!(core::ptr::from_ref(coeff.as_limbs()), addr);
 
@@ -874,7 +874,7 @@ mod heap {
     rounded_scaled_box.zeroize();
     assert!(rounded_scaled_box.as_inner().value().is_zero());
     assert_eq!(rounded_scaled_box.as_inner().scale(), 0);
-    let coeff = rounded_scaled_box.into_inner().into_value().repr();
+    let coeff = rounded_scaled_box.into_inner().into_value().into_repr();
     assert_eq!(coeff.as_limbs(), &[0u64; 4]);
     assert_eq!(core::ptr::from_ref(coeff.as_limbs()), addr);
 

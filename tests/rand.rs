@@ -281,7 +281,7 @@ fn each_pattern_gives_one_decimal() {
   let mut scripted = ScriptedU32Rng::new(&words);
   let range = Uniform::try_from(dec!(-1.2 as Tenths)..=dec!(1.2 as Tenths)).unwrap();
   for coefficient in -12..=12 {
-    assert_eq!(range.sample(&mut scripted).repr(), coefficient);
+    assert_eq!(range.sample(&mut scripted).into_repr(), coefficient);
   }
   assert_eq!(scripted.pos, 32);
 
@@ -290,7 +290,7 @@ fn each_pattern_gives_one_decimal() {
   let mut scripted = ScriptedU32Rng::new(&words);
   for coefficient in -99..=99 {
     let value: Whole = StandardUniform.sample(&mut scripted);
-    assert_eq!(value.repr(), coefficient);
+    assert_eq!(value.into_repr(), coefficient);
   }
   assert_eq!(scripted.pos, 256);
 
@@ -299,7 +299,7 @@ fn each_pattern_gives_one_decimal() {
   let mut scripted = ScriptedU32Rng::new(&words);
   for coefficient in 0..=9 {
     let value: Digit = StandardUniform.sample(&mut scripted);
-    assert_eq!(value.repr(), coefficient);
+    assert_eq!(value.into_repr(), coefficient);
   }
   assert_eq!(scripted.pos, 16);
 }
@@ -717,7 +717,7 @@ fn unbiased_uniformity_chi_squared() {
   let mut counts_dec = [0usize; 10];
   for _ in 0..N {
     let d: Digit = rng.random();
-    counts_dec[usize::from(d.repr())] += 1;
+    counts_dec[usize::from(d.into_repr())] += 1;
   }
   assert!(chi_squared_uniform(&counts_dec, N) < 27.88);
 
@@ -727,7 +727,7 @@ fn unbiased_uniformity_chi_squared() {
   let mut counts_tenths = [0usize; 25];
   for _ in 0..N {
     let d = dist_dec.sample(&mut rng);
-    counts_tenths[(d.repr() + 12) as usize] += 1;
+    counts_tenths[(d.into_repr() + 12) as usize] += 1;
   }
   assert!(chi_squared_uniform(&counts_tenths, N) < 51.18);
 }

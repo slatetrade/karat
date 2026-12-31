@@ -361,14 +361,17 @@ fn decimal_scaled_rounded_wrappers_and_rounding_mode() {
 
   // Native signed & unsigned decimals: wire bytes equal canonical LE coefficient.
   let price: Price = dec!(-64250.5);
-  assert_eq!(round_trip(&price), ::borsh::to_vec(&price.repr()).unwrap());
+  assert_eq!(
+    round_trip(&price),
+    ::borsh::to_vec(&price.into_repr()).unwrap()
+  );
   assert_eq!(
     round_trip(&Price::MIN),
-    ::borsh::to_vec(&Price::MIN.repr()).unwrap()
+    ::borsh::to_vec(&Price::MIN.into_repr()).unwrap()
   );
   assert_eq!(
     round_trip(&Price::MAX),
-    ::borsh::to_vec(&Price::MAX.repr()).unwrap()
+    ::borsh::to_vec(&Price::MAX.into_repr()).unwrap()
   );
 
   let small: Small = dec!(-99.99);
@@ -380,7 +383,7 @@ fn decimal_scaled_rounded_wrappers_and_rounding_mode() {
   assert_invalid_data::<Small>(&::borsh::to_vec(&i16::MIN).unwrap());
 
   let vol: Volume = "9999999999.999999999".parse().unwrap();
-  assert_eq!(round_trip(&vol), ::borsh::to_vec(&vol.repr()).unwrap());
+  assert_eq!(round_trip(&vol), ::borsh::to_vec(&vol.into_repr()).unwrap());
   assert_invalid_data::<Volume>(&::borsh::to_vec(&10_000_000_000_000_000_000u64).unwrap());
   assert_invalid_data::<Volume>(&::borsh::to_vec(&u64::MAX).unwrap());
 
@@ -400,21 +403,24 @@ fn decimal_scaled_rounded_wrappers_and_rounding_mode() {
   let wide: WideSigned = "-123456789012345678901234567890.000000000000000001"
     .parse()
     .unwrap();
-  assert_eq!(round_trip(&wide), ::borsh::to_vec(&wide.repr()).unwrap());
+  assert_eq!(
+    round_trip(&wide),
+    ::borsh::to_vec(&wide.into_repr()).unwrap()
+  );
   assert_invalid_data::<WideSigned>(&::borsh::to_vec(&i320::MAX).unwrap());
   assert_invalid_data::<WideSigned>(&::borsh::to_vec(&i320::MIN).unwrap());
 
   let wide_unsigned: Decimal<U60, U18, u320> = "18.446744073709551621".parse().unwrap();
   assert_eq!(
     round_trip(&wide_unsigned),
-    ::borsh::to_vec(&wide_unsigned.repr()).unwrap()
+    ::borsh::to_vec(&wide_unsigned.into_repr()).unwrap()
   );
   assert_invalid_data::<Decimal<U60, U18, u320>>(&::borsh::to_vec(&u320::MAX).unwrap());
 
   let max308 = MaxUnsigned::MAX;
   assert_eq!(
     round_trip(&max308),
-    ::borsh::to_vec(&max308.repr()).unwrap()
+    ::borsh::to_vec(&max308.into_repr()).unwrap()
   );
   assert_invalid_data::<MaxUnsigned>(&::borsh::to_vec(&u1024::MAX).unwrap());
 

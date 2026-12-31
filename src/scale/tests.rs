@@ -152,7 +152,7 @@ fn coefficients_scales_and_wrappers() {
   }
   assert!(check::<Scaled<Small>>(&[0x10, 0x27, 0, 0]).is_none());
   type Wide = Decimal<U308, U0, u1024>;
-  let mut bytes = Wide::MAX.repr().to_le_bytes::<128>().to_vec();
+  let mut bytes = Wide::MAX.into_repr().to_le_bytes::<128>().to_vec();
   round_trip(Wide::MAX, &bytes);
   bytes.extend([0xff, 0xff]);
   round_trip(Scaled::new(Wide::MAX, u16::MAX), &bytes);

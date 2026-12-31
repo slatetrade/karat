@@ -557,7 +557,7 @@ macro_rules! check_draws {
     let values: Vec<$t> = (0..samples(<$t>::DIGITS))
       .map(|_| draw(&mut source))
       .collect();
-    check_values(stringify!($t), &values, <$t>::repr, <$t>::from_repr);
+    check_values(stringify!($t), &values, <$t>::into_repr, <$t>::from_repr);
   }};
 }
 
@@ -597,11 +597,11 @@ macro_rules! check_chains {
     let mut source = SplitMix(0x5eed_0002);
     for _ in 0..SAMPLES {
       let value: $t = draw(&mut source);
-      check_chain(value.repr(), <$t>::repr);
+      check_chain(value.into_repr(), <$t>::into_repr);
     }
-    check_chain(<$t>::ZERO.repr(), <$t>::repr);
-    check_chain(<$t>::MAX.repr(), <$t>::repr);
-    check_chain(<$t>::MIN.repr(), <$t>::repr);
+    check_chain(<$t>::ZERO.into_repr(), <$t>::into_repr);
+    check_chain(<$t>::MAX.into_repr(), <$t>::into_repr);
+    check_chain(<$t>::MIN.into_repr(), <$t>::into_repr);
   }};
 }
 
@@ -784,7 +784,7 @@ pub(crate) fn bytes_simplicity(bytes: &[u8]) -> (bool, usize, u32) {
 }
 
 fn draw_bytes<B: FitsBytes<R>, R: BytesRepr>(source: &mut impl Source) -> FixedBytes<B, R> {
-  FixedBytes::wrap(R::from_inline(bytes::<B, R>(source), Token::new()))
+  FixedBytes::wrap(R::from_inline(&bytes::<B, R>(source), Token::new()))
 }
 
 #[test]
@@ -891,7 +891,7 @@ fn bytes_shrink_candidates_are_strictly_simpler_and_match_reference() {
     let actual: Vec<Vec<u8>> = (0..)
       .map_while(|i| bytes_shrink_candidate(value.repr.inline(Token::new()), B::U32, i))
       .map(|inline| {
-        let fb = FixedBytes::<B, R>::wrap(R::from_inline(inline, Token::new()));
+        let fb = FixedBytes::<B, R>::wrap(R::from_inline(&inline, Token::new()));
         let mut buf = vec![0u8; FixedBytes::<B, R>::BYTES];
         fb.copy_be_bytes_to(&mut buf);
         buf

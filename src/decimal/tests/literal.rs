@@ -97,14 +97,14 @@ fn forms_read_as_parse_reads_them() {
   const UPPER: Price = dec!(2.5E+3);
   const POINT: Price = dec!(5.);
   const ZEROS: Price = dec!(007.10);
-  const _: () = assert!(SEPARATED.repr() == 100_000_010_000);
-  const _: () = assert!(EXPONENT.repr() == 1);
-  const _: () = assert!(UPPER.repr() == 250_000_000_000);
-  const _: () = assert!(POINT.repr() == 500_000_000);
-  const _: () = assert!(ZEROS.repr() == 710_000_000);
+  const _: () = assert!(SEPARATED.into_repr() == 100_000_010_000);
+  const _: () = assert!(EXPONENT.into_repr() == 1);
+  const _: () = assert!(UPPER.into_repr() == 250_000_000_000);
+  const _: () = assert!(POINT.into_repr() == 500_000_000);
+  const _: () = assert!(ZEROS.into_repr() == 710_000_000);
   // A storage that is not the default one.
   const UNSIGNED: Decimal<U2, U2, u16> = dec!(1_2.3e-1);
-  const _: () = assert!(UNSIGNED.repr() == 123);
+  const _: () = assert!(UNSIGNED.into_repr() == 123);
 
   let cases = [
     (SEPARATED, 100_000_010_000, "1_000.000_1"),
@@ -137,7 +137,7 @@ fn the_sign_reads_with_or_without_a_space() {
   const _: () = {
     let mut index = 0;
     while index < SPELLINGS.len() {
-      assert!(SPELLINGS[index].repr() == -150_000_000);
+      assert!(SPELLINGS[index].into_repr() == -150_000_000);
       index += 1;
     }
   };
@@ -174,9 +174,9 @@ fn a_named_type_and_constant_functions() {
   const SUM: Option<Price> = dec!(0.5 as Price).checked_add(&dec!(0.25));
   const CENTS: Decimal<U2, U2, u16> = dec!(12.34 as Decimal<U2, U2, u16>);
   const QUOTED: Scaled<Decimal<U2, U2>> = dec!(1.50 as Scaled<Decimal<U2, U2>>);
-  const _: () = assert!(HALF.repr() == 50_000_000 && QUARTER.repr() == 25_000_000);
-  const _: () = assert!(matches!(SUM, Some(sum) if sum.repr() == 75_000_000));
-  const _: () = assert!(CENTS.repr() == 1234 && QUOTED.scale() == 2);
+  const _: () = assert!(HALF.into_repr() == 50_000_000 && QUARTER.into_repr() == 25_000_000);
+  const _: () = assert!(matches!(SUM, Some(sum) if sum.into_repr() == 75_000_000));
+  const _: () = assert!(CENTS.into_repr() == 1234 && QUOTED.scale() == 2);
 
   assert_eq!(HALF, parse::<Price>("0.5"));
   assert_eq!(QUARTER, parse::<Price>("0.25"));
@@ -200,7 +200,7 @@ fn a_literal_where_str_names_another_type() {
   )]
   type str = Decimal<U1, U2>;
   const INFERRED: str = dec!(1.25);
-  const _: () = assert!(INFERRED.repr() == 125);
+  const _: () = assert!(INFERRED.into_repr() == 125);
   assert_eq!(INFERRED, parse::<str>("1.25"));
 }
 
@@ -214,7 +214,7 @@ fn a_literal_with_as_where_str_names_another_type() {
   )]
   type str = Decimal<U1, U2>;
   const NAMED: str = dec!(1.25 as str);
-  const _: () = assert!(NAMED.repr() == 125);
+  const _: () = assert!(NAMED.into_repr() == 125);
   assert_eq!(NAMED, parse::<str>("1.25"));
 }
 
@@ -233,7 +233,7 @@ impl Pick for [u8; 2] {
 fn a_type_after_as_named_like_the_literal_of_the_expansion() {
   type __Literal = Price;
   const LITERAL: Price = dec!(1.50 as __Literal);
-  const _: () = assert!(LITERAL.repr() == 150_000_000);
+  const _: () = assert!(LITERAL.into_repr() == 150_000_000);
   assert_eq!(LITERAL, parse::<Price>("1.50"));
 }
 
@@ -243,7 +243,7 @@ fn a_type_after_as_named_like_the_literal_of_the_expansion() {
 fn a_type_after_as_with_a_constant_named_like_a_constant_of_the_expansion() {
   const __VALUE: usize = 2;
   const PICKED: Price = dec!(1.50 as <[u8; __VALUE] as Pick>::Type);
-  const _: () = assert!(PICKED.repr() == 150_000_000);
+  const _: () = assert!(PICKED.into_repr() == 150_000_000);
   assert_eq!(PICKED, parse::<Price>("1.50"));
 }
 
@@ -486,7 +486,7 @@ fn a_literal_ignores_the_callers_macros() {
   }
   const HALF: Price = dec!(0.5);
   const MINUS_HALF: Price = dec!(-0.5);
-  const _: () = assert!(HALF.repr() == 50_000_000 && MINUS_HALF.repr() == -50_000_000);
+  const _: () = assert!(HALF.into_repr() == 50_000_000 && MINUS_HALF.into_repr() == -50_000_000);
   assert_eq!((concat!(-0.5), stringify!(0.5)), ("7", "7"));
   assert_eq!(HALF, parse::<Price>("0.5"));
   assert_eq!(MINUS_HALF, parse::<Price>("-0.5"));

@@ -6,5 +6,5 @@ use karat::{
 fn main() {
   let lhs = Decimal::<U154, U0>::MAX;
   let rhs = Decimal::<U154, U0>::MAX;
-  let _product = lhs.exact_mul(&rhs);
+  let _product = lhs.widening_mul(&rhs);
 }

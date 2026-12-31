@@ -27,11 +27,23 @@ impl FixedDecimal for Scaled<Local> {
     Scaled::new(Local, 0)
   }
 
-  fn repr(self) -> u8 {
+  fn into_repr(self) -> u8 {
     0
   }
 
+  fn as_repr(&self) -> &u8 {
+    &0
+  }
+
   fn from_repr(_: u8) -> Option<Self> {
+    None
+  }
+
+  fn checked_copy_coefficient_le(&self, _: &mut [u8]) -> Option<()> {
+    None
+  }
+
+  fn checked_from_coefficient_le(_: &[u8]) -> Option<Self> {
     None
   }
 

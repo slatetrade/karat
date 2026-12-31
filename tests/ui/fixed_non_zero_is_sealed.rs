@@ -43,6 +43,10 @@ impl FixedNonZero for Local {
     1
   }
 
+  fn as_integer(&self) -> impl core::ops::Deref<Target = u8> {
+    &1u8
+  }
+
   unsafe fn new_unchecked(_: u8) -> Self {
     Self
   }

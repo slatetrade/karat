@@ -101,6 +101,14 @@ fn is_rounded(result: f32, value: f64) -> bool {
   edges.contains(&result) || value.is_nan() && result.is_nan()
 }
 
+/// Whether the function `name` of `f64` is a reference at `x`. On 32-bit x86 Windows the sine, the
+/// cosine and the tangent are those of x87, whose π has 66 bits: they reduce a large argument
+/// wrongly, with an error of about `|x| * 2^-66`.
+fn has_reference(name: &str, x: f64) -> bool {
+  let is_of_x87 = cfg!(all(windows, target_arch = "x86")) && matches!(name, "sin" | "cos" | "tan");
+  !is_of_x87 || x.abs() < 1024.0
+}
+
 /// Every function for random encodings, and for numbers of the exponents where most functions have
 /// ordinary results.
 #[test]
@@ -125,7 +133,7 @@ fn functions_of_f32_against_those_of_f64() {
     for (name, function, reference) in ONE {
       let (result, value) = (function(&x), reference(a));
       assert!(
-        is_rounded(result, value),
+        !has_reference(name, a) || is_rounded(result, value),
         "{name}({x:e}): {result:e}, {value:e}"
       );
     }
@@ -145,7 +153,7 @@ fn functions_of_f32_against_those_of_f64() {
     }
     let (sin, cos) = FloatMaths::sin_cos(&x);
     assert!(
-      is_rounded(sin, a.sin()) && is_rounded(cos, a.cos()),
+      !has_reference("sin", a) || is_rounded(sin, a.sin()) && is_rounded(cos, a.cos()),
       "sin_cos({x:e}): {sin:e}, {cos:e}"
     );
     let ((sin, cos), of_f64) = (FloatMaths::sin_cos_pi(&x), sin_cos_pi(a));
