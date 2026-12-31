@@ -1017,6 +1017,29 @@ jobs:
       if: ${{ always() && matrix.part != 'tests' }}
       run: ci/test-parts.sh peaks
 
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install database client libraries
+      run: sudo apt-get update && sudo apt-get install -y libpq-dev libmysqlclient-dev
+    - name: Install stable and nightly Rust
+      run: |
+        rustup update stable --no-self-update && rustup default stable
+        rustup toolchain install nightly --profile minimal --no-self-update
+    # docs.rs builds on nightly with every feature and gives up after 15 minutes.
+    - name: Build docs as docs.rs does
+      env:
+        RUSTDOCFLAGS: --cfg docsrs -Dwarnings
+        CARGO_BUILD_JOBS: 2
+      run: timeout 15m cargo +nightly doc --lib --no-deps --all-features
+    - name: Build default docs on stable
+      env:
+        RUSTDOCFLAGS: -Dwarnings
+      run: cargo doc --lib --no-deps
+
   # The compile-fail suite, which `cargo test` leaves out: a new Rust release changes the messages
   # that it compares. No other job has this one in its `needs`, so that a changed message holds up
   # no other check. The cases differ between the feature sets, so each set runs.
