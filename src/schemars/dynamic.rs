@@ -20,7 +20,7 @@ where
 {
   fn schema_name() -> Cow<'static, str> {
     let prefix = if <Self as DynamicSealed>::IS_GROWING {
-      "GrowingDecimal"
+      "GrowableDecimal"
     } else if <Self as VariableScale>::SIGNED {
       "DynamicDecimal"
     } else {
@@ -32,7 +32,7 @@ where
   fn schema_id() -> Cow<'static, str> {
     if <Self as DynamicSealed>::IS_GROWING {
       return Cow::Owned(format!(
-        "karat::GrowingDecimal<{}>",
+        "karat::GrowableDecimal<{}>",
         <Self as VariableScale>::DIGITS
       ));
     }
@@ -58,7 +58,7 @@ where
     };
     let description = if is_growing {
       format!(
-        "Signed growing decimal string with up to {digits} coefficient digits and a run-time i32 scale (plain or exponent notation)."
+        "Signed growable decimal string with up to {digits} coefficient digits and a run-time i32 scale (plain or exponent notation)."
       )
     } else if signed {
       format!(
@@ -70,7 +70,7 @@ where
       )
     };
     let rust_type = if is_growing {
-      "karat::GrowingDecimal"
+      "karat::GrowableDecimal"
     } else {
       "karat::DynamicDecimal"
     };

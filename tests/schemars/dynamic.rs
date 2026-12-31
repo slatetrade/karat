@@ -146,18 +146,18 @@ fn dynamic_heap_and_growing_schemas() {
     assert_eq!(raw_schema::<Tri76>(), raw_schema::<Inline76>());
   }
 
-  assert_eq!(GrowingDecimal::<U18>::schema_name(), "GrowingDecimal_18");
+  assert_eq!(GrowingDecimal::<U18>::schema_name(), "GrowableDecimal_18");
   assert_eq!(
     GrowingDecimal::<U18>::schema_id(),
-    "karat::GrowingDecimal<18>"
+    "karat::GrowableDecimal<18>"
   );
   assert_eq!(
     GrowingDecimal::<U4096>::schema_name(),
-    "GrowingDecimal_4096"
+    "GrowableDecimal_4096"
   );
   assert_eq!(
     GrowingDecimal::<U4096>::schema_id(),
-    "karat::GrowingDecimal<4096>"
+    "karat::GrowableDecimal<4096>"
   );
   let g4096 = raw_schema::<GrowingDecimal<U4096>>();
   assert_eq!(g4096.get("type"), Some(&json!("string")));
@@ -173,7 +173,7 @@ fn dynamic_heap_and_growing_schemas() {
   );
   assert_eq!(
     g4096.get("x-rust-type"),
-    Some(&json!("karat::GrowingDecimal"))
+    Some(&json!("karat::GrowableDecimal"))
   );
   assert_eq!(
     g4096.get("x-karat-digits"),
@@ -197,7 +197,7 @@ fn dynamic_heap_and_growing_schemas() {
     .expect("$defs");
   assert!(defs.contains_key("DynamicDecimal_18"));
   assert!(defs.contains_key("UnsignedDynamicDecimal_18"));
-  assert!(defs.contains_key("GrowingDecimal_18"));
+  assert!(defs.contains_key("GrowableDecimal_18"));
 }
 
 #[cfg(feature = "serde")]

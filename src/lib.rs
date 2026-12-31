@@ -1701,7 +1701,7 @@
 //!   - [`DynamicDecimal`] and `GrowingDecimal` emit `"type": "string"` with a description, a
 //!     pattern matching every canonical `serde` (`Display`) string including exponent notation,
 //!     `"x-rust-type"`, `"x-karat-digits"`, and distinct schema names (`DynamicDecimal_{D}`,
-//!     `UnsignedDynamicDecimal_{D}`, `GrowingDecimal_{D}`) and IDs.
+//!     `UnsignedDynamicDecimal_{D}`, `GrowableDecimal_{D}`) and IDs.
 //!   - [`FixedBits`], [`FixedBytes`], and [`FixedHash`] emit `"type": "string"` matching `"^0x$"`
 //!     at zero bits or `"^0x[0-9a-fA-F]*$"`, with the first digits bounded for a width that is no
 //!     multiple of 8, and exact `minLength` / `maxLength`.
