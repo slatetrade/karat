@@ -5840,17 +5840,19 @@ macro_rules! limb_layer {
       (low, high)
     }
 
-    /// A carry reaches the high half exactly when the low half is zero.
+    /// `-(low, high)` as one value of `2 * N` limbs. A carry reaches the high half exactly when the
+    /// low half is zero, and otherwise the high half is only complemented. As two chains of carries
+    /// one after the other, 16 limbs each, LLVM does not compile it for `thumbv6m` at its highest
+    /// level.
     const fn negate_pair<const N: usize>(low: &mut [Limb; N], high: &mut [Limb; N]) {
-      let mut carry = true;
+      if is_zero(low) {
+        negate_in_place(high);
+        return;
+      }
+      negate_in_place(low);
       let mut i = 0;
       while i < N {
-        (low[i], carry) = (!low[i]).overflowing_add(carry as Limb);
-        i += 1;
-      }
-      i = 0;
-      while i < N {
-        (high[i], carry) = (!high[i]).overflowing_add(carry as Limb);
+        high[i] = !high[i];
         i += 1;
       }
     }
