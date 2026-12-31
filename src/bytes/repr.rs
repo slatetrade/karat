@@ -4,7 +4,7 @@
 use core::{cmp::Ordering, hint::black_box};
 
 use super::{ParseBytesError, TryFromSliceError};
-use crate::{integer::byte_count, layout::Token};
+use crate::{int::input::hex_eight, integer::byte_count, layout::Token};
 
 pub(crate) use sealed::BytesCore;
 pub(super) use sealed::{BytesCoreMut, InlineBytesConsts};
@@ -33,11 +33,55 @@ mod sealed {
     fn inline(&self, token: Token) -> &Self::Inline;
 
     /// Wraps an inline value in this storage (allocating once for heap storages).
-    fn from_inline(value: Self::Inline, token: Token) -> Self;
+    fn from_inline(value: &Self::Inline, token: Token) -> Self;
+
+    /// Lends fresh, initialized result storage to a total writer exactly once.
+    /// Only the storage escapes with the writer's scalar result.
+    fn build<T>(fill: impl FnOnce(&mut Self::Inline) -> T, token: Token) -> (Self, T);
 
     /// Stores `value` into `self` (in place for inline storages and `Box`, or replacing the
     /// pointer with a new allocation for shared pointers).
-    fn set_inline(&mut self, value: Self::Inline, token: Token);
+    fn set_inline(&mut self, value: &Self::Inline, token: Token);
+
+    /// Mutably borrows the value's inline payload when this storage owns it uniquely (native
+    /// integers, arrays of words/bytes, and `Box`), returning `None` for shared heap pointers.
+    fn inline_mut(&mut self, token: Token) -> Option<&mut Self::Inline>;
+
+    /// Bitwise AND in place (`*self &= *rhs`).
+    #[inline]
+    fn and_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.and(rhs, token);
+    }
+
+    /// Bitwise OR in place (`*self |= *rhs`).
+    #[inline]
+    fn or_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.or(rhs, token);
+    }
+
+    /// Bitwise XOR in place (`*self ^= *rhs`).
+    #[inline]
+    fn xor_assign(&mut self, rhs: &Self, token: Token) {
+      *self = self.xor(rhs, token);
+    }
+
+    /// Bitwise NOT in place (`*self = !*self`) masked to `bits` active bits.
+    #[inline]
+    fn not_bits_assign(&mut self, bits: u32, token: Token) {
+      *self = self.not_bits(bits, token);
+    }
+
+    /// Logical left shift in place toward MSB by `rhs` bits, masked to `bits` active bits.
+    #[inline]
+    fn shl_bits_assign(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.shl_bits(rhs, bits, token);
+    }
+
+    /// Logical right shift in place toward LSB by `rhs` bits, filling high bits with zero.
+    #[inline]
+    fn shr_bits_assign(&mut self, rhs: u32, bits: u32, token: Token) {
+      *self = self.shr_bits(rhs, bits, token);
+    }
 
     /// All zero bits.
     fn zero(token: Token) -> Self;
@@ -128,6 +172,9 @@ mod sealed {
 
     /// Number of leading zero bits from MSB (`bits - 1`) down, returning `bits` for zero.
     fn leading_zeros_bits(&self, bits: u32, token: Token) -> u32;
+
+    /// Number of matching leading bits of `self` and `other` from MSB (`bits - 1`) down.
+    fn common_prefix_len_bits(&self, other: &Self, bits: u32, token: Token) -> u32;
 
     /// Number of trailing zero bits from LSB (`0`) up, returning `bits` for zero.
     fn trailing_zeros_bits(&self, bits: u32, token: Token) -> u32;
@@ -272,6 +319,30 @@ const fn decode_hex_byte(hi: u8, lo: u8) -> u8 {
   (h << 4) | l
 }
 
+/// The value of up to 32 validated digits, most significant first.
+#[inline(always)]
+const fn decode_hex_group(digits: &[u8]) -> u128 {
+  let (groups, tail) = digits.as_chunks::<8>();
+  let mut value = 0u128;
+  let mut i = 0;
+  while i < groups.len() {
+    let Some(word) = hex_eight(u64::from_be_bytes(groups[i])) else {
+      return 0;
+    };
+    value = (value << 32) | word as u128;
+    i += 1;
+  }
+  let mut i = 0;
+  while i < tail.len() {
+    let Some(nibble) = decode_hex_nibble(tail[i]) else {
+      return 0;
+    };
+    value = (value << 4) | nibble as u128;
+    i += 1;
+  }
+  value
+}
+
 /// Returns the next hexadecimal nibble in `bytes` starting at `i` (skipping `_` separators) and
 /// the index immediately after it.
 #[inline]
@@ -297,6 +368,7 @@ pub(crate) const fn next_hex_byte(bytes: &[u8], i: usize) -> (u8, usize) {
 
 /// Validates a hexadecimal string with optional `0x` or `0X` prefix and exact `2 * ceil(bits / 8)`
 /// ASCII hex digits, checking rules in order: `Length`, `InvalidDigit`, `Overflow`.
+#[inline]
 pub(crate) const fn check_hex_str(src: &str, bits: u32) -> Result<&[u8], ParseBytesError> {
   let digits = match src.as_bytes() {
     [b'0', b'x' | b'X', rest @ ..] => rest,
@@ -306,9 +378,17 @@ pub(crate) const fn check_hex_str(src: &str, bits: u32) -> Result<&[u8], ParseBy
   if (digits.len() as u64) != expected {
     return Err(ParseBytesError::Length);
   }
+  let (groups, tail) = digits.as_chunks::<8>();
   let mut i = 0;
-  while i < digits.len() {
-    if decode_hex_nibble(digits[i]).is_none() {
+  while i < groups.len() {
+    if hex_eight(u64::from_be_bytes(groups[i])).is_none() {
+      return Err(ParseBytesError::InvalidDigit);
+    }
+    i += 1;
+  }
+  let mut i = 0;
+  while i < tail.len() {
+    if decode_hex_nibble(tail[i]).is_none() {
       return Err(ParseBytesError::InvalidDigit);
     }
     i += 1;
@@ -339,17 +419,7 @@ macro_rules! native_bytes_repr {
 
       #[inline]
       pub(crate) const fn from_hex_digits(digits: &[u8]) -> $native {
-        let mut out: $native = 0;
-        let mut i = 0;
-        while i < digits.len() {
-          let nibble = match decode_hex_nibble(digits[i]) {
-            Some(v) => v as $native,
-            None => 0,
-          };
-          out = (out << 4) | nibble;
-          i += 1;
-        }
-        out
+        decode_hex_group(digits) as $native
       }
 
       #[inline]
@@ -593,13 +663,25 @@ macro_rules! native_bytes_repr {
         }
 
         #[inline(always)]
-        fn from_inline(value: Self, _: Token) -> Self {
-          value
+        fn from_inline(value: &Self, _: Token) -> Self {
+          *value
+        }
+
+        #[inline]
+        fn build<T>(fill: impl FnOnce(&mut Self) -> T, _: Token) -> (Self, T) {
+          let mut value = 0;
+          let result = fill(&mut value);
+          (value, result)
         }
 
         #[inline(always)]
-        fn set_inline(&mut self, value: Self, _: Token) {
-          *self = value;
+        fn set_inline(&mut self, value: &Self, _: Token) {
+          *self = *value;
+        }
+
+        #[inline(always)]
+        fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+          Some(self)
         }
 
         #[inline(always)]
@@ -724,6 +806,11 @@ macro_rules! native_bytes_repr {
         }
 
         #[inline]
+        fn common_prefix_len_bits(&self, other: &Self, bits: u32, _: Token) -> u32 {
+          leading_zeros(&(*self ^ *other), bits)
+        }
+
+        #[inline]
         fn trailing_zeros_bits(&self, bits: u32, _: Token) -> u32 {
           trailing_zeros(self, bits)
         }
@@ -825,6 +912,7 @@ macro_rules! array_bytes_repr {
       const WORD_BYTES: usize = size_of::<$limb>();
 
       array_bytes_repr!(@byte_kernels $limb, $byte_kind);
+      array_bytes_repr!(@word_kernels $limb, $word_kind);
 
       #[inline]
       pub(crate) const fn ct_eq<const N: usize>(a: &[$limb; N], b: &[$limb; N]) -> bool {
@@ -838,46 +926,161 @@ macro_rules! array_bytes_repr {
       }
 
       #[inline]
-      pub(crate) const fn xor<const N: usize>(a: &[$limb; N], b: &[$limb; N]) -> [$limb; N] {
+      pub(in crate::bytes) const fn and_into<const N: usize>(
+        out: &mut [$limb; N],
+        a: &[$limb; N],
+        b: &[$limb; N],
+      ) {
+        let mut i = 0;
+        while i < N {
+          out[i] = a[i] & b[i];
+          i += 1;
+        }
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn and<const N: usize>(
+        a: &[$limb; N],
+        b: &[$limb; N],
+      ) -> [$limb; N] {
         let mut out = [0; N];
+        and_into(&mut out, a, b);
+        out
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn or_into<const N: usize>(
+        out: &mut [$limb; N],
+        a: &[$limb; N],
+        b: &[$limb; N],
+      ) {
+        let mut i = 0;
+        while i < N {
+          out[i] = a[i] | b[i];
+          i += 1;
+        }
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn or<const N: usize>(
+        a: &[$limb; N],
+        b: &[$limb; N],
+      ) -> [$limb; N] {
+        let mut out = [0; N];
+        or_into(&mut out, a, b);
+        out
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn xor_into<const N: usize>(
+        out: &mut [$limb; N],
+        a: &[$limb; N],
+        b: &[$limb; N],
+      ) {
         let mut i = 0;
         while i < N {
           out[i] = a[i] ^ b[i];
           i += 1;
         }
+      }
+
+      #[inline]
+      pub(crate) const fn xor<const N: usize>(a: &[$limb; N], b: &[$limb; N]) -> [$limb; N] {
+        let mut out = [0; N];
+        xor_into(&mut out, a, b);
         out
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn not_bits_into<const N: usize>(
+        out: &mut [$limb; N],
+        a: &[$limb; N],
+        bits: u32,
+      ) {
+        if bits == 0 {
+          let mut i = 0;
+          while i < N {
+            out[i] = 0;
+            i += 1;
+          }
+          return;
+        }
+        let (first, unused) = top_word::<N>(bits);
+        let mut i = 0;
+        while i < first {
+          out[i] = 0;
+          i += 1;
+        }
+        out[first] = (!a[first]) & (<$limb>::MAX >> unused);
+        let mut i = first + 1;
+        while i < N {
+          out[i] = !a[i];
+          i += 1;
+        }
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn not_bits<const N: usize>(
+        a: &[$limb; N],
+        bits: u32,
+      ) -> [$limb; N] {
+        let mut out = [0; N];
+        not_bits_into(&mut out, a, bits);
+        out
+      }
+
+      #[inline(always)]
+      const fn write_hex_group(out: &mut [$limb], digits: &[u8]) {
+        let value = decode_hex_group(digits);
+        let mut i = 0;
+        while i < out.len() {
+          out[out.len() - 1 - i] = (value >> (i * WORD_BITS as usize)) as $limb;
+          i += 1;
+        }
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn from_hex_digits_into<const N: usize>(
+        out: &mut [$limb; N],
+        digits: &[u8],
+      ) {
+        // Group the smaller limbs so each full group has 8, 16 or 32 digits.
+        // Counting from the right leaves only the leading group short.
+        const WORDS: usize = 4usize.div_ceil(WORD_BYTES);
+        const DIGITS: usize = 2 * WORDS * WORD_BYTES;
+        let (head, groups) = digits.as_rchunks::<DIGITS>();
+        let (prefix, full) = out.split_at_mut(N - groups.len() * WORDS);
+        let spare = prefix.len() - head.len().div_ceil(2 * WORD_BYTES);
+        let mut i = 0;
+        while i < spare {
+          prefix[i] = 0;
+          i += 1;
+        }
+        if !head.is_empty() {
+          write_hex_group(prefix.split_at_mut(spare).1, head);
+        }
+        let (words, _) = full.as_chunks_mut::<WORDS>();
+        let mut i = 0;
+        while i < groups.len() {
+          write_hex_group(&mut words[i], &groups[i]);
+          i += 1;
+        }
       }
 
       #[inline]
       pub(crate) const fn from_hex_digits<const N: usize>(digits: &[u8]) -> [$limb; N] {
         let mut out = [0; N];
-        let bytes = digits.len() / 2;
-        if bytes == 0 {
-          return out;
-        }
-        let skip = N * WORD_BYTES - bytes;
-        let (first_w, first_b) = word_and_byte(skip);
-        let mut pos = 0usize;
-        let mut first_buf = [0u8; WORD_BYTES];
-        let mut b = first_b;
-        while b < WORD_BYTES {
-          first_buf[b] = decode_hex_byte(digits[pos], digits[pos + 1]);
-          pos += 2;
-          b += 1;
-        }
-        out[first_w] = <$limb>::from_be_bytes(first_buf);
-        let mut w = first_w + 1;
-        while w < N {
-          let mut buf = [0u8; WORD_BYTES];
-          let mut j = 0;
-          while j < WORD_BYTES {
-            buf[j] = decode_hex_byte(digits[pos], digits[pos + 1]);
-            pos += 2;
-            j += 1;
-          }
-          out[w] = <$limb>::from_be_bytes(buf);
-          w += 1;
-        }
+        from_hex_digits_into(&mut out, digits);
+        out
+      }
+
+      #[inline]
+      pub(in crate::bytes) fn from_le_words<const N: usize>(
+        word: impl Fn(usize) -> u64,
+        bits: u32,
+      ) -> [$limb; N] {
+        let mut out = [0; N];
+        from_le_words_into(&mut out, word, bits);
         out
       }
 
@@ -965,16 +1168,26 @@ macro_rules! array_bytes_repr {
       }
 
       #[inline]
-      pub(in crate::bytes) const fn repeat_byte<const N: usize>(
+      pub(in crate::bytes) const fn repeat_byte_into<const N: usize>(
+        out: &mut [$limb; N],
         byte: u8,
         bytes: usize,
-      ) -> [$limb; N] {
-        let mut out = [0; N];
+      ) {
         if bytes == 0 {
-          return out;
+          let mut i = 0;
+          while i < N {
+            out[i] = 0;
+            i += 1;
+          }
+          return;
         }
         let skip = N * WORD_BYTES - bytes;
         let (first_w, first_b) = word_and_byte(skip);
+        let mut w = 0;
+        while w < first_w {
+          out[w] = 0;
+          w += 1;
+        }
         let mut first_buf = [0u8; WORD_BYTES];
         let mut b = first_b;
         while b < WORD_BYTES {
@@ -988,6 +1201,15 @@ macro_rules! array_bytes_repr {
           out[w] = full;
           w += 1;
         }
+      }
+
+      #[inline]
+      pub(in crate::bytes) const fn repeat_byte<const N: usize>(
+        byte: u8,
+        bytes: usize,
+      ) -> [$limb; N] {
+        let mut out = [0; N];
+        repeat_byte_into(&mut out, byte, bytes);
         out
       }
 
@@ -1104,6 +1326,24 @@ macro_rules! array_bytes_repr {
       }
 
       #[inline]
+      pub(in crate::bytes) const fn common_prefix_len<const N: usize>(
+        a: &[$limb; N],
+        b: &[$limb; N],
+        bits: u32,
+      ) -> u32 {
+        let (mut i, _) = top_word::<N>(bits);
+        while i < N {
+          let diff = a[i] ^ b[i];
+          if diff != 0 {
+            let low = (N - 1 - i) as u32 * WORD_BITS;
+            return bits - low - (WORD_BITS - diff.leading_zeros());
+          }
+          i += 1;
+        }
+        bits
+      }
+
+      #[inline]
       pub(in crate::bytes) const fn trailing_zeros<const N: usize>(
         words: &[$limb; N],
         bits: u32,
@@ -1158,88 +1398,87 @@ macro_rules! array_bytes_repr {
         bits
       }
 
+      #[inline(always)]
+      const fn clear<const N: usize>(out: &mut [$limb; N]) {
+        let mut i = 0;
+        while i < N {
+          out[i] = 0;
+          i += 1;
+        }
+      }
+
+      /// Writes `words << rhs`, cut to `bits` bits, overwriting every word of `out`.
+      #[inline(always)]
+      pub(in crate::bytes) const fn shl_into<const N: usize>(
+        out: &mut [$limb; N],
+        words: &[$limb; N],
+        rhs: u32,
+        bits: u32,
+      ) {
+        if rhs >= bits {
+          clear(out);
+          return;
+        }
+        let (skip, shift) = ((rhs / WORD_BITS) as usize, rhs % WORD_BITS);
+        // A fixed-size clear leaves just the shift loop with an upper bound of N.
+        // For long arrays, write only the vacated words after the shift.
+        if const { N <= 32 } {
+          clear(out);
+          let mut i = 0;
+          while i + skip < N {
+            out[i] = words[i + skip] << shift;
+            if i + skip + 1 < N {
+              out[i] |= words[i + skip + 1] >> 1 >> (WORD_BITS - 1 - shift);
+            }
+            i += 1;
+          }
+          mask_top(out, bits);
+          return;
+        }
+        let limit = N - skip;
+        let mut i = 0;
+        while i < limit {
+          let mut word = words[i + skip] << shift;
+          if i + 1 < limit {
+            // Two shifts, as in `shr_words_into`.
+            word |= words[i + skip + 1] >> 1 >> (WORD_BITS - 1 - shift);
+          }
+          out[i] = word;
+          i += 1;
+        }
+        while i < N {
+          out[i] = 0;
+          i += 1;
+        }
+        mask_top(out, bits);
+      }
+
       /// `words << rhs`, cut to `bits` bits.
       #[inline]
-      const fn shl<const N: usize>(words: &[$limb; N], rhs: u32, bits: u32) -> [$limb; N] {
-        let mut out = [0; N];
-        if rhs >= bits {
-          return out;
-        }
-        let (skip, rhs) = ((rhs / WORD_BITS) as usize, rhs % WORD_BITS);
-        let mut i = 0;
-        while i + skip < N {
-          out[i] = words[i + skip] << rhs;
-          if i + skip + 1 < N {
-            // Two shifts, as in `shr_words`.
-            out[i] |= words[i + skip + 1] >> 1 >> (WORD_BITS - 1 - rhs);
-          }
-          i += 1;
-        }
-        mask_top(&mut out, bits);
-        out
-      }
-
-      #[inline]
-      const fn shr<const N: usize>(words: &[$limb; N], rhs: u32, bits: u32) -> [$limb; N] {
-        if rhs >= bits {
-          return [0; N];
-        }
-        shr_words(words, (rhs / WORD_BITS) as usize, rhs % WORD_BITS)
-      }
-
-      #[inline]
-      pub(in crate::bytes) const fn rotate_left<const N: usize>(
+      pub(in crate::bytes) const fn shl<const N: usize>(
         words: &[$limb; N],
-        n: u32,
-        bits: u32,
-      ) -> [$limb; N] {
-        if bits == 0 {
-          return [0; N];
-        }
-        let n = n % bits;
-        let mut out = shl(words, n, bits);
-        let low = shr(words, bits - n, bits);
-        let mut i = 0;
-        while i < N {
-          out[i] |= low[i];
-          i += 1;
-        }
-        out
-      }
-
-      #[inline]
-      pub(in crate::bytes) const fn rotate_right<const N: usize>(
-        words: &[$limb; N],
-        n: u32,
-        bits: u32,
-      ) -> [$limb; N] {
-        if bits == 0 {
-          return [0; N];
-        }
-        rotate_left(words, bits - n % bits, bits)
-      }
-
-      /// `words` shifted right by `skip` words and by `rhs` bits, fewer than a word has.
-      #[inline]
-      const fn shr_words<const N: usize>(
-        words: &[$limb; N],
-        skip: usize,
         rhs: u32,
+        bits: u32,
       ) -> [$limb; N] {
         let mut out = [0; N];
-        let mut i = skip;
-        while i < N {
-          out[i] = words[i - skip] >> rhs;
-          if i > skip {
-            // Two shifts, as one by all bits of a word, for `rhs` zero, overflows.
-            out[i] |= words[i - skip - 1] << 1 << (WORD_BITS - 1 - rhs);
-          }
-          i += 1;
-        }
+        shl_into(&mut out, words, rhs, bits);
         out
       }
 
-      /// The low `bits` bits of `words` in reverse order.
+      /// Bitwise AND in place.
+      #[inline]
+      pub(in crate::bytes) const fn and_assign<const N: usize>(
+        acc: &mut [$limb; N],
+        rhs: &[$limb; N],
+      ) {
+        let mut i = 0;
+        while i < N {
+          acc[i] &= rhs[i];
+          i += 1;
+        }
+      }
+
+      /// Bitwise OR in place.
       #[inline]
       pub(in crate::bytes) const fn reverse_bits<const N: usize>(
         words: &[$limb; N],

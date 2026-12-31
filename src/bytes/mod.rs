@@ -145,7 +145,7 @@ fn word_shl(word: impl Fn(usize) -> u64, shift: u32, index: usize) -> u64 {
 ///
 /// An inline storage has the operations of [`FixedByteSeq`] as inherent functions, which are
 /// `const` but for `to_vec`. A heap storage has inherent functions for zero, for the constructors
-/// from an array, a text or a repeated byte, for `is_zero`, `into_option`, `ct_eq`, `to_be_bytes`
+/// from an array, a text or a repeated byte, for `is_zero`, `into_nonzero`, `ct_eq`, `to_be_bytes`
 /// and `to_vec`, and for the views of its words and bytes. It reaches the others through
 /// [`FixedByteSeq`], which must be imported there: the copies from and to a slice, the paddings,
 /// `byte`, `bit`, `set_bit`, the counts of bits, the rotations and the reversals.
@@ -163,19 +163,27 @@ fn word_shl(word: impl Fn(usize) -> u64, shift: u32, index: usize) -> u64 {
 /// # }
 /// ```
 ///
-/// A value is one allocation. A constructor, `clone` of a `Box`, an operator on two references, a
-/// rotation and a reversal allocate their result. An operator with an owned operand in a `Box`
-/// stores its result in the box of that operand, the left one of two, and a compound assignment,
-/// `set_bit` and `clone_from` write into the box of their target. An `Rc`, an `Arc` or a
-/// `triomphe::Arc` is shared and never written: `clone` allocates nothing, and every result is a
-/// new allocation, also that of an operator with an owned operand. Comparing, hashing, formatting,
+/// A value takes one allocation, except for a zero-sized array in a `Box`. Constructors,
+/// `clone` of a `Box`, operators on references, rotations, reversals and byte swaps allocate
+/// their result. An operator with an owned box reuses it, choosing the left box if it owns
+/// both. Compound assignments, `set_bit` and `clone_from` write into the box of their target.
+/// An `Rc`, an `Arc` or a `triomphe::Arc` is shared. Cloning it allocates nothing. Operators
+/// allocate a fresh result even with an owned operand. Comparing, hashing, formatting,
 /// `concat`, `split` and the conversions to an integer allocate nothing, nor does a constructor
 /// that fails. `to_vec` allocates the vector, and `Vec::from` takes over a `Box<[u8; N]>` that the
 /// bytes fill.
 ///
-/// Every result but a clone and zero crosses the stack as an array before it is stored, also that
-/// of `parse`, so a value of 1 MiB in a `Box` takes more than 1 MiB of stack to read. The zero of a
-/// `triomphe::Arc` crosses it too.
+/// Constructors (`repeat_byte`, `from_be_bytes`, `checked_from_be_bytes`, `try_from_slice`,
+/// `left_padding_from`, `right_padding_from`, `try_from_hex_str`, `from_hex_str`, `FromStr`,
+/// `from_uint_be` and `from_fixed_bits_be`), operators on references (`&a & &b`, `&a | &b`,
+/// `&a ^ &b`, `!&a`, `&a << n` and `&a >> n`), rotations, reversals and byte swaps build their
+/// result in its heap allocation. A `Box` can stage up to `min(512, WORK_STACK)` bytes inline,
+/// including padding. A padded slice can use a temporary byte array of at most 256 bytes.
+/// Together with any staged result it fits the same limit. A slice that fills the storage
+/// needs no such array. Owned operators and compound assignments change a `Box` in place without
+/// staging the full array on the stack. Fallible one-shot readers (such as Base58 and serde
+/// sequence decoding) can still put the full array on the stack.
+/// In an unoptimized build the initial fill of a `triomphe::Arc` can do so too.
 ///
 /// # Examples
 ///
@@ -607,7 +615,7 @@ macro_rules! native_fixed_bytes_const_methods {
       /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
       #[must_use]
       #[inline(always)]
-      pub const fn into_option(self) -> Option<Self> {
+      pub const fn into_nonzero(self) -> Option<Self> {
         if self.is_zero() { None } else { Some(self) }
       }
 
@@ -725,7 +733,7 @@ macro_rules! array_fixed_bytes_const_methods {
       /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
       #[must_use]
       #[inline]
-      pub const fn into_option(self) -> Option<Self> {
+      pub const fn into_nonzero(self) -> Option<Self> {
         if self.is_zero() { None } else { Some(self) }
       }
 
@@ -1102,7 +1110,7 @@ pub trait FixedByteSeq:
 
   /// Returns `None` if every bit is zero, or `Some(self)` otherwise.
   #[must_use]
-  fn into_option(self) -> Option<Self>;
+  fn into_nonzero(self) -> Option<Self>;
 
   /// Returns `true` if `self` and `other` have identical bits, comparing every word without a
   /// data-dependent branch, as far as the compiler allows.
@@ -1314,7 +1322,7 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedByteSeq for FixedBytes<B, R> {
   }
 
   #[inline]
-  fn into_option(self) -> Option<Self> {
+  fn into_nonzero(self) -> Option<Self> {
     if self.repr.is_zero(Token::new()) {
       None
     } else {
