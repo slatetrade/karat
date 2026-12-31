@@ -22,17 +22,21 @@ use karat::{
   FixedBits, FixedBytes, FixedHash, Int, NonZeroInt, NonZeroUint, Saturating, Uint, Wrapping,
   traits::{
     ArrayInteger, FixedByteSeq, FixedInteger, FixedNonZero, IntegerBits, IntegerByteOrder,
-    IntegerBytes, IntegerOne, OverflowingOps, SaturatingOps, WrappingOps,
+    IntegerBytes, IntegerMath, IntegerOne, OverflowingOps, SaturatingOps, WrappingOps,
   },
-  typenum::{Diff, Sum, U3, U61, U64, U130, U253, U256, U320, U4096, U8192, U65536},
+  typenum::{Diff, Sum, U1, U3, U8, U61, U63, U64, U130, U253, U256, U320, U4096, U8192, U65536},
 };
 use num_bigint::{BigInt, BigUint, Sign};
 #[cfg(feature = "num-traits")]
 use num_traits::Pow;
 
+type U4095 = Diff<U4096, U1>;
+type U4159 = Diff<U4160, U1>;
 type U4160 = Sum<U4096, U64>;
 type U4157 = Sum<U4096, U61>;
 type U8189 = Diff<U8192, U3>;
+type U8256 = Sum<U8192, U64>;
+type U8255 = Diff<U8256, U1>;
 
 fn overflow_checks_enabled() -> bool {
   catch_unwind(|| black_box(u8::MAX) + black_box(1u8)).is_err()
@@ -1608,5 +1612,451 @@ fn fixed_bytes_and_hash_in_place() {
       check_bytes!(U8192, Box<[u64; 128]>, true);
       check_bytes!(U65536, Box<[u64; 1024]>, true);
     }
+  }
+}
+
+fn check_overflow_owned_uint<U>()
+where
+  U: FixedInteger
+    + IntegerOne
+    + IntegerBytes
+    + IntegerMath
+    + OverflowingOps
+    + WrappingOps
+    + Clone
+    + PartialEq
+    + Debug
+    + for<'a> Add<&'a U, Output = U>
+    + for<'a> Sub<&'a U, Output = U>
+    + for<'a> Mul<&'a U, Output = U>,
+  for<'a> &'a U: Add<&'a U, Output = U> + Sub<&'a U, Output = U> + Mul<&'a U, Output = U>,
+{
+  let bits = U::BITS;
+  let checked = overflow_checks_enabled();
+  let max_u = U::max_value();
+  let min_u = U::min_value();
+  let one = U::one();
+  let two = u_from_big::<U>(&BigUint::from(2u8));
+  let three = u_from_big::<U>(&BigUint::from(3u8));
+  // Lengths adding up to width + 1 and width + 2 (both non-zero).
+  let half_hi = (bits + 1) / 2;
+  let half_lo = bits + 1 - half_hi;
+  let len_plus_1_a = u_from_big::<U>(&(BigUint::from(1u8) << (half_hi as usize - 1)));
+  let len_plus_1_b = u_from_big::<U>(&(BigUint::from(1u8) << (half_lo as usize - 1)));
+  let len_plus_2_a =
+    u_from_big::<U>(&((BigUint::from(1u8) << (half_hi as usize - 1)) | BigUint::from(1u8)));
+  let len_plus_2_b = if half_lo < bits {
+    u_from_big::<U>(&(BigUint::from(1u8) << (half_lo as usize)))
+  } else {
+    max_u.clone()
+  };
+
+  let pairs = [
+    (max_u.clone(), two.clone()),
+    (min_u.clone(), two.clone()),
+    (len_plus_1_a, len_plus_1_b),
+    (len_plus_2_a, len_plus_2_b),
+    (two.clone(), three.clone()),
+  ];
+
+  for (a, b) in &pairs {
+    // Owned addition: x + &y
+    let (w_add, add_over) = a.overflowing_add(b);
+    assert_eq!(w_add, a.wrapping_add(b));
+    if !add_over || !checked {
+      assert_eq!(a.clone() + b, a + b);
+      assert_eq!(a.clone() + b, w_add);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| a.clone() + b)).is_err());
+    }
+
+    // Owned subtraction: x - &y
+    let (w_sub, sub_over) = a.overflowing_sub(b);
+    assert_eq!(w_sub, a.wrapping_sub(b));
+    if !sub_over || !checked {
+      assert_eq!(a.clone() - b, a - b);
+      assert_eq!(a.clone() - b, w_sub);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| a.clone() - b)).is_err());
+    }
+
+    // Owned multiplication: x * &y
+    let (w_mul, mul_over) = a.overflowing_mul(b);
+    assert_eq!(w_mul, a.wrapping_mul(b));
+    if !mul_over || !checked {
+      assert_eq!(a.clone() * b, a * b);
+      assert_eq!(a.clone() * b, w_mul);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| a.clone() * b)).is_err());
+    }
+  }
+
+  // Power: x.pow(n)
+  for (base, exp) in [(max_u, 2u32), (two, bits), (one, 3u32), (three, 2u32)] {
+    let (w_pow, pow_over) = base.overflowing_pow(exp);
+    assert_eq!(w_pow, base.wrapping_pow(exp));
+    if !pow_over || !checked {
+      assert_eq!(IntegerMath::pow(&base, exp), w_pow);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| IntegerMath::pow(&base, exp))).is_err());
+    }
+  }
+}
+
+fn check_overflow_assign_uint<U>()
+where
+  U: FixedInteger
+    + IntegerOne
+    + IntegerBytes
+    + IntegerMath
+    + OverflowingOps
+    + WrappingOps
+    + Clone
+    + PartialEq
+    + Debug
+    + for<'a> Add<&'a U, Output = U>
+    + for<'a> AddAssign<&'a U>
+    + for<'a> Sub<&'a U, Output = U>
+    + for<'a> SubAssign<&'a U>
+    + for<'a> Mul<&'a U, Output = U>
+    + for<'a> MulAssign<&'a U>
+    + ShlAssign<u32>,
+  for<'a> &'a U:
+    Add<&'a U, Output = U> + Sub<&'a U, Output = U> + Mul<&'a U, Output = U> + Shl<u32, Output = U>,
+{
+  check_overflow_owned_uint::<U>();
+
+  let bits = U::BITS;
+  let checked = overflow_checks_enabled();
+  let max_u = U::max_value();
+  let min_u = U::min_value();
+  let two = u_from_big::<U>(&BigUint::from(2u8));
+  let three = u_from_big::<U>(&BigUint::from(3u8));
+  let half_hi = (bits + 1) / 2;
+  let half_lo = bits + 1 - half_hi;
+  let len_plus_1_a = u_from_big::<U>(&(BigUint::from(1u8) << (half_hi as usize - 1)));
+  let len_plus_1_b = u_from_big::<U>(&(BigUint::from(1u8) << (half_lo as usize - 1)));
+  let len_plus_2_a =
+    u_from_big::<U>(&((BigUint::from(1u8) << (half_hi as usize - 1)) | BigUint::from(1u8)));
+  let len_plus_2_b = if half_lo < bits {
+    u_from_big::<U>(&(BigUint::from(1u8) << (half_lo as usize)))
+  } else {
+    max_u.clone()
+  };
+
+  let pairs = [
+    (max_u.clone(), two.clone()),
+    (min_u, two.clone()),
+    (len_plus_1_a, len_plus_1_b),
+    (len_plus_2_a, len_plus_2_b),
+    (two.clone(), three),
+  ];
+
+  for (a, b) in &pairs {
+    // +=
+    let (w_add, add_over) = a.overflowing_add(b);
+    let mut t = a.clone();
+    if !add_over || !checked {
+      t += b;
+      assert_eq!(t, a + b);
+      assert_eq!(t, w_add);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| t += b)).is_err());
+      assert_eq!(t, *a);
+    }
+
+    // -=
+    let (w_sub, sub_over) = a.overflowing_sub(b);
+    let mut t = a.clone();
+    if !sub_over || !checked {
+      t -= b;
+      assert_eq!(t, a - b);
+      assert_eq!(t, w_sub);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| t -= b)).is_err());
+      assert_eq!(t, *a);
+    }
+
+    // *=
+    let (w_mul, mul_over) = a.overflowing_mul(b);
+    let mut t = a.clone();
+    if !mul_over || !checked {
+      t *= b;
+      assert_eq!(t, a * b);
+      assert_eq!(t, w_mul);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| t *= b)).is_err());
+      assert_eq!(t, *a);
+    }
+  }
+
+  // <<=
+  for (val, shift) in [(&max_u, 1u32), (&max_u, bits), (&two, 1u32), (&two, bits)] {
+    let (w_shl, shl_over) = val.overflowing_shl(shift);
+    assert_eq!(w_shl, val.wrapping_shl(shift));
+    let mut t = val.clone();
+    if !shl_over || !checked {
+      t <<= shift;
+      assert_eq!(t, val << shift);
+      assert_eq!(t, w_shl);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| t <<= shift)).is_err());
+      assert_eq!(t, *val);
+    }
+  }
+}
+
+fn check_overflow_owned_int<I>()
+where
+  I: FixedInteger
+    + IntegerOne
+    + IntegerBytes
+    + IntegerMath
+    + OverflowingOps
+    + WrappingOps
+    + Clone
+    + PartialEq
+    + Debug
+    + Neg<Output = I>
+    + for<'a> Add<&'a I, Output = I>
+    + for<'a> Sub<&'a I, Output = I>
+    + for<'a> Mul<&'a I, Output = I>,
+  for<'a> &'a I:
+    Neg<Output = I> + Add<&'a I, Output = I> + Sub<&'a I, Output = I> + Mul<&'a I, Output = I>,
+{
+  let bits = I::BITS;
+  let checked = overflow_checks_enabled();
+  let max_i = I::max_value();
+  let min_i = I::min_value();
+  let neg_one = i_from_big::<I>(&BigInt::from(-1i8));
+  let two = i_from_big::<I>(&BigInt::from(2i8));
+  let three = i_from_big::<I>(&BigInt::from(3i8));
+  // Signed lengths: Limit for negative product (a_bits + b_bits == bits + 1) and Overflows (bits + 2).
+  let half_hi = (bits + 1) / 2;
+  let half_lo = bits + 1 - half_hi;
+  let limit_a = i_from_big::<I>(&-(BigInt::from(1u8) << (half_hi as usize - 1)));
+  let limit_b = i_from_big::<I>(&(BigInt::from(1u8) << (half_lo as usize - 1)));
+  let over_a =
+    i_from_big::<I>(&-((BigInt::from(1u8) << (half_hi as usize - 1)) | BigInt::from(1u8)));
+  let over_b = if half_lo < bits - 1 {
+    i_from_big::<I>(&(BigInt::from(1u8) << (half_lo as usize)))
+  } else {
+    max_i.clone()
+  };
+
+  let pairs = [
+    (max_i.clone(), two.clone()),
+    (min_i.clone(), neg_one.clone()),
+    (min_i.clone(), two.clone()),
+    (limit_a, limit_b),
+    (over_a, over_b),
+    (two.clone(), three.clone()),
+  ];
+
+  for (a, b) in &pairs {
+    // Owned addition: x + &y
+    let (w_add, add_over) = a.overflowing_add(b);
+    assert_eq!(w_add, a.wrapping_add(b));
+    if !add_over || !checked {
+      assert_eq!(a.clone() + b, a + b);
+      assert_eq!(a.clone() + b, w_add);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| a.clone() + b)).is_err());
+    }
+
+    // Owned subtraction: x - &y
+    let (w_sub, sub_over) = a.overflowing_sub(b);
+    assert_eq!(w_sub, a.wrapping_sub(b));
+    if !sub_over || !checked {
+      assert_eq!(a.clone() - b, a - b);
+      assert_eq!(a.clone() - b, w_sub);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| a.clone() - b)).is_err());
+    }
+
+    // Owned multiplication: x * &y
+    let (w_mul, mul_over) = a.overflowing_mul(b);
+    assert_eq!(w_mul, a.wrapping_mul(b));
+    if !mul_over || !checked {
+      assert_eq!(a.clone() * b, a * b);
+      assert_eq!(a.clone() * b, w_mul);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| a.clone() * b)).is_err());
+    }
+  }
+
+  // Unary negation: -x
+  for val in [&min_i, &max_i, &neg_one, &two] {
+    let (w_neg, neg_over) = val.overflowing_neg();
+    assert_eq!(w_neg, val.wrapping_neg());
+    if !neg_over || !checked {
+      assert_eq!(-val.clone(), -val);
+      assert_eq!(-val.clone(), w_neg);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| -val.clone())).is_err());
+    }
+  }
+
+  // Power: x.pow(n)
+  for (base, exp) in [(max_i, 2u32), (min_i, 2u32), (two, bits), (three, 2u32)] {
+    let (w_pow, pow_over) = base.overflowing_pow(exp);
+    assert_eq!(w_pow, base.wrapping_pow(exp));
+    if !pow_over || !checked {
+      assert_eq!(IntegerMath::pow(&base, exp), w_pow);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| IntegerMath::pow(&base, exp))).is_err());
+    }
+  }
+}
+
+fn check_overflow_assign_int<I>()
+where
+  I: FixedInteger
+    + IntegerOne
+    + IntegerBytes
+    + IntegerMath
+    + OverflowingOps
+    + WrappingOps
+    + Clone
+    + PartialEq
+    + Debug
+    + Neg<Output = I>
+    + for<'a> Add<&'a I, Output = I>
+    + for<'a> AddAssign<&'a I>
+    + for<'a> Sub<&'a I, Output = I>
+    + for<'a> SubAssign<&'a I>
+    + for<'a> Mul<&'a I, Output = I>
+    + for<'a> MulAssign<&'a I>
+    + ShlAssign<u32>,
+  for<'a> &'a I: Neg<Output = I>
+    + Add<&'a I, Output = I>
+    + Sub<&'a I, Output = I>
+    + Mul<&'a I, Output = I>
+    + Shl<u32, Output = I>,
+{
+  check_overflow_owned_int::<I>();
+
+  let bits = I::BITS;
+  let checked = overflow_checks_enabled();
+  let max_i = I::max_value();
+  let min_i = I::min_value();
+  let neg_one = i_from_big::<I>(&BigInt::from(-1i8));
+  let two = i_from_big::<I>(&BigInt::from(2i8));
+  let three = i_from_big::<I>(&BigInt::from(3i8));
+  let half_hi = (bits + 1) / 2;
+  let half_lo = bits + 1 - half_hi;
+  let limit_a = i_from_big::<I>(&-(BigInt::from(1u8) << (half_hi as usize - 1)));
+  let limit_b = i_from_big::<I>(&(BigInt::from(1u8) << (half_lo as usize - 1)));
+  let over_a =
+    i_from_big::<I>(&-((BigInt::from(1u8) << (half_hi as usize - 1)) | BigInt::from(1u8)));
+  let over_b = if half_lo < bits - 1 {
+    i_from_big::<I>(&(BigInt::from(1u8) << (half_lo as usize)))
+  } else {
+    max_i.clone()
+  };
+
+  let pairs = [
+    (max_i.clone(), two.clone()),
+    (min_i.clone(), neg_one),
+    (min_i.clone(), two.clone()),
+    (limit_a, limit_b),
+    (over_a, over_b),
+    (two.clone(), three),
+  ];
+
+  for (a, b) in &pairs {
+    // +=
+    let (w_add, add_over) = a.overflowing_add(b);
+    let mut t = a.clone();
+    if !add_over || !checked {
+      t += b;
+      assert_eq!(t, a + b);
+      assert_eq!(t, w_add);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| t += b)).is_err());
+      assert_eq!(t, *a);
+    }
+
+    // -=
+    let (w_sub, sub_over) = a.overflowing_sub(b);
+    let mut t = a.clone();
+    if !sub_over || !checked {
+      t -= b;
+      assert_eq!(t, a - b);
+      assert_eq!(t, w_sub);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| t -= b)).is_err());
+      assert_eq!(t, *a);
+    }
+
+    // *=
+    let (w_mul, mul_over) = a.overflowing_mul(b);
+    let mut t = a.clone();
+    if !mul_over || !checked {
+      t *= b;
+      assert_eq!(t, a * b);
+      assert_eq!(t, w_mul);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| t *= b)).is_err());
+      assert_eq!(t, *a);
+    }
+  }
+
+  // <<=
+  for (val, shift) in [(&min_i, 1u32), (&min_i, bits), (&two, 1u32), (&two, bits)] {
+    let (w_shl, shl_over) = val.overflowing_shl(shift);
+    assert_eq!(w_shl, val.wrapping_shl(shift));
+    let mut t = val.clone();
+    if !shl_over || !checked {
+      t <<= shift;
+      assert_eq!(t, val << shift);
+      assert_eq!(t, w_shl);
+    } else {
+      assert!(catch_unwind(AssertUnwindSafe(|| t <<= shift)).is_err());
+      assert_eq!(t, *val);
+    }
+  }
+}
+
+#[test]
+fn overflowing_assignments_agree_with_borrowed_operands_in_both_modes() {
+  macro_rules! check_storage_width {
+    ($bits:ty, $n:literal) => {{
+      check_overflow_assign_uint::<Uint<$bits, [u64; $n]>>();
+      check_overflow_assign_int::<Int<$bits, [u64; $n]>>();
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      {
+        check_overflow_assign_uint::<Uint<$bits, Box<[u64; $n]>>>();
+        check_overflow_assign_int::<Int<$bits, Box<[u64; $n]>>>();
+        check_overflow_owned_uint::<Uint<$bits, Rc<[u64; $n]>>>();
+        check_overflow_owned_int::<Int<$bits, Rc<[u64; $n]>>>();
+      }
+    }};
+  }
+
+  // N = 1: 8, 63, 64 bits
+  check_storage_width!(U8, 1);
+  check_storage_width!(U63, 1);
+  check_storage_width!(U64, 1);
+
+  // N = 64: 8, 4095, 4096 bits (at BOX_INLINE_BYTES = 512)
+  check_storage_width!(U8, 64);
+  if !cfg!(miri) {
+    check_storage_width!(U4095, 64);
+    check_storage_width!(U4096, 64);
+  }
+
+  // N = 65: 8, 4159, 4160 bits (above BOX_INLINE_BYTES = 512)
+  check_storage_width!(U8, 65);
+  if !cfg!(miri) {
+    check_storage_width!(U4159, 65);
+    check_storage_width!(U4160, 65);
+  }
+
+  // N = 129: 8, 8255, 8256 bits
+  check_storage_width!(U8, 129);
+  if !cfg!(miri) {
+    check_storage_width!(U8255, 129);
+    check_storage_width!(U8256, 129);
   }
 }
