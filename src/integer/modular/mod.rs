@@ -22,9 +22,15 @@ macro_rules! modular_table {
       /// and if `exp` is negative and `self` has no inverse modulo `|modulus|`.
       #[track_caller]
       fn pow_mod(&self, exp: &Self, modulus: &Self) -> Self
+        => storage {
+          match self.repr.pow_mod(&exp.repr, &modulus.repr, Token::with_heap(Self::HEAP)) {
+            Some(power) => Self::wrap(power),
+            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+          }
+        }
         = prim pow_mod(self, exp, modulus) as power {
           match power {
-            Some(power) => Self::of(power),
+            Some(power) => Self::of(&power),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -32,9 +38,12 @@ macro_rules! modular_table {
       /// Checked modular exponentiation: the power of [`pow_mod`](Self::pow_mod), or `None` if
       /// `modulus` is zero, or if `exp` is negative and `self` has no inverse modulo `|modulus|`.
       fn checked_pow_mod(&self, exp: &Self, modulus: &Self) -> Option<Self>
+        => storage {
+          self.repr.pow_mod(&exp.repr, &modulus.repr, Token::with_heap(Self::HEAP)).map(Self::wrap)
+        }
         = prim pow_mod(self, exp, modulus) as power {
           match power {
-            Some(power) => Some(Self::of(power)),
+            Some(power) => Some(Self::of(&power)),
             None => None,
           }
         }
@@ -55,9 +64,16 @@ macro_rules! modular_table {
       /// and if `exp` is negative and `self` has no inverse modulo `|modulus|`.
       #[track_caller]
       fn pow_mod(&self, exp: &Self, modulus: &Self) -> Self
+        => storage {
+          match self.repr.pow_mod(&exp.repr, &modulus.repr, Token::with_heap(Self::HEAP)) {
+            Some(Some(power)) => Self::wrap(power),
+            Some(None) => $crate::integer::arithmetic::domain::pow_mod_without_inverse(),
+            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+          }
+        }
         = prim pow_mod(self, exp, modulus) as power {
           match power {
-            Some(Some(power)) => Self::of(power),
+            Some(Some(power)) => Self::of(&power),
             Some(None) => $crate::integer::arithmetic::domain::pow_mod_without_inverse(),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
@@ -66,9 +82,15 @@ macro_rules! modular_table {
       /// Checked modular exponentiation: the power of [`pow_mod`](Self::pow_mod), or `None` if
       /// `modulus` is zero, or if `exp` is negative and `self` has no inverse modulo `|modulus|`.
       fn checked_pow_mod(&self, exp: &Self, modulus: &Self) -> Option<Self>
+        => storage {
+          match self.repr.pow_mod(&exp.repr, &modulus.repr, Token::with_heap(Self::HEAP)) {
+            Some(Some(power)) => Some(Self::wrap(power)),
+            _ => None,
+          }
+        }
         = prim pow_mod(self, exp, modulus) as power {
           match power {
-            Some(Some(power)) => Some(Self::of(power)),
+            Some(Some(power)) => Some(Self::of(&power)),
             _ => None,
           }
         }
@@ -85,20 +107,24 @@ macro_rules! modular_table {
       /// Panics if `modulus` is zero, in every build, with the message of the native remainder.
       #[track_caller]
       fn reduce_mod(&self, modulus: &Self) -> Self
-        = prim div_rem_euclid_bits(self, modulus; Self::BITS) as division {
+        = prim storage remainder_bits(self, modulus; Self::BITS,
+            $crate::int::DivMode::Euclid) as division {
           match division {
-            Some((_, remainder, _)) => Self::of(remainder),
-            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+            Ok(value) => division_value!($args, value),
+            Err($crate::int::DivError::Overflow) => Self::zero_result(),
+            Err($crate::int::DivError::Zero) => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
 
       /// Checked remainder modulo a modulus: the remainder of [`reduce_mod`](Self::reduce_mod), or
       /// `None` if `modulus` is zero.
       fn checked_reduce_mod(&self, modulus: &Self) -> Option<Self>
-        = prim div_rem_euclid_bits(self, modulus; Self::BITS) as division {
+        = prim storage remainder_bits(self, modulus; Self::BITS,
+            $crate::int::DivMode::Euclid) as division {
           match division {
-            Some((_, remainder, _)) => Some(Self::of(remainder)),
-            None => None,
+            Ok(value) => Some(division_value!($args, value)),
+            Err($crate::int::DivError::Overflow) => Some(Self::zero_result()),
+            Err($crate::int::DivError::Zero) => None,
           }
         }
 
@@ -111,9 +137,15 @@ macro_rules! modular_table {
       /// Panics if `modulus` is zero, in every build, with the message of the native remainder.
       #[track_caller]
       fn add_mod(&self, rhs: &Self, modulus: &Self) -> Self
+        => storage {
+          match self.repr.add_mod(&rhs.repr, &modulus.repr, Token::with_heap(Self::HEAP)) {
+            Some(sum) => Self::wrap(sum),
+            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+          }
+        }
         = prim add_mod(self, rhs, modulus) as sum {
           match sum {
-            Some(sum) => Self::of(sum),
+            Some(sum) => Self::of(&sum),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -121,9 +153,12 @@ macro_rules! modular_table {
       /// Checked modular addition: the sum of [`add_mod`](Self::add_mod), or `None` if `modulus`
       /// is zero.
       fn checked_add_mod(&self, rhs: &Self, modulus: &Self) -> Option<Self>
+        => storage {
+          self.repr.add_mod(&rhs.repr, &modulus.repr, Token::with_heap(Self::HEAP)).map(Self::wrap)
+        }
         = prim add_mod(self, rhs, modulus) as sum {
           match sum {
-            Some(sum) => Some(Self::of(sum)),
+            Some(sum) => Some(Self::of(&sum)),
             None => None,
           }
         }
@@ -137,9 +172,15 @@ macro_rules! modular_table {
       /// Panics if `modulus` is zero, in every build, with the message of the native remainder.
       #[track_caller]
       fn sub_mod(&self, rhs: &Self, modulus: &Self) -> Self
+        => storage {
+          match self.repr.sub_mod(&rhs.repr, &modulus.repr, Token::with_heap(Self::HEAP)) {
+            Some(difference) => Self::wrap(difference),
+            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+          }
+        }
         = prim sub_mod(self, rhs, modulus) as difference {
           match difference {
-            Some(difference) => Self::of(difference),
+            Some(difference) => Self::of(&difference),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -147,9 +188,12 @@ macro_rules! modular_table {
       /// Checked modular subtraction: the difference of [`sub_mod`](Self::sub_mod), or `None` if
       /// `modulus` is zero.
       fn checked_sub_mod(&self, rhs: &Self, modulus: &Self) -> Option<Self>
+        => storage {
+          self.repr.sub_mod(&rhs.repr, &modulus.repr, Token::with_heap(Self::HEAP)).map(Self::wrap)
+        }
         = prim sub_mod(self, rhs, modulus) as difference {
           match difference {
-            Some(difference) => Some(Self::of(difference)),
+            Some(difference) => Some(Self::of(&difference)),
             None => None,
           }
         }
@@ -162,9 +206,15 @@ macro_rules! modular_table {
       /// Panics if `modulus` is zero, in every build, with the message of the native remainder.
       #[track_caller]
       fn neg_mod(&self, modulus: &Self) -> Self
+        => storage {
+          match self.repr.neg_mod(&modulus.repr, Token::with_heap(Self::HEAP)) {
+            Some(negation) => Self::wrap(negation),
+            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+          }
+        }
         = prim neg_mod(self, modulus) as negation {
           match negation {
-            Some(negation) => Self::of(negation),
+            Some(negation) => Self::of(&negation),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -172,9 +222,12 @@ macro_rules! modular_table {
       /// Checked modular negation: the negation of [`neg_mod`](Self::neg_mod), or `None` if
       /// `modulus` is zero.
       fn checked_neg_mod(&self, modulus: &Self) -> Option<Self>
+        => storage {
+          self.repr.neg_mod(&modulus.repr, Token::with_heap(Self::HEAP)).map(Self::wrap)
+        }
         = prim neg_mod(self, modulus) as negation {
           match negation {
-            Some(negation) => Some(Self::of(negation)),
+            Some(negation) => Some(Self::of(&negation)),
             None => None,
           }
         }
@@ -188,9 +241,15 @@ macro_rules! modular_table {
       /// Panics if `modulus` is zero, in every build, with the message of the native remainder.
       #[track_caller]
       fn mul_mod(&self, rhs: &Self, modulus: &Self) -> Self
+        => storage {
+          match self.repr.mul_mod(&rhs.repr, &modulus.repr, Token::with_heap(Self::HEAP)) {
+            Some(product) => Self::wrap(product),
+            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+          }
+        }
         = prim mul_mod(self, rhs, modulus) as product {
           match product {
-            Some(product) => Self::of(product),
+            Some(product) => Self::of(&product),
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
         }
@@ -198,9 +257,12 @@ macro_rules! modular_table {
       /// Checked modular multiplication: the product of [`mul_mod`](Self::mul_mod), or `None` if
       /// `modulus` is zero.
       fn checked_mul_mod(&self, rhs: &Self, modulus: &Self) -> Option<Self>
+        => storage {
+          self.repr.mul_mod(&rhs.repr, &modulus.repr, Token::with_heap(Self::HEAP)).map(Self::wrap)
+        }
         = prim mul_mod(self, rhs, modulus) as product {
           match product {
-            Some(product) => Some(Self::of(product)),
+            Some(product) => Some(Self::of(&product)),
             None => None,
           }
         }
@@ -218,9 +280,16 @@ macro_rules! modular_table {
       /// on a zero divisor.
       #[track_caller]
       fn inv_mod(&self, modulus: &Self) -> Option<Self>
+        => storage {
+          match self.repr.inv_mod(&modulus.repr, Token::with_heap(Self::HEAP)) {
+            Some(Some(inverse)) => Some(Self::wrap(inverse)),
+            Some(None) => None,
+            None => $crate::integer::arithmetic::domain::rem_by_zero(),
+          }
+        }
         = prim inv_mod(self, modulus) as inverse {
           match inverse {
-            Some(Some(inverse)) => Some(Self::of(inverse)),
+            Some(Some(inverse)) => Some(Self::of(&inverse)),
             Some(None) => None,
             None => $crate::integer::arithmetic::domain::rem_by_zero(),
           }
@@ -229,9 +298,15 @@ macro_rules! modular_table {
       /// Checked modular inverse: the inverse of [`inv_mod`](Self::inv_mod), or `None` if
       /// `modulus` is zero or `self` has no inverse modulo `|modulus|`.
       fn checked_inv_mod(&self, modulus: &Self) -> Option<Self>
+        => storage {
+          match self.repr.inv_mod(&modulus.repr, Token::with_heap(Self::HEAP)) {
+            Some(Some(inverse)) => Some(Self::wrap(inverse)),
+            _ => None,
+          }
+        }
         = prim inv_mod(self, modulus) as inverse {
           match inverse {
-            Some(Some(inverse)) => Some(Self::of(inverse)),
+            Some(Some(inverse)) => Some(Self::of(&inverse)),
             _ => None,
           }
         }

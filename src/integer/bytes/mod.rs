@@ -503,6 +503,15 @@ macro_rules! byte_methods {
       byte_methods!(@lower $args byte_at(self, index))
     }
 
+    /// The 64-bit word of the value at `index`, its bits from `64 * index` to `64 * index + 63`.
+    /// Bits at `Bits` and above are zero for an unsigned integer and copies of the sign for a
+    /// signed one, beyond the last word too, so `index` has no limit.
+    #[must_use]
+    #[inline]
+    pub const fn word(&self, index: usize) -> u64 {
+      byte_methods!(@own $args word(self, index))
+    }
+
     /// The value with its [`BYTES`](Self::BYTES) bytes in reverse order, at a width of whole
     /// bytes, read again in two's complement for `Int`, as the native `swap_bytes` reverses the
     /// bytes of its width. Reversing them twice gives the value back.
@@ -577,12 +586,13 @@ macro_rules! byte_methods {
 /// and `u8` to `u128` and `i8` to `i128`.
 ///
 /// [`BYTES`](Self::BYTES) and the methods are the inherent items of the same names on [`Uint`] and
-/// [`Int`], which a concrete type reaches without this trait, also in constant contexts: the byte
-/// at an index, the copies of the bytes to a buffer, and the conversions from a slice of any
-/// length, checked, wrapping, overflowing, saturating and strict, which read it unsigned for `Uint`
-/// and in two's complement for `Int`. The trait needs neither `Copy` nor a constant of a value, and
-/// every storage implements it, so the bound `B: BitWidth` provides it on `Uint<B>` and `Int<B>`;
-/// generic code calls the methods with the trait in scope.
+/// [`Int`], which a concrete inline type reaches without this trait, also in constant contexts.
+/// [`byte`](Self::byte) requires an index below `BYTES`. [`word`](Self::word) accepts any
+/// index and extends the value with zeros for `Uint` or copies of the sign bit for `Int`.
+/// Other methods copy bytes to a buffer or convert from a slice of any length. The checked,
+/// wrapping, overflowing, saturating and strict conversions read the slice unsigned for `Uint`
+/// and in two's complement for `Int`. Every storage implements the trait, so `B: BitWidth`
+/// provides it on `Uint<B>` and `Int<B>`. Generic code calls the methods with the trait in scope.
 ///
 /// ```
 /// use karat::{Int, Uint, i7, traits::IntegerBytes, typenum::U200};
@@ -619,6 +629,12 @@ pub trait IntegerBytes: Sealed + Sized {
   #[must_use]
   #[track_caller]
   fn byte(&self, index: usize) -> u8;
+
+  /// The 64-bit word of the value at `index`, its bits from `64 * index` to `64 * index + 63`.
+  /// Bits at `Bits` and above are zero for an unsigned integer and copies of the sign for a signed
+  /// one, beyond the last word too, so `index` has no limit.
+  #[must_use]
+  fn word(&self, index: usize) -> u64;
 
   /// Writes the bytes of the value, least significant first, to the start of `buf`, and returns
   /// their number, `BYTES`; the rest of `buf` is unchanged.
@@ -913,6 +929,11 @@ macro_rules! byte_traits {
       }
 
       #[inline]
+      fn word(&self, index: usize) -> u64 {
+        self.repr.word(index, Token::new())
+      }
+
+      #[inline]
       #[track_caller]
       fn copy_le_bytes_to(&self, buf: &mut [u8]) -> usize {
         match IntegerBytes::checked_copy_le_bytes_to(self, buf) {
@@ -1193,19 +1214,23 @@ macro_rules! byte_traits {
       fn from_be(mut x: Self) -> Self {
         if cfg!(target_endian = "big") {
           x
-        } else {
-          let swapped = x.repr.inline(Token::new()).swap_bytes_bits(B::U32, Token::new());
-          x.repr.set_inline(swapped, Token::new());
+        } else if let Some(acc) = x.repr.inline_mut(Token::new()) {
+          acc.swap_bytes_assign_bits(B::U32, Token::new());
           x
+        } else {
+          IntegerByteOrder::swap_bytes(&x)
         }
       }
 
       #[inline]
       fn from_le(mut x: Self) -> Self {
         if cfg!(target_endian = "big") {
-          let swapped = x.repr.inline(Token::new()).swap_bytes_bits(B::U32, Token::new());
-          x.repr.set_inline(swapped, Token::new());
-          x
+          if let Some(acc) = x.repr.inline_mut(Token::new()) {
+            acc.swap_bytes_assign_bits(B::U32, Token::new());
+            x
+          } else {
+            IntegerByteOrder::swap_bytes(&x)
+          }
         } else {
           x
         }

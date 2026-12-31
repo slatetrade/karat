@@ -8,8 +8,8 @@
 //! value in two's complement, `CastSource`, and a target builds a value from such words,
 //! `CheckedTarget` and `BoundedTarget`: [`Uint`] and [`Int`] through the sealed `word` and
 //! `from_words` of their storage, the non-zero integers through those of the storage of their
-//! integer, which `with_nonzero` lends, and of its inline storage, which holds the words until
-//! they are known not to make zero, before a storage is built, and the native integers
+//! integer, which `with_nonzero` lends, testing the retained target bits for zero before building
+//! the storage in place, and the native integers
 //! and their `NonZero` through `u128` and `i128`. A non-zero integer is a checked target, which
 //! takes no value of zero, and not a bounded one, as a wrapped or saturated value may be zero. A
 //! value is in the range of a target when it is not negative or the target is signed, and its bits
@@ -81,6 +81,31 @@ mod sealed {
     /// return `None` checks in every build and panics there.
     #[track_caller]
     fn assume_from_words(word: impl Fn(usize) -> u64) -> Self;
+
+    /// Like [`from_words`](Self::from_words), when every 64-bit word from `count` up is zero
+    /// (`!fill_ones`) or `u64::MAX` (`fill_ones`).
+    #[inline]
+    fn from_words_filled(
+      word: impl Fn(usize) -> u64,
+      count: usize,
+      fill_ones: bool,
+    ) -> Option<Self> {
+      let fill = if fill_ones { u64::MAX } else { 0 };
+      Self::from_words(|index| if index < count { word(index) } else { fill })
+    }
+
+    /// Like [`assume_from_words`](Self::assume_from_words), when every 64-bit word from `count`
+    /// up is zero (`!fill_ones`) or `u64::MAX` (`fill_ones`).
+    #[inline]
+    #[track_caller]
+    fn assume_from_words_filled(
+      word: impl Fn(usize) -> u64,
+      count: usize,
+      fill_ones: bool,
+    ) -> Self {
+      let fill = if fill_ones { u64::MAX } else { 0 };
+      Self::assume_from_words(|index| if index < count { word(index) } else { fill })
+    }
   }
 
   /// What a wrapping or saturating cast builds: a [`CheckedTarget`] that takes every value modulo
@@ -89,6 +114,17 @@ mod sealed {
     /// The value whose 64-bit words in two's complement, least significant first, `word` gives,
     /// modulo `2^BITS`, read in two's complement for a signed type.
     fn wrap_words(word: impl Fn(usize) -> u64) -> Self;
+
+    /// The largest value of `Self` if `max`, and its smallest otherwise.
+    fn bound(max: bool) -> Self;
+
+    /// Like [`wrap_words`](Self::wrap_words), when every 64-bit word from `count` up is zero
+    /// (`!fill_ones`) or `u64::MAX` (`fill_ones`).
+    #[inline]
+    fn wrap_words_filled(word: impl Fn(usize) -> u64, count: usize, fill_ones: bool) -> Self {
+      let fill = if fill_ones { u64::MAX } else { 0 };
+      Self::wrap_words(|index| if index < count { word(index) } else { fill })
+    }
   }
 
   /// The most bits of a value of the type, `Bits`, and its sign, `B0` or `B1`, as `typenum` types:
@@ -412,6 +448,41 @@ const fn words(bits: u32) -> usize {
   bits.div_ceil(64) as usize
 }
 
+/// Returns `true` if every bit below `bits` in the 64-bit words given by `word` is zero.
+#[inline]
+fn words_are_zero(bits: u32, word: &impl Fn(usize) -> u64) -> bool {
+  let full = (bits / 64) as usize;
+  let tail = bits % 64;
+  for index in 0..full {
+    if word(index) != 0 {
+      return false;
+    }
+  }
+  tail == 0 || word(full) & ((1u64 << tail) - 1) == 0
+}
+
+/// Like [`words_are_zero`], when every 64-bit word from `count` up is zero (`!fill_ones`) or
+/// `u64::MAX` (`fill_ones`).
+#[inline]
+fn words_are_zero_filled(
+  bits: u32,
+  word: &impl Fn(usize) -> u64,
+  count: usize,
+  fill_ones: bool,
+) -> bool {
+  let full = (bits / 64) as usize;
+  let tail = bits % 64;
+  if fill_ones && (count < full || (count == full && tail != 0)) {
+    return false;
+  }
+  for index in 0..full.min(count) {
+    if word(index) != 0 {
+      return false;
+    }
+  }
+  tail == 0 || full >= count || word(full) & ((1u64 << tail) - 1) == 0
+}
+
 /// The word of every bit of `value` beyond its own words: copies of its sign, which only a negative
 /// value sets.
 #[inline]
@@ -452,7 +523,11 @@ fn in_range<S: CastSource, T: CheckedTarget>(source: &S) -> bool {
 #[inline]
 fn checked<S: CastSource, T: CheckedTarget>(source: &S) -> Option<T> {
   if in_range::<S, T>(source) {
-    T::from_words(|index| source.word(index))
+    T::from_words_filled(
+      |index| source.word(index),
+      words(S::BITS),
+      fill(source) != 0,
+    )
   } else {
     None
   }
@@ -461,7 +536,11 @@ fn checked<S: CastSource, T: CheckedTarget>(source: &S) -> Option<T> {
 /// The value of `source` modulo `2^Bits` of `T`, read in two's complement for a signed `T`.
 #[inline]
 fn wrapping<S: CastSource, T: BoundedTarget>(source: &S) -> T {
-  T::wrap_words(|index| source.word(index))
+  T::wrap_words_filled(
+    |index| source.word(index),
+    words(S::BITS),
+    fill(source) != 0,
+  )
 }
 
 /// The value of `source` in `T`, or the bound of the range of `T` that it passes: the smallest
@@ -479,10 +558,11 @@ fn saturating<S: CastSource, T: BoundedTarget>(source: &S) -> T {
 /// range of `T`, of the kind `NegOverflow` below it, which only a negative value is, and
 /// `PosOverflow` above it, and for zero into a non-zero `T`, of the kind `Zero`.
 pub(super) fn try_cast<S: CastSource, T: CheckedTarget>(source: S) -> Result<T, TryFromIntError> {
+  let sign = fill(&source) != 0;
   if in_range::<S, T>(&source) {
     // In the range, only zero has no value, in a non-zero `T`.
-    T::from_words(|index| source.word(index)).ok_or_else(convert::zero)
-  } else if fill(&source) != 0 {
+    T::from_words_filled(|index| source.word(index), words(S::BITS), sign).ok_or_else(convert::zero)
+  } else if sign {
     Err(convert::neg_overflow())
   } else {
     Err(convert::pos_overflow())
@@ -498,35 +578,10 @@ const fn strict_zero() -> ! {
   panic!("number would be zero for non-zero type")
 }
 
-/// The largest value of `T` if `max`, and its smallest otherwise, from the words of their bits,
-/// without a constant: `2^Bits - 1` and zero for an unsigned `T`, and for a signed one the bits
-/// below the sign bit and the bits from the sign bit up.
-pub(super) fn limit<T: BoundedTarget>(max: bool) -> T {
-  // The bits of the largest value, those below the sign bit or below the width.
-  let magnitude = if T::SIGNED {
-    T::BITS.saturating_sub(1)
-  } else {
-    T::BITS
-  };
-  T::wrap_words(|index| {
-    let ones = ones_below(magnitude, index);
-    match (max, T::SIGNED) {
-      (true, _) => ones,
-      (false, true) => !ones,
-      (false, false) => 0,
-    }
-  })
-}
-
-/// The word at `index` of `2^bits - 1`, whose bits below `bits` are set.
+/// The largest value of `T` if `max`, and its smallest otherwise, built directly in `T`'s storage.
 #[inline]
-pub(super) fn ones_below(bits: u32, index: usize) -> u64 {
-  // The index of the first bit of the word, which saturates far beyond every width.
-  let low = (index as u64).saturating_mul(64);
-  match u64::from(bits).saturating_sub(low) {
-    64.. => u64::MAX,
-    set => (1 << set) - 1,
-  }
+pub(super) fn limit<T: BoundedTarget>(max: bool) -> T {
+  T::bound(max)
 }
 
 impl<S: CastSource, T: CheckedTarget> CastPair<S> for T {}
@@ -566,7 +621,7 @@ impl<S: CastSource, T: CheckedTarget> CheckedCastFrom<S> for T {
   #[track_caller]
   fn strict_cast_from(value: S) -> Self {
     if in_range::<S, T>(&value) {
-      match T::from_words(|index| value.word(index)) {
+      match T::from_words_filled(|index| value.word(index), words(S::BITS), fill(&value) != 0) {
         Some(cast) => cast,
         // In the range, only zero has no value, in a non-zero `T`.
         None => strict_zero(),
@@ -585,7 +640,7 @@ impl<S: CastSource, T: CheckedTarget> CheckedCastFrom<S> for T {
       in_range::<S, T>(&value),
       "attempt to cast integer with overflow"
     );
-    T::assume_from_words(|index| value.word(index))
+    T::assume_from_words_filled(|index| value.word(index), words(S::BITS), fill(&value) != 0)
   }
 }
 
@@ -616,7 +671,7 @@ where
   fn widen_from(value: S) -> Self {
     // `T` holds every value of `S`, and a target of values that are not zero takes only such a
     // source, so the words always make a value.
-    match T::from_words(|index| value.word(index)) {
+    match T::from_words_filled(|index| value.word(index), words(S::BITS), fill(&value) != 0) {
       Some(widened) => widened,
       None => nonzero::zero(),
     }
@@ -733,12 +788,45 @@ macro_rules! integer_participants {
       fn assume_from_words(word: impl Fn(usize) -> u64) -> Self {
         Self::wrap_words(word)
       }
+
+      #[inline]
+      fn from_words_filled(
+        word: impl Fn(usize) -> u64,
+        count: usize,
+        fill_ones: bool,
+      ) -> Option<Self> {
+        Some(Self::wrap_words_filled(word, count, fill_ones))
+      }
+
+      #[inline]
+      #[track_caller]
+      fn assume_from_words_filled(
+        word: impl Fn(usize) -> u64,
+        count: usize,
+        fill_ones: bool,
+      ) -> Self {
+        Self::wrap_words_filled(word, count, fill_ones)
+      }
     }
 
     impl<B: FitsBits<R>, R: $repr> BoundedTarget for $integer<B, R> {
       #[inline]
       fn wrap_words(word: impl Fn(usize) -> u64) -> Self {
         Self::wrap(R::from_words(word, B::U32, Token::new()))
+      }
+
+      #[inline]
+      fn bound(max: bool) -> Self {
+        Self::wrap(R::bound_bits(B::U32, max, Token::new()))
+      }
+
+      #[inline]
+      fn wrap_words_filled(
+        word: impl Fn(usize) -> u64,
+        count: usize,
+        fill_ones: bool,
+      ) -> Self {
+        Self::wrap(R::from_words_filled(word, count, fill_ones, B::U32, Token::new()))
       }
     }
 
@@ -803,6 +891,11 @@ macro_rules! native_participants {
         // `as` keeps the low bits, which read in two's complement for a signed integer.
         width::u128_of_words(word, $native::BITS) as $native
       }
+
+      #[inline]
+      fn bound(max: bool) -> Self {
+        if max { $native::MAX } else { $native::MIN }
+      }
     }
   )+};
   (widths $($native:ident: $sign:ident, $bits:ident;)+) => {$(
@@ -864,8 +957,8 @@ impl MinWidth for isize {
 /// Implements the sealed traits of the casts for [`NonZeroUint`] and [`NonZeroInt`] over every
 /// storage of their storage traits, written `Name: Repr, Integer, Core, Sign, signed;`, through the
 /// sealed methods of the storage of their integer, `Core`: a source reads the words of the integer
-/// that `with_nonzero` lends, and a target computes the inline storage of the words with
-/// `from_words`, and builds its storage from it unless it is zero.
+/// that `with_nonzero` lends, and a target checks that the retained target bits are not all zero
+/// before building its storage directly with `from_words`.
 macro_rules! nonzero_participants {
   ($($name:ident: $repr:ident, $integer:ident, $core:ident, $sign:ident, $signed:literal;)+) => {$(
     impl<B: FitsBits<R::Integer>, R: $repr> CastSource for $name<B, R> {
@@ -888,12 +981,10 @@ macro_rules! nonzero_participants {
 
       #[inline]
       fn from_words(word: impl Fn(usize) -> u64) -> Option<Self> {
-        let integer =
-          <<R::Integer as $core>::Inline as $core>::from_words(word, B::U32, Token::new());
-        if integer.is_zero(Token::new()) {
+        if words_are_zero(B::U32, &word) {
           return None;
         }
-        let repr = <R::Integer as $core>::from_inline(integer, Token::new());
+        let repr = <R::Integer as $core>::from_words(word, B::U32, Token::new());
         Some(Self {
           value: $integer::wrap(repr.known_nonzero(Token::new())),
         })
@@ -903,6 +994,40 @@ macro_rules! nonzero_participants {
       #[track_caller]
       fn assume_from_words(word: impl Fn(usize) -> u64) -> Self {
         match Self::from_words(word) {
+          Some(value) => value,
+          None => nonzero::zero_cast_value(),
+        }
+      }
+
+      #[inline]
+      fn from_words_filled(
+        word: impl Fn(usize) -> u64,
+        count: usize,
+        fill_ones: bool,
+      ) -> Option<Self> {
+        if words_are_zero_filled(B::U32, &word, count, fill_ones) {
+          return None;
+        }
+        let repr = <R::Integer as $core>::from_words_filled(
+          word,
+          count,
+          fill_ones,
+          B::U32,
+          Token::new(),
+        );
+        Some(Self {
+          value: $integer::wrap(repr.known_nonzero(Token::new())),
+        })
+      }
+
+      #[inline]
+      #[track_caller]
+      fn assume_from_words_filled(
+        word: impl Fn(usize) -> u64,
+        count: usize,
+        fill_ones: bool,
+      ) -> Self {
+        match Self::from_words_filled(word, count, fill_ones) {
           Some(value) => value,
           None => nonzero::zero_cast_value(),
         }
