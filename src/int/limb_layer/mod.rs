@@ -8531,6 +8531,880 @@ macro_rules! limb_layer {
       request.dispatch(plan.kind)
     }
 
+    #[inline(always)]
+    pub(crate) fn division_into_at<
+      const N: usize,
+      const SIGNED: bool,
+      const ZEROED: bool,
+    >(
+      q: Option<&mut [Limb; N]>, r: Option<&mut [Limb; N]>,
+      lhs: &[Limb; N], rhs: &[Limb; N], plan: DivPlan, mode: DivMode, place: Work,
+    ) -> DivFlags {
+      let request = division_request::<N, SIGNED, ZEROED>(q, r, lhs, rhs, plan, mode);
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap()
+        && matches!(plan.kind, DivKind::Long)
+        && (const { spills(div_rem_arrays(N), N) }
+          || (request.q.is_none() && const { spills(division_arrays(N, true), N) }))
+      {
+        let need = request.need(THRESHOLDS);
+        if fits_allocation(need, isize::MAX as usize) {
+          let mut request = request;
+          let (exact, half, last) =
+            with_work(need, |work| request.long_in_raw(work, &THRESHOLDS));
+          return request.finish(exact, half, last);
+        }
+      }
+      #[cfg(not(any(feature = "std", feature = "alloc")))]
+      let _ = place;
+      request.dispatch(plan.kind)
+    }
+
+    /// A next multiple is lhs with its remainder removed, plus one
+    /// divisor only for equal signs and an inexact division. Compute on
+    /// magnitudes so even the most negative divisor is representable.
+    pub(crate) const fn finish_multiple<const N: usize, const SIGNED: bool>(
+      out: &mut [Limb; N], lhs: &[Limb; N], rhs: &[Limb; N],
+      bits: u32, plan: DivPlan, exact: bool,
+    ) -> bool {
+      if exact {
+        copy_limbs(out, lhs);
+        return false;
+      }
+      let a = div_view::<SIGNED>(lhs, plan.lhs);
+      let b = div_view::<SIGNED>(rhs, plan.rhs);
+      let carry = if a.is_negative() == b.is_negative() {
+        rsub_mag_assign(out.split_at_mut(b.len()).0, b);
+        add_mag_assign(out, a)
+      } else {
+        rsub_mag_assign(out.split_at_mut(a.len()).0, a);
+        false
+      };
+      finish_product::<N, SIGNED>(out, carry, a.is_negative(), bits, false)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn exact_long_need(ln: usize, dn: usize, carry: bool, t: Thresholds) -> usize {
+      let base = div_rem_need(ln, dn, carry, t);
+      if halves_for(ln, dn, t) {
+        (ln - dn + 1).saturating_add(base)
+      } else {
+        base
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn exact_long_bound(n: usize, t: Thresholds) -> usize {
+      n.saturating_add(div_rem_bound(n, t))
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    const fn exact_long_arrays(n: usize) -> usize {
+      1 + div_rem_arrays(n)
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    fn estimate_exact_digit<const SIGNED: bool>(
+      a: MagSlice<'_, SIGNED>,
+      b: MagSlice<'_, SIGNED>,
+    ) -> Option<Limb> {
+      let n = a.len();
+      let top = a.limb(n - 1);
+      let shift = top.leading_zeros();
+      let other = b.limb(n - 1);
+      if shift == other.leading_zeros() {
+        // Preflight excluded equality, so a quotient of 1 always leaves a remainder.
+        return None;
+      }
+      let mut digit =
+        top_bits(top, a.limb(n - 2), shift) / top_bits(other, b.limb(n - 2), shift);
+      if digit <= 1 {
+        return None;
+      }
+      let check = |d: Limb| -> (Limb, bool) {
+        let mut borrow: Limb = 0;
+        let mut any: Limb = 0;
+        let mut i = 0;
+        while i < n {
+          let (low, high) = $carrying_mul_add(d, b.limb(i), borrow, !a.limb(i));
+          any |= !low;
+          borrow = high;
+          i += 1;
+        }
+        (borrow, any == 0)
+      };
+      let (borrow, exact) = check(digit);
+      if borrow == 0 {
+        if exact { Some(digit) } else { None }
+      } else {
+        digit -= 1;
+        let (borrow, exact) = check(digit);
+        debug_assert!(borrow == 0);
+        if exact { Some(digit) } else { None }
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    fn exact_word_single<const N: usize, const SIGNED: bool, R>(
+      a: MagSlice<'_, SIGNED>,
+      d: Limb,
+      negative: bool,
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
+    ) -> Option<R> {
+      let mut buf = [0; N];
+      let q = buf.split_at_mut(a.len()).0;
+      let (rem, _) = divide_word::<SIGNED, true, false, true>(q, a, d);
+      if rem == 0 {
+        Some(publish(q, 0, negative))
+      } else {
+        None
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    struct ExactLongRegion;
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    impl<const N: usize> Region<N> for ExactLongRegion {
+      const ARRAYS: usize = exact_long_arrays(N);
+      const BOUND: usize = exact_long_bound(N, THRESHOLDS);
+      const HAS_PLAIN: bool = true;
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    fn exact_long_in<const N: usize, const SIGNED: bool, R>(
+      a: MagSlice<'_, SIGNED>,
+      b: MagSlice<'_, SIGNED>,
+      work: &mut [Limb],
+      t: Thresholds,
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
+    ) -> Option<R> {
+      let (ln, dn) = (a.len(), b.len());
+      let halves = if const { N < 2 * THRESHOLDS.division_halves }
+        && t.division_halves >= THRESHOLDS.division_halves
+      {
+        false
+      } else {
+        halves_for(ln, dn, t)
+      };
+      let qn = ln - dn + 1;
+      let (q_buf, div_work) = work.split_at_mut(if halves { qn } else { 0 });
+      let (np, rest) = div_work.split_at_mut(ln + 1);
+      let (dp, scratch) = rest.split_at_mut(dn);
+      let shift = b.limb(dn - 1).leading_zeros();
+      let lost = b.shift_left_into(dp, shift);
+      debug_assert!(lost == 0);
+      let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
+      np[ln] = top;
+      let nn = ln + (top != 0) as usize;
+      let np = np.split_at_mut(nn).0;
+      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+      if halves {
+        let q_low_len = nn - dn;
+        let high = divide_by_halves(q_buf.split_at_mut(q_low_len).0, np, dp, v, scratch, t);
+        if zero_limbs(np.split_at(dn).0) != dn {
+          return None;
+        }
+        if q_low_len < qn {
+          q_buf[q_low_len] = high;
+        } else {
+          debug_assert!(high == 0);
+        }
+        Some(publish(q_buf, 0, a.is_negative() != b.is_negative()))
+      } else {
+        let high = divide_schoolbook(np, dp, v);
+        if zero_limbs(np.split_at(dn).0) != dn {
+          return None;
+        }
+        Some(publish(
+          np.split_at(dn).1,
+          high,
+          a.is_negative() != b.is_negative(),
+        ))
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline(never)]
+    fn exact_long_single<const N: usize, const SIGNED: bool, R>(
+      a: MagSlice<'_, SIGNED>,
+      b: MagSlice<'_, SIGNED>,
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
+    ) -> Option<R> {
+      let (ln, dn) = (a.len(), b.len());
+      let mut numerator = [0; N];
+      let mut divisor = [0; N];
+      let np = numerator.split_at_mut(ln).0;
+      let dp = divisor.split_at_mut(dn).0;
+      let shift = b.limb(dn - 1).leading_zeros();
+      let lost = b.shift_left_into(dp, shift);
+      debug_assert!(lost == 0);
+      let top = a.shift_left_into(np, shift);
+      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+      let high = if top != 0 {
+        let digit = divide_top_window(np, top, dp, v);
+        let carry = divide_schoolbook(np, dp, v);
+        debug_assert!(carry == 0);
+        digit
+      } else {
+        divide_schoolbook(np, dp, v)
+      };
+      if zero_limbs(np.split_at(dn).0) != dn {
+        return None;
+      }
+      Some(publish(
+        np.split_at(dn).1,
+        high,
+        a.is_negative() != b.is_negative(),
+      ))
+    }
+
+    /// Computes an exact quotient for `DivKind::{Word, Estimate, Long}` inside working space,
+    /// lending the quotient magnitude region to `publish` only when the remainder is zero.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    fn exact_word_in<const SIGNED: bool, R>(
+      a: MagSlice<'_, SIGNED>,
+      d: Limb,
+      negative: bool,
+      qn: usize,
+      work: &mut [Limb],
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
+    ) -> Option<R> {
+      let q = work.split_at_mut(qn).0;
+      let (rem, _) = divide_word::<SIGNED, true, false, true>(q, a, d);
+      if rem == 0 {
+        Some(publish(q, 0, negative))
+      } else {
+        None
+      }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    pub(crate) fn exact_division_at_with<const N: usize, const SIGNED: bool, R>(
+      lhs: &[Limb; N],
+      rhs: &[Limb; N],
+      plan: DivPlan,
+      place: Work,
+      publish: impl FnOnce(&[Limb], Limb, bool) -> R,
+    ) -> Option<R> {
+      let a = div_view::<SIGNED>(lhs, plan.lhs);
+      let b = div_view::<SIGNED>(rhs, plan.rhs);
+      let negative = a.is_negative() != b.is_negative();
+      match plan.kind {
+        DivKind::Word => {
+          let d = b.limb(0);
+          if a.len() == 1 {
+            let x = a.limb(0);
+            if x % d != 0 {
+              return None;
+            }
+            let q0 = x / d;
+            return Some(publish(&[q0], 0, negative));
+          }
+          let qn = a.len();
+          match with_region::<N, SingleArrayRegion, _, _, _>(
+            place,
+            publish,
+            |_, _| qn,
+            PlainBody(|work: &mut [Limb], _, _, publish| {
+              exact_word_in::<SIGNED, R>(a, d, negative, qn, work, publish)
+            }),
+          ) {
+            Ok(out) => out,
+            Err(publish) => exact_word_single::<N, SIGNED, R>(a, d, negative, publish),
+          }
+        }
+        DivKind::Estimate => {
+          let digit = estimate_exact_digit::<SIGNED>(a, b)?;
+          Some(publish(&[digit], 0, negative))
+        }
+        DivKind::Long => {
+          let (ln, dn) = (a.len(), b.len());
+          let shift = b.limb(dn - 1).leading_zeros();
+          let carry = shift != 0 && (a.limb(ln - 1) >> (Limb::BITS - shift)) != 0;
+          match with_region::<N, ExactLongRegion, _, _, _>(
+            place,
+            publish,
+            |t, _| exact_long_need(ln, dn, carry, t),
+            PlainBody(|work: &mut [Limb], t, _, publish| {
+              exact_long_in::<N, SIGNED, R>(a, b, work, t, publish)
+            }),
+          ) {
+            Ok(out) => out,
+            Err(publish) => exact_long_single::<N, SIGNED, R>(a, b, publish),
+          }
+        }
+        _ => unreachable!(),
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(always)]
+    const fn mag_at<const SIGNED: bool>(
+      word: Limb,
+      index: usize,
+      negative: bool,
+      first_nz: usize,
+    ) -> Limb {
+      if !SIGNED || !negative {
+        word
+      } else if index < first_nz {
+        0
+      } else if index == first_nz {
+        word.wrapping_neg()
+      } else {
+        !word
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    const fn divide_word_in_place<const N: usize, const SIGNED: bool>(
+      acc: &mut [Limb; N],
+      op: $crate::int::DivOperand,
+      divisor: Limb,
+    ) {
+      let (len, neg, first_nz) = (op.len, op.negative, op.first);
+      clear(acc.split_at_mut(len).1);
+      if len < RECIPROCAL_LIMBS {
+        let mut rem = 0;
+        let mut i = len;
+        if i != 0 {
+          i -= 1;
+          let top = mag_at::<SIGNED>(acc[i], i, neg, first_nz);
+          acc[i] = top / divisor;
+          rem = top % divisor;
+        }
+        while i != 0 {
+          i -= 1;
+          let word = mag_at::<SIGNED>(acc[i], i, neg, first_nz);
+          let (digit, next) = $div_rem_wide(rem, word, divisor);
+          acc[i] = digit;
+          rem = next;
+        }
+        return;
+      }
+      let shift = divisor.leading_zeros();
+      let d = divisor << shift;
+      let v = $reciprocal(d);
+      if shift == 0 {
+        let mut rem = 0;
+        let mut i = len;
+        while i != 0 {
+          i -= 1;
+          let limb = mag_at::<SIGNED>(acc[i], i, neg, first_nz);
+          let (digit, next) = if rem == 0 {
+            ((limb >= d) as Limb, if limb >= d { limb - d } else { limb })
+          } else {
+            div_2by1(rem, limb, d, v)
+          };
+          acc[i] = digit;
+          rem = next;
+        }
+        return;
+      }
+      let right = Limb::BITS - shift;
+      let mut prev = mag_at::<SIGNED>(acc[len - 1], len - 1, neg, first_nz);
+      let mut rem = prev >> right;
+      let mut i = len - 1;
+      while i != 0 {
+        let next_word = mag_at::<SIGNED>(acc[i - 1], i - 1, neg, first_nz);
+        let limb = (prev << shift) | (next_word >> right);
+        let (digit, next) = div_2by1(rem, limb, d, v);
+        acc[i] = digit;
+        rem = next;
+        prev = next_word;
+        i -= 1;
+      }
+      let (digit, _) = div_2by1(rem, prev << shift, d, v);
+      acc[0] = digit;
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    fn div_rem_long_assign_in<
+      const N: usize,
+      const SIGNED: bool,
+      const REM: bool,
+      const REVERSED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      plan: DivPlan,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) {
+      let (ln, dn) = (plan.lhs.len, plan.rhs.len);
+      let halves = if const { N < 2 * THRESHOLDS.division_halves }
+        && t.division_halves >= THRESHOLDS.division_halves
+      {
+        false
+      } else {
+        halves_for(ln, dn, t)
+      };
+      let qn = ln - dn + 1;
+      let (q_low, high, shift) = {
+        let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+        let a = div_view::<SIGNED>(lhs, plan.lhs);
+        let b = div_view::<SIGNED>(rhs, plan.rhs);
+        let (q_buf, div_work) = work.split_at_mut(if !REM && halves { qn } else { 0 });
+        let (np, rest) = div_work.split_at_mut(ln + 1);
+        let (dp, scratch) = rest.split_at_mut(dn);
+        let shift = b.limb(dn - 1).leading_zeros();
+        let lost = b.shift_left_into(dp, shift);
+        debug_assert!(lost == 0);
+        let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
+        np[ln] = top;
+        let nn = ln + (top != 0) as usize;
+        let np = np.split_at_mut(nn).0;
+        let q_low = nn - dn;
+        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+        let high = if halves {
+          if REM {
+            let (digits, rest) = scratch.split_at_mut(q_low);
+            divide_by_halves(digits, np, dp, v, rest, t)
+          } else {
+            divide_by_halves(q_buf.split_at_mut(q_low).0, np, dp, v, scratch, t)
+          }
+        } else {
+          divide_schoolbook(np, dp, v)
+        };
+        (q_low, high, shift)
+      };
+      let (q_buf, div_work) = work.split_at(if !REM && halves { qn } else { 0 });
+      if REM {
+        right_shift_run(acc.split_at_mut(dn).0, div_work.split_at(dn).0, 0, shift);
+        clear(acc.split_at_mut(dn).1);
+        if SIGNED && plan.lhs.negative {
+          negate_in_place(acc);
+        }
+      } else {
+        let q_src = if halves {
+          q_buf.split_at(q_low).0
+        } else {
+          part(div_work, dn, q_low)
+        };
+        debug_assert!(q_low < N, "long division divisor has at least two limbs");
+        copy_limbs(acc.split_at_mut(q_low).0, q_src);
+        acc[q_low] = high;
+        clear(acc.split_at_mut(q_low + 1).1);
+        if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+          negate_in_place(acc);
+        }
+      }
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline(never)]
+    fn div_rem_long_assign_single<
+      const N: usize,
+      const SIGNED: bool,
+      const REM: bool,
+      const REVERSED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      plan: DivPlan,
+    ) {
+      let (ln, dn) = (plan.lhs.len, plan.rhs.len);
+      let mut numerator = [0; N];
+      let mut divisor = [0; N];
+      let (high, shift) = {
+        let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+        let a = div_view::<SIGNED>(lhs, plan.lhs);
+        let b = div_view::<SIGNED>(rhs, plan.rhs);
+        let np = numerator.split_at_mut(ln).0;
+        let dp = divisor.split_at_mut(dn).0;
+        let shift = b.limb(dn - 1).leading_zeros();
+        let lost = b.shift_left_into(dp, shift);
+        debug_assert!(lost == 0);
+        let top = a.shift_left_into(np, shift);
+        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+        let high = if top != 0 {
+          let digit = divide_top_window(np, top, dp, v);
+          let carry = divide_schoolbook(np, dp, v);
+          debug_assert!(carry == 0);
+          digit
+        } else {
+          divide_schoolbook(np, dp, v)
+        };
+        (high, shift)
+      };
+      if REM {
+        right_shift_run(acc.split_at_mut(dn).0, numerator.split_at(dn).0, 0, shift);
+        clear(acc.split_at_mut(dn).1);
+        if SIGNED && plan.lhs.negative {
+          negate_in_place(acc);
+        }
+      } else {
+        let qn = ln - dn;
+        copy_limbs(acc.split_at_mut(qn).0, part(&numerator, dn, qn));
+        acc[qn] = high;
+        clear(acc.split_at_mut(qn + 1).1);
+        if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+          negate_in_place(acc);
+        }
+      }
+    }
+
+    /// Computes truncating quotient (`!REM`) or remainder (`REM`) into `acc` in place, where
+    /// `REVERSED` selects `other op acc` instead of `acc op other`. All domain checks run before
+    /// any write or allocation.
+    #[inline]
+    #[track_caller]
+    pub(crate) fn div_rem_assign_at<
+      const N: usize,
+      const SIGNED: bool,
+      const REM: bool,
+      const REVERSED: bool,
+    >(
+      acc: &mut [Limb; N],
+      other: &[Limb; N],
+      bits: u32,
+      mode: $crate::int::AssignMode,
+      place: Work,
+    ) {
+      if uses_small_division::<N>(place) {
+        let mut out = [0; N];
+        let mut unused = [0; N];
+        let res = {
+          let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+          if REM {
+            small_into::<N, SIGNED, false, true>(
+              &mut unused,
+              &mut out,
+              lhs,
+              rhs,
+              bits,
+              DivMode::Truncate,
+            )
+          } else {
+            small_into::<N, SIGNED, true, false>(
+              &mut out,
+              &mut unused,
+              lhs,
+              rhs,
+              bits,
+              DivMode::Truncate,
+            )
+          }
+        };
+        match res {
+          Ok(_) => *acc = out,
+          Err(DivError::Zero) => {
+            if REM {
+              $crate::integer::arithmetic::domain::rem_by_zero();
+            } else {
+              $crate::integer::arithmetic::domain::div_by_zero();
+            }
+          }
+          Err(DivError::Overflow) => match mode {
+            $crate::int::AssignMode::Forward => {
+              if REM {
+                $crate::integer::arithmetic::overflow::rem();
+              } else {
+                $crate::integer::arithmetic::overflow::div();
+              }
+            }
+            $crate::int::AssignMode::Wrapping => {
+              if REM {
+                clear(acc);
+              } else if REVERSED {
+                copy_limbs(acc, other);
+              }
+            }
+            $crate::int::AssignMode::Saturating => {
+              if REM {
+                clear(acc);
+              } else {
+                bound_into(acc, bits, SIGNED, true);
+              }
+            }
+          },
+        }
+        return;
+      }
+      let plan = {
+        let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+        match division_plan::<N, SIGNED>(lhs, rhs, bits) {
+          Ok(plan) => plan,
+          Err(DivError::Zero) => {
+            if REM {
+              $crate::integer::arithmetic::domain::rem_by_zero();
+            } else {
+              $crate::integer::arithmetic::domain::div_by_zero();
+            }
+          }
+          Err(DivError::Overflow) => match mode {
+            $crate::int::AssignMode::Forward => {
+              if REM {
+                $crate::integer::arithmetic::overflow::rem();
+              } else {
+                $crate::integer::arithmetic::overflow::div();
+              }
+            }
+            $crate::int::AssignMode::Wrapping => {
+              if REM {
+                clear(acc);
+              } else if REVERSED {
+                copy_limbs(acc, other);
+              }
+              return;
+            }
+            $crate::int::AssignMode::Saturating => {
+              if REM {
+                clear(acc);
+              } else {
+                bound_into(acc, bits, SIGNED, true);
+              }
+              return;
+            }
+          },
+        }
+      };
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      if place.is_heap()
+        && const {
+          N.saturating_mul(LIMB_BYTES) > 64 || N.saturating_mul(LIMB_BYTES) > BOX_INLINE_BYTES
+        }
+      {
+        match plan.kind {
+          DivKind::Below => {
+            if !REM {
+              clear(acc);
+            } else if REVERSED {
+              copy_limbs(acc, other);
+            }
+          }
+          DivKind::Equal => {
+            clear(acc);
+            if !REM && N > 0 {
+              acc[0] = 1;
+              if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+                negate_in_place(acc);
+              }
+            }
+          }
+          DivKind::Unit => {
+            if REM {
+              clear(acc);
+            } else {
+              if REVERSED {
+                copy_limbs(acc, other);
+              }
+              if SIGNED && plan.rhs.negative {
+                negate_in_place(acc);
+              }
+            }
+          }
+          DivKind::Word => {
+            if REM {
+              let rem = {
+                let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+                let a = div_view::<SIGNED>(lhs, plan.lhs);
+                let d = div_view::<SIGNED>(rhs, plan.rhs).limb(0);
+                remainder_by_limb::<SIGNED>(a, d)
+              };
+              clear(acc);
+              if N > 0 {
+                acc[0] = rem;
+                if SIGNED && plan.lhs.negative && rem != 0 {
+                  negate_in_place(acc);
+                }
+              }
+            } else if REVERSED {
+              let d = div_view::<SIGNED>(acc, plan.rhs).limb(0);
+              let a = div_view::<SIGNED>(other, plan.lhs);
+              let _ = divide_word::<SIGNED, true, false, false>(acc, a, d);
+              if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+                negate_in_place(acc);
+              }
+            } else {
+              let d = div_view::<SIGNED>(other, plan.rhs).limb(0);
+              divide_word_in_place::<N, SIGNED>(acc, plan.lhs, d);
+              if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+                negate_in_place(acc);
+              }
+            }
+          }
+          DivKind::Estimate => {
+            let digit = {
+              let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+              let a = div_view::<SIGNED>(lhs, plan.lhs);
+              let b = div_view::<SIGNED>(rhs, plan.rhs);
+              let n = a.len();
+              let top = a.limb(n - 1);
+              let shift = top.leading_zeros();
+              let btop = b.limb(n - 1);
+              let mut digit = if shift == btop.leading_zeros() {
+                1
+              } else {
+                top_bits(top, a.limb(n - 2), shift) / top_bits(btop, b.limb(n - 2), shift)
+              };
+              if (!REM || REVERSED) && digit != 1 {
+                let mut borrow: Limb = 0;
+                let mut i = 0;
+                while i < n {
+                  let (low, high) = $carrying_mul_add(digit, b.limb(i), borrow, 0);
+                  let (_, under) = a.limb(i).overflowing_sub(low);
+                  borrow = high + under as Limb;
+                  i += 1;
+                }
+                if borrow != 0 {
+                  digit -= 1;
+                }
+              }
+              digit
+            };
+            if !REM {
+              clear(acc);
+              acc[0] = digit;
+              if SIGNED && (plan.lhs.negative != plan.rhs.negative) {
+                negate_in_place(acc);
+              }
+            } else {
+              let n = plan.lhs.len;
+              let mut i = 0;
+              if digit == 1 {
+                let mut bflag = false;
+                while i < n {
+                  let aw = if REVERSED { other[i] } else { acc[i] };
+                  let bw = if REVERSED { acc[i] } else { other[i] };
+                  let al = mag_at::<SIGNED>(aw, i, plan.lhs.negative, plan.lhs.first);
+                  let bl = mag_at::<SIGNED>(bw, i, plan.rhs.negative, plan.rhs.first);
+                  let (d, next) = add_sub_word::<true>(al, bl, bflag);
+                  acc[i] = d;
+                  bflag = next;
+                  i += 1;
+                }
+                debug_assert!(!bflag);
+              } else {
+                let mut borrow: Limb = 0;
+                while i < n {
+                  let aw = if REVERSED { other[i] } else { acc[i] };
+                  let bw = if REVERSED { acc[i] } else { other[i] };
+                  let al = mag_at::<SIGNED>(aw, i, plan.lhs.negative, plan.lhs.first);
+                  let bl = mag_at::<SIGNED>(bw, i, plan.rhs.negative, plan.rhs.first);
+                  let (low, high) = $carrying_mul_add(digit, bl, borrow, 0);
+                  let (diff, under) = al.overflowing_sub(low);
+                  acc[i] = diff;
+                  borrow = high + under as Limb;
+                  i += 1;
+                }
+                if borrow != 0 {
+                  debug_assert!(!REVERSED);
+                  let b = div_view::<SIGNED>(other, plan.rhs);
+                  let carry = add_mag_n(acc.split_at_mut(n).0, b);
+                  debug_assert!(carry, "the add-back cancels the borrow");
+                }
+              }
+              clear(acc.split_at_mut(n).1);
+              if SIGNED && plan.lhs.negative {
+                negate_in_place(acc);
+              }
+            }
+          }
+          DivKind::Long => {
+            let (ln, dn) = (plan.lhs.len, plan.rhs.len);
+            let carry = {
+              let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+              let a = div_view::<SIGNED>(lhs, plan.lhs);
+              let b = div_view::<SIGNED>(rhs, plan.rhs);
+              a.limb(ln - 1).leading_zeros() < b.limb(dn - 1).leading_zeros()
+            };
+            if let Err(acc) = with_region::<N, MultipleLongRegion, _, _, _>(
+              place,
+              acc,
+              |t, _| {
+                if REM {
+                  division_need(ln, dn, carry, true, t)
+                } else {
+                  exact_long_need(ln, dn, carry, t)
+                }
+              },
+              PlainBody(|work: &mut [Limb], t, _, acc| {
+                div_rem_long_assign_in::<N, SIGNED, REM, REVERSED>(acc, other, plan, work, t);
+              }),
+            ) {
+              div_rem_long_assign_single::<N, SIGNED, REM, REVERSED>(acc, other, plan);
+            }
+          }
+        }
+        return;
+      }
+      let mut out = [0; N];
+      {
+        let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
+        if REM {
+          division_into_at::<N, SIGNED, true>(
+            None,
+            Some(&mut out),
+            lhs,
+            rhs,
+            plan,
+            DivMode::Truncate,
+            place,
+          );
+        } else {
+          division_into_at::<N, SIGNED, true>(
+            Some(&mut out),
+            None,
+            lhs,
+            rhs,
+            plan,
+            DivMode::Truncate,
+            place,
+          );
+        }
+      }
+      *acc = out;
+    }
+
         }
         let even = c.steps & 1 == 0;
         let factors = match (swapped, even) {
