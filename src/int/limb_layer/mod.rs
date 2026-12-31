@@ -8335,50 +8335,32 @@ macro_rules! limb_layer {
       const fn long_in_raw(&mut self, work: &mut [Limb], t: &Thresholds) -> (bool, Ordering, Limb) {
         let (ln, dn) = (self.a.len(), self.b.len());
         debug_assert!(ln >= dn && dn >= 2 && work.len() >= self.need(*t));
-        let (np, rest) = work.split_at_mut(ln + 1);
-        let (dp, scratch) = rest.split_at_mut(dn);
-        let shift = self.b.limb(dn - 1).leading_zeros();
-        let lost = self.b.shift_left_into(dp, shift);
-        debug_assert!(lost == 0);
-        let top = self.a.shift_left_into(np.split_at_mut(ln).0, shift);
-        np[ln] = top;
-        let nn = ln + (top != 0) as usize;
-        let (np, _) = np.split_at_mut(nn);
-        let qn = nn - dn;
-        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-        let halves = if const { N < 2 * THRESHOLDS.division_halves }
-          && t.division_halves >= THRESHOLDS.division_halves
-        {
-          false
-        } else {
-          halves_for(ln, dn, *t)
+        let halves = takes_halves::<N>(ln, dn, *t);
+        let digits = match self.q {
+          Some(ref mut q) => Some(q.split_at_mut(N).0),
+          None => None,
         };
-        let high = if halves {
-          if let Some(ref mut q) = self.q {
-            divide_by_halves(q.split_at_mut(qn).0, np, dp, v, scratch, *t)
-          } else {
-            let (digits, rest) = scratch.split_at_mut(qn);
-            divide_by_halves(digits, np, dp, v, rest, *t)
-          }
-        } else {
-          divide_schoolbook(np, dp, v)
-        };
+        let div = divide_long_in(self.a, self.b, digits, halves, work, *t);
+        let qn = div.len - dn;
+        let (np, rest) = work.split_at(ln + 1);
+        let (dp, scratch) = rest.split_at(dn);
+        let np = np.split_at(div.len).0;
         if let Some(ref mut q) = self.q {
           if !halves {
             copy_limbs(q.split_at_mut(qn).0, np.split_at(dn).1);
           }
-          q[qn] = high;
+          q[qn] = div.high;
           if !ZEROED {
             clear(q.split_at_mut(qn + 1).1);
           }
         }
         let last = if self.q.is_none() {
           let low = if halves { scratch.split_at(qn).0 } else { np.split_at(dn).1 };
-          quotient_digit(low, high, self.mode)
+          quotient_digit(low, div.high, self.mode)
         } else {
           0
         };
-        self.normalized(np.split_at(dn).0, dp, shift, last)
+        self.normalized(np.split_at(dn).0, dp, div.shift, last)
       }
 
       #[cfg(test)]
@@ -8396,19 +8378,7 @@ macro_rules! limb_layer {
         let mut divisor = [0; N];
         let np = numerator.split_at_mut(ln).0;
         let dp = divisor.split_at_mut(dn).0;
-        let shift = self.b.limb(dn - 1).leading_zeros();
-        let lost = self.b.shift_left_into(dp, shift);
-        debug_assert!(lost == 0);
-        let top = self.a.shift_left_into(np, shift);
-        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-        let high = if top != 0 {
-          let digit = divide_top_window(np, top, dp, v);
-          let carry = divide_schoolbook(np, dp, v);
-          debug_assert!(carry == 0);
-          digit
-        } else {
-          divide_schoolbook(np, dp, v)
-        };
+        let (high, shift) = divide_long_single(np, dp, self.a, self.b);
         if let Some(ref mut q) = self.q {
           let qn = ln - dn;
           copy_limbs(q.split_at_mut(qn).0, np.split_at(dn).1);
@@ -8698,6 +8668,95 @@ macro_rules! limb_layer {
       const HAS_PLAIN: bool = true;
     }
 
+    /// Whether long division at width `N` takes `divide_by_halves` for `(ln, dn)`.
+    #[inline]
+    const fn takes_halves<const N: usize>(ln: usize, dn: usize, t: Thresholds) -> bool {
+      if const { N < 2 * THRESHOLDS.division_halves }
+        && t.division_halves >= THRESHOLDS.division_halves
+      {
+        false
+      } else {
+        halves_for(ln, dn, t)
+      }
+    }
+
+    /// Result of [`divide_long_in`]: shifted dividend length, top quotient limb, and normalization
+    /// shift.
+    struct LongDivision {
+      len: usize,
+      high: Limb,
+      shift: u32,
+    }
+
+    /// Normalizes `a` and `b` into `work`, takes the reciprocal, and divides by halves or rows.
+    ///
+    /// Layout of `work` on return:
+    /// - `work[..dn]`: normalized remainder;
+    /// - `work[dn..len]`: low quotient digits when `!halves`;
+    /// - `work[ln + 1..ln + 1 + dn]`: normalized divisor;
+    /// - `work[ln + 1 + dn..]`: scratch, starting with the low quotient digits when `halves` and
+    ///   `digits` is `None`.
+    #[inline]
+    const fn divide_long_in<const SIGNED: bool>(
+      a: MagSlice<'_, SIGNED>,
+      b: MagSlice<'_, SIGNED>,
+      digits: Option<&mut [Limb]>,
+      halves: bool,
+      work: &mut [Limb],
+      t: Thresholds,
+    ) -> LongDivision {
+      let (ln, dn) = (a.len(), b.len());
+      let (np, rest) = work.split_at_mut(ln + 1);
+      let (dp, scratch) = rest.split_at_mut(dn);
+      let shift = b.limb(dn - 1).leading_zeros();
+      let lost = b.shift_left_into(dp, shift);
+      debug_assert!(lost == 0);
+      let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
+      np[ln] = top;
+      let len = ln + (top != 0) as usize;
+      let (np, _) = np.split_at_mut(len);
+      let qn = len - dn;
+      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+      let high = if halves {
+        match digits {
+          Some(out) => divide_by_halves(out.split_at_mut(qn).0, np, dp, v, scratch, t),
+          None => {
+            let (out, rest) = scratch.split_at_mut(qn);
+            divide_by_halves(out, np, dp, v, rest, t)
+          }
+        }
+      } else {
+        divide_schoolbook(np, dp, v)
+      };
+      LongDivision { len, high, shift }
+    }
+
+    /// Normalizes `a` and `b` into separate buffers `np` and `dp` and divides by rows, returning
+    /// `(high, shift)`.
+    #[inline]
+    const fn divide_long_single<const SIGNED: bool>(
+      np: &mut [Limb],
+      dp: &mut [Limb],
+      a: MagSlice<'_, SIGNED>,
+      b: MagSlice<'_, SIGNED>,
+    ) -> (Limb, u32) {
+      let dn = b.len();
+      let shift = b.limb(dn - 1).leading_zeros();
+      let lost = b.shift_left_into(dp, shift);
+      debug_assert!(lost == 0);
+      let top = a.shift_left_into(np, shift);
+      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+      let high = if top != 0 {
+        let digit = divide_top_window(np, top, dp, v);
+        let carry = divide_schoolbook(np, dp, v);
+        debug_assert!(carry == 0);
+        digit
+      } else {
+        divide_schoolbook(np, dp, v)
+      };
+      (high, shift)
+    }
+
     #[cfg(any(
       feature = "std",
       feature = "alloc",
@@ -8711,45 +8770,27 @@ macro_rules! limb_layer {
       publish: impl FnOnce(&[Limb], Limb, bool) -> R,
     ) -> Option<R> {
       let (ln, dn) = (a.len(), b.len());
-      let halves = if const { N < 2 * THRESHOLDS.division_halves }
-        && t.division_halves >= THRESHOLDS.division_halves
-      {
-        false
-      } else {
-        halves_for(ln, dn, t)
-      };
+      let halves = takes_halves::<N>(ln, dn, t);
       let qn = ln - dn + 1;
       let (q_buf, div_work) = work.split_at_mut(if halves { qn } else { 0 });
-      let (np, rest) = div_work.split_at_mut(ln + 1);
-      let (dp, scratch) = rest.split_at_mut(dn);
-      let shift = b.limb(dn - 1).leading_zeros();
-      let lost = b.shift_left_into(dp, shift);
-      debug_assert!(lost == 0);
-      let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
-      np[ln] = top;
-      let nn = ln + (top != 0) as usize;
-      let np = np.split_at_mut(nn).0;
-      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
+      let digits = if halves { Some(&mut *q_buf) } else { None };
+      let div = divide_long_in(a, b, digits, halves, div_work, t);
+      let np = div_work.split_at(div.len).0;
+      if zero_limbs(np.split_at(dn).0) != dn {
+        return None;
+      }
       if halves {
-        let q_low_len = nn - dn;
-        let high = divide_by_halves(q_buf.split_at_mut(q_low_len).0, np, dp, v, scratch, t);
-        if zero_limbs(np.split_at(dn).0) != dn {
-          return None;
-        }
+        let q_low_len = div.len - dn;
         if q_low_len < qn {
-          q_buf[q_low_len] = high;
+          q_buf[q_low_len] = div.high;
         } else {
-          debug_assert!(high == 0);
+          debug_assert!(div.high == 0);
         }
         Some(publish(q_buf, 0, a.is_negative() != b.is_negative()))
       } else {
-        let high = divide_schoolbook(np, dp, v);
-        if zero_limbs(np.split_at(dn).0) != dn {
-          return None;
-        }
         Some(publish(
           np.split_at(dn).1,
-          high,
+          div.high,
           a.is_negative() != b.is_negative(),
         ))
       }
@@ -8771,19 +8812,7 @@ macro_rules! limb_layer {
       let mut divisor = [0; N];
       let np = numerator.split_at_mut(ln).0;
       let dp = divisor.split_at_mut(dn).0;
-      let shift = b.limb(dn - 1).leading_zeros();
-      let lost = b.shift_left_into(dp, shift);
-      debug_assert!(lost == 0);
-      let top = a.shift_left_into(np, shift);
-      let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-      let high = if top != 0 {
-        let digit = divide_top_window(np, top, dp, v);
-        let carry = divide_schoolbook(np, dp, v);
-        debug_assert!(carry == 0);
-        digit
-      } else {
-        divide_schoolbook(np, dp, v)
-      };
+      let (high, _) = divide_long_single(np, dp, a, b);
       if zero_limbs(np.split_at(dn).0) != dn {
         return None;
       }
@@ -8978,41 +9007,16 @@ macro_rules! limb_layer {
       t: Thresholds,
     ) {
       let (ln, dn) = (plan.lhs.len, plan.rhs.len);
-      let halves = if const { N < 2 * THRESHOLDS.division_halves }
-        && t.division_halves >= THRESHOLDS.division_halves
-      {
-        false
-      } else {
-        halves_for(ln, dn, t)
-      };
+      let halves = takes_halves::<N>(ln, dn, t);
       let qn = ln - dn + 1;
       let (q_low, high, shift) = {
         let (lhs, rhs) = if REVERSED { (other, &*acc) } else { (&*acc, other) };
         let a = div_view::<SIGNED>(lhs, plan.lhs);
         let b = div_view::<SIGNED>(rhs, plan.rhs);
         let (q_buf, div_work) = work.split_at_mut(if !REM && halves { qn } else { 0 });
-        let (np, rest) = div_work.split_at_mut(ln + 1);
-        let (dp, scratch) = rest.split_at_mut(dn);
-        let shift = b.limb(dn - 1).leading_zeros();
-        let lost = b.shift_left_into(dp, shift);
-        debug_assert!(lost == 0);
-        let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
-        np[ln] = top;
-        let nn = ln + (top != 0) as usize;
-        let np = np.split_at_mut(nn).0;
-        let q_low = nn - dn;
-        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-        let high = if halves {
-          if REM {
-            let (digits, rest) = scratch.split_at_mut(q_low);
-            divide_by_halves(digits, np, dp, v, rest, t)
-          } else {
-            divide_by_halves(q_buf.split_at_mut(q_low).0, np, dp, v, scratch, t)
-          }
-        } else {
-          divide_schoolbook(np, dp, v)
-        };
-        (q_low, high, shift)
+        let digits = if !REM && halves { Some(&mut *q_buf) } else { None };
+        let div = divide_long_in(a, b, digits, halves, div_work, t);
+        (div.len - dn, div.high, div.shift)
       };
       let (q_buf, div_work) = work.split_at(if !REM && halves { qn } else { 0 });
       if REM {
@@ -9058,20 +9062,7 @@ macro_rules! limb_layer {
         let b = div_view::<SIGNED>(rhs, plan.rhs);
         let np = numerator.split_at_mut(ln).0;
         let dp = divisor.split_at_mut(dn).0;
-        let shift = b.limb(dn - 1).leading_zeros();
-        let lost = b.shift_left_into(dp, shift);
-        debug_assert!(lost == 0);
-        let top = a.shift_left_into(np, shift);
-        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-        let high = if top != 0 {
-          let digit = divide_top_window(np, top, dp, v);
-          let carry = divide_schoolbook(np, dp, v);
-          debug_assert!(carry == 0);
-          digit
-        } else {
-          divide_schoolbook(np, dp, v)
-        };
-        (high, shift)
+        divide_long_single(np, dp, a, b)
       };
       if REM {
         right_shift_run(acc.split_at_mut(dn).0, numerator.split_at(dn).0, 0, shift);
@@ -9646,41 +9637,16 @@ macro_rules! limb_layer {
         checked,
       } = body;
       let (ln, dn) = (a.len(), b.len());
-      let shift = b.limb(dn - 1).leading_zeros();
-      let exact = {
-        let (np, rest) = work.split_at_mut(ln + 1);
-        let (dp, scratch) = rest.split_at_mut(dn);
-        let lost = b.shift_left_into(dp, shift);
-        debug_assert!(lost == 0);
-        let top = a.shift_left_into(np.split_at_mut(ln).0, shift);
-        np[ln] = top;
-        let nn = ln + (top != 0) as usize;
-        let np = np.split_at_mut(nn).0;
-        let qn = nn - dn;
-        let v = reciprocal_pair(dp[dn - 1], dp[dn - 2]);
-        let halves = if const { N < 2 * THRESHOLDS.division_halves }
-          && t.division_halves >= THRESHOLDS.division_halves
-        {
-          false
-        } else {
-          halves_for(ln, dn, t)
-        };
-        if halves {
-          let (digits, h_rest) = scratch.split_at_mut(qn);
-          let _ = divide_by_halves(digits, np, dp, v, h_rest, t);
-        } else {
-          let _ = divide_schoolbook(np, dp, v);
-        }
-        zero_limbs(np.split_at(dn).0) == dn
-      };
-      if exact {
+      let halves = takes_halves::<N>(ln, dn, t);
+      let div = divide_long_in(a, b, None, halves, work, t);
+      if zero_limbs(work.split_at(dn).0) == dn {
         return Some(copy_lhs());
       }
       // The normalized remainder sits at `work[..dn]`; shift back in place and reuse `work[..rn]`
       // for `finish_multiple_region` without adding an extra array.
       let rn = smaller(N, ln + 1);
-      if shift != 0 {
-        shr_assign(work.split_at_mut(dn).0, shift);
+      if div.shift != 0 {
+        shr_assign(work.split_at_mut(dn).0, div.shift);
       }
       clear(&mut work[dn..rn]);
       finish_multiple_region::<N, SIGNED, R>(
