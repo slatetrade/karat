@@ -2637,6 +2637,20 @@ mod sealed {
     fn saturating_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, token: Token) -> Self
     where
       Self: ReprLimb;
+
+    /// Like [`from_words`](Self::from_words), when every 64-bit word from `count` up is zero
+    /// (`!fill_ones`) or `u64::MAX` (`fill_ones`).
+    #[inline]
+    fn from_words_filled(
+      word: impl Fn(usize) -> u64,
+      count: usize,
+      fill_ones: bool,
+      bits: u32,
+      token: Token,
+    ) -> Self {
+      let fill = if fill_ones { u64::MAX } else { 0 };
+      Self::from_words(|i| if i < count { word(i) } else { fill }, bits, token)
+    }
   }
 }
 
@@ -2923,6 +2937,30 @@ pub trait InlineIntRepr: IntReprMut + Copy + InlineIntConsts {}
 // of failing with the diagnostic of the storage traits. The logarithm is written out, because rustc
 // does not match a where-clause that names it through the limb type against its normalized form.
 macro_rules! array_storage {
+  (@lend u64) => {
+    #[inline(always)]
+    fn with_product_words<T>(&self, len: usize, _: Token, f: impl FnOnce(&[u64]) -> T) -> T {
+      f(&self[..len])
+    }
+  };
+  (@lend $other:ident) => {};
+  // The default array result has u64 limbs. When the inputs have another
+  // common limb size, pack them once only if the two word buffers fit.
+  (@small u64, $n:ident, $a:ident, $b:ident, $lhs:ident, $rhs:ident, $w:ident, $sign:literal) => {
+    if const {
+      $n <= 32 && $a::PRODUCT_LIMB_BITS != 0
+        && $a::PRODUCT_LIMB_BITS == $b::PRODUCT_LIMB_BITS
+        && ($a::PRODUCT_LIMB_BITS == 64 || crate::WORK_STACK >= 256)
+    } && $w.0 <= 1024 && $w.1 <= 1024 {
+      return $lhs.with_product_words($w.0.div_ceil(64) as usize, Token::new(), |x| {
+        $rhs.with_product_words($w.1.div_ceil(64) as usize, Token::new(), |y| {
+          unsigned::b64::short_product::<$n>(x, y, $sign)
+        })
+      });
+    }
+  };
+  (@small $other:ident, $($args:tt)*) => {};
+
   ($($limb:ident: $bits_log2:ident, $lower:ident, $upper:ident);+ $(;)?) => {$(
     // The bound below 2^32 is a comparison of types, because `typenum`'s `U32` and `U64` wrap: for
     // `64 * 2^58` bits, both are zero.
@@ -2952,14 +2990,25 @@ macro_rules! array_storage {
     }
 
     impl<const N: usize> UintCore for [$limb; N] {
+      const PRODUCT_LIMB_BITS: u32 = $limb::BITS;
+      array_storage!(@lend $limb);
+
       type DigitState = Self;
 
-      #[cfg(feature = "serde")]
       #[inline]
       fn read_ruint(
-        digits: &[u8], radix: u32, bits: u32, token: Token,
+        digits: &[u8], radix: u32, bits: u32, nonzero: bool, token: Token,
       ) -> Result<Self, ParseIntError> {
-        unsigned::$lower::read_ruint_at(digits, radix, bits, token.place())
+        let value = unsigned::$lower::read_ruint_at(digits, radix, bits, token.place())?;
+        if nonzero && unsigned::$lower::is_zero(&value) {
+          return Err(crate::int::parse_errors::ZERO);
+        }
+        Ok(value)
+      }
+
+      #[inline]
+      fn read_hex_digits(digits: &[u8], bits: u32, _: Token) -> Result<Self, ParseIntError> {
+        unsigned::$lower::hex_input_digits(digits, bits)
       }
 
       #[inline]
@@ -2985,7 +3034,6 @@ macro_rules! array_storage {
       type Complement = Self;
       type NonZeroStorage = Self;
       type Inline = Self;
-      type ProductWork = unsigned::$lower::ProductWork;
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -2993,18 +3041,281 @@ macro_rules! array_storage {
       }
 
       #[inline(always)]
-      fn from_inline(value: Self, _: Token) -> Self {
-        value
+      fn from_inline(value: &Self, _: Token) -> Self {
+        *value
+      }
+
+      #[inline]
+      fn build<T>(fill: impl FnOnce(&mut Self) -> T, _: Token) -> (Self, T) {
+        let mut value = [0; N];
+        let result = fill(&mut value);
+        (value, result)
       }
 
       #[inline(always)]
-      fn set_inline(&mut self, value: Self, _: Token) {
-        *self = value;
+      fn set_inline(&mut self, value: &Self, _: Token) {
+        *self = *value;
+      }
+
+      #[inline(always)]
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
+      }
+
+      #[inline(always)]
+      fn update_nonzero<T>(
+        nonzero: &mut Self,
+        body: impl FnOnce(&mut Self) -> T,
+        _: Token,
+      ) -> Option<T> {
+        Some(body(nonzero))
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_add_assign(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, false, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_sub_assign(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, true, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_rsub_assign(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, true, true, false>(self, lhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_add_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, false, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_sub_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, true, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, true, true, false>(self, lhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_neg_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_neg_assign::<N, false>(self, bits);
+      }
+
+      #[inline]
+      fn saturating_add_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, false, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn saturating_sub_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, true, false, false>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn saturating_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, true, true, false>(self, lhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn mul_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::mul_assign_at::<N, false>(self, rhs, bits, mode, token.place());
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_owned_bits<I: Iterator<Item = Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self {
+        let Some(mut acc) = iter.next() else {
+          return [0; N];
+        };
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, false>(&mut acc, &value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        let Some(first) = iter.next() else {
+          return [0; N];
+        };
+        let mut acc = *first;
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, false>(&mut acc, value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_owned_bits<I: Iterator<Item = Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self {
+        unsigned::$lower::product_fold_into_at::<N, false, _, _>(iter, bits, mode, token.place())
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        unsigned::$lower::product_fold_into_at::<N, false, _, _>(iter, bits, mode, token.place())
+      }
+
+      #[inline]
+      #[track_caller]
+      fn div_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, false, false, false>(
+          self,
+          rhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rdiv_assign_bits(&mut self, lhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, false, false, true>(
+          self,
+          lhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rem_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, false, true, false>(
+          self,
+          rhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rrem_assign_bits(&mut self, lhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, false, true, true>(
+          self,
+          lhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[cfg(feature = "num-traits")]
+      #[inline]
+      #[track_caller]
+      fn pow_assign_bits(&mut self, exp: u32, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::pow_assign_at::<N, false>(self, exp, bits, mode, token.place());
+      }
+
+      #[inline]
+      fn and_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitand_assign(self, rhs);
+      }
+
+      #[inline]
+      fn or_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitor_assign(self, rhs);
+      }
+
+      #[inline]
+      fn xor_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitxor_assign(self, rhs);
+      }
+
+      #[inline]
+      fn not_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::not_assign(self, bits, false);
+      }
+
+      #[inline]
+      fn shift_left_assign_bits(&mut self, amount: u32, bits: u32, _: Token) {
+        unsigned::$lower::shift_assign::<N, true>(self, amount, bits, false);
+      }
+
+      #[inline]
+      fn shift_right_assign_bits(&mut self, amount: u32, bits: u32, _: Token) {
+        unsigned::$lower::shift_assign::<N, false>(self, amount, bits, false);
+      }
+
+      #[inline]
+      fn wrapping_shl_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_shift_assign::<N, true>(self, rhs, bits, false);
+      }
+
+      #[inline]
+      fn wrapping_shr_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_shift_assign::<N, false>(self, rhs, bits, false);
+      }
+
+      #[inline]
+      fn unbounded_shl_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::unbounded_shift_assign::<N, true>(self, rhs, bits, false);
+      }
+
+      #[inline]
+      fn unbounded_shr_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::unbounded_shift_assign::<N, false>(self, rhs, bits, false);
+      }
+
+      #[inline]
+      fn swap_bytes_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::reverse_assign::<N, true>(self, bits, false);
       }
 
       #[inline]
       fn zero(_: Token) -> Self {
         [0; N]
+      }
+
+      #[inline]
+      fn one_value(_: Token) -> Self {
+        unsigned::$lower::one()
+      }
+
+      #[inline]
+      fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
+        unsigned::$lower::bound_of_bits(bits, false, max)
       }
 
       #[inline]
@@ -3205,35 +3516,27 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn saturating_add_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
+        let mut out = [0; N];
+        unsigned::$lower::saturating_into::<N, false, false>(&mut out, self, rhs, bits);
+        out
+      }
+
+      #[inline]
+      fn saturating_sub_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
+        let mut out = [0; N];
+        unsigned::$lower::saturating_into::<N, true, false>(&mut out, self, rhs, bits);
+        out
+      }
+
+      #[inline]
       fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
         unsigned::$lower::overflowing_mul_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn overflowing_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        work: &mut Self::ProductWork,
-        token: Token,
-      ) -> (Self, bool) {
-        unsigned::$lower::overflowing_mul_bits_in_fold(self, rhs, bits, token.place(), work)
-      }
-
-      #[inline]
       fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
         unsigned::$lower::checked_mul_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn checked_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        work: &mut Self::ProductWork,
-        token: Token,
-      ) -> Option<Self> {
-        unsigned::$lower::checked_mul_bits_in_fold(self, rhs, bits, token.place(), work)
       }
 
       #[inline]
@@ -3289,38 +3592,40 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, Self, bool)> {
-        unsigned::$lower::div_rem_bits_at(self, rhs, bits, token.place())
+      fn quotient_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<Self, DivError> {
+        unsigned::$lower::quotient_bits_at::<N, false>(self, rhs, bits, mode, token.place())
       }
 
       #[inline]
-      fn div_rem_euclid_bits(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        token: Token,
-      ) -> Option<(Self, Self, bool)> {
-        unsigned::$lower::div_rem_euclid_bits_at(self, rhs, bits, token.place())
+      fn remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<Self, DivError> {
+        unsigned::$lower::remainder_bits_at::<N, false>(self, rhs, bits, mode, token.place())
+      }
+
+      #[cfg(any(test, feature = "num-traits"))]
+      #[inline]
+      fn quotient_remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<(Self, Self), DivError> {
+        unsigned::$lower::quotient_remainder_bits_at::<N, false>(
+          self, rhs, bits, mode, token.place(),
+        )
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::div_floor_bits_at(self, rhs, bits, token.place())
+      fn exact_division_bits(
+        &self, rhs: &Self, bits: u32, token: Token,
+      ) -> Result<Option<Self>, DivError> {
+        unsigned::$lower::exact_division_bits_at::<N, false>(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::div_ceil_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        unsigned::$lower::next_multiple_of_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-        unsigned::$lower::checked_div_exact_bits_at(self, rhs, bits, token.place())
+      #[track_caller]
+      fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, token: Token) -> Option<Self> {
+        unsigned::$lower::multiple_bits_at::<N, false>(self, rhs, bits, checked, token.place())
       }
 
       #[inline]
@@ -3618,7 +3923,12 @@ macro_rules! array_storage {
 
       #[inline]
       fn from_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
-        unsigned::$lower::zero_extend(&limbs_of_words(word, |low| low as $limb), bits)
+        if bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64 {
+          return limbs_of_words(word, |low| low as $limb);
+        }
+        let mut out = limbs_of_words(word, |low| low as $limb);
+        unsigned::$lower::extend_assign(&mut out, bits, false);
+        out
       }
 
       #[inline]
@@ -3664,6 +3974,22 @@ macro_rules! array_storage {
       fn saturating_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, _: Token) -> Self {
         unsigned::$lower::saturating_read_limbs(limbs, bits)
       }
+
+      #[inline]
+      fn from_words_filled(
+        word: impl Fn(usize) -> u64,
+        count: usize,
+        fill_ones: bool,
+        bits: u32,
+        _: Token,
+      ) -> Self {
+        if bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64 {
+          return limbs_of_words_filled(word, count, fill_ones, |low| low as $limb);
+        }
+        let mut out = limbs_of_words_filled(word, count, fill_ones, |low| low as $limb);
+        unsigned::$lower::extend_assign(&mut out, bits, false);
+        out
+      }
     }
 
     impl<const N: usize> IntRepr for [$limb; N] {
@@ -3672,6 +3998,9 @@ macro_rules! array_storage {
     }
 
     impl<const N: usize> IntCore for [$limb; N] {
+      const PRODUCT_LIMB_BITS: u32 = $limb::BITS;
+      array_storage!(@lend $limb);
+
       #[cfg(feature = "async-graphql")]
       #[inline]
       fn negative_hex(digits: &[u8], bits: u32, token: Token) -> Result<Self, ParseIntError> {
@@ -3681,7 +4010,6 @@ macro_rules! array_storage {
       type Magnitude = Self;
       type NonZeroStorage = Self;
       type Inline = Self;
-      type ProductWork = unsigned::$lower::ProductWork;
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -3689,18 +4017,292 @@ macro_rules! array_storage {
       }
 
       #[inline(always)]
-      fn from_inline(value: Self, _: Token) -> Self {
-        value
+      fn from_inline(value: &Self, _: Token) -> Self {
+        *value
+      }
+
+      #[inline]
+      fn build<T>(fill: impl FnOnce(&mut Self) -> T, _: Token) -> (Self, T) {
+        let mut value = [0; N];
+        let result = fill(&mut value);
+        (value, result)
       }
 
       #[inline(always)]
-      fn set_inline(&mut self, value: Self, _: Token) {
-        *self = value;
+      fn set_inline(&mut self, value: &Self, _: Token) {
+        *self = *value;
+      }
+
+      #[inline(always)]
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
+      }
+
+      #[inline(always)]
+      fn update_nonzero<T>(
+        nonzero: &mut Self,
+        body: impl FnOnce(&mut Self) -> T,
+        _: Token,
+      ) -> Option<T> {
+        Some(body(nonzero))
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_add_assign(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, false, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_sub_assign(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, true, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_rsub_assign(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::forward_add_sub_assign::<N, true, true, true>(self, lhs, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn forward_neg_assign(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::forward_neg_assign::<N, true>(self, bits);
+      }
+
+      #[inline]
+      fn wrapping_add_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, false, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_sub_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, true, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_add_sub_assign::<N, true, true, true>(self, lhs, bits);
+      }
+
+      #[inline]
+      fn wrapping_neg_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_neg_assign::<N, true>(self, bits);
+      }
+
+      #[inline]
+      fn saturating_add_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, false, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn saturating_sub_assign_bits(&mut self, rhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, true, false, true>(self, rhs, bits);
+      }
+
+      #[inline]
+      fn saturating_rsub_assign_bits(&mut self, lhs: &Self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_add_sub_assign::<N, true, true, true>(self, lhs, bits);
+      }
+
+      #[inline]
+      fn saturating_neg_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::saturating_neg_assign(self, bits);
+      }
+
+      #[inline]
+      #[track_caller]
+      fn mul_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::mul_assign_at::<N, true>(self, rhs, bits, mode, token.place());
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_owned_bits<I: Iterator<Item = Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self {
+        let Some(mut acc) = iter.next() else {
+          return [0; N];
+        };
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, true>(&mut acc, &value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn sum_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        mut iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        _: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        let Some(first) = iter.next() else {
+          return [0; N];
+        };
+        let mut acc = *first;
+        for value in iter {
+          unsigned::$lower::sum_assign_step::<N, true>(&mut acc, value, bits, mode);
+        }
+        acc
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_owned_bits<I: Iterator<Item = Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self {
+        unsigned::$lower::product_fold_into_at::<N, true, _, _>(iter, bits, mode, token.place())
+      }
+
+      #[inline]
+      #[track_caller]
+      fn product_ref_bits<'a, I: Iterator<Item = &'a Self>>(
+        iter: I,
+        bits: u32,
+        mode: int::AssignMode,
+        token: Token,
+      ) -> Self
+      where
+        Self: 'a,
+      {
+        unsigned::$lower::product_fold_into_at::<N, true, _, _>(iter, bits, mode, token.place())
+      }
+
+      #[inline]
+      #[track_caller]
+      fn div_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, true, false, false>(
+          self,
+          rhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rdiv_assign_bits(&mut self, lhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, true, false, true>(
+          self,
+          lhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rem_assign_bits(&mut self, rhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, true, true, false>(
+          self,
+          rhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[inline]
+      #[track_caller]
+      fn rrem_assign_bits(&mut self, lhs: &Self, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::div_rem_assign_at::<N, true, true, true>(
+          self,
+          lhs,
+          bits,
+          mode,
+          token.place(),
+        );
+      }
+
+      #[cfg(feature = "num-traits")]
+      #[inline]
+      #[track_caller]
+      fn pow_assign_bits(&mut self, exp: u32, bits: u32, mode: int::AssignMode, token: Token) {
+        unsigned::$lower::pow_assign_at::<N, true>(self, exp, bits, mode, token.place());
+      }
+
+      #[inline]
+      fn and_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitand_assign(self, rhs);
+      }
+
+      #[inline]
+      fn or_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitor_assign(self, rhs);
+      }
+
+      #[inline]
+      fn xor_assign(&mut self, rhs: &Self, _: Token) {
+        unsigned::$lower::bitxor_assign(self, rhs);
+      }
+
+      #[inline]
+      fn not_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::not_assign(self, bits, true);
+      }
+
+      #[inline]
+      fn shift_left_assign_bits(&mut self, amount: u32, bits: u32, _: Token) {
+        unsigned::$lower::shift_assign::<N, true>(self, amount, bits, true);
+      }
+
+      #[inline]
+      fn shift_right_assign_bits(&mut self, amount: u32, bits: u32, _: Token) {
+        unsigned::$lower::shift_assign::<N, false>(self, amount, bits, true);
+      }
+
+      #[inline]
+      fn wrapping_shl_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_shift_assign::<N, true>(self, rhs, bits, true);
+      }
+
+      #[inline]
+      fn wrapping_shr_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::wrapping_shift_assign::<N, false>(self, rhs, bits, true);
+      }
+
+      #[inline]
+      fn unbounded_shl_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::unbounded_shift_assign::<N, true>(self, rhs, bits, true);
+      }
+
+      #[inline]
+      fn unbounded_shr_assign_bits(&mut self, rhs: u32, bits: u32, _: Token) {
+        unsigned::$lower::unbounded_shift_assign::<N, false>(self, rhs, bits, true);
+      }
+
+      #[inline]
+      fn swap_bytes_assign_bits(&mut self, bits: u32, _: Token) {
+        unsigned::$lower::reverse_assign::<N, true>(self, bits, true);
       }
 
       #[inline]
       fn zero(_: Token) -> Self {
         [0; N]
+      }
+
+      #[inline]
+      fn one_value(_: Token) -> Self {
+        unsigned::$lower::one()
+      }
+
+      #[inline]
+      fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
+        unsigned::$lower::bound_of_bits(bits, true, max)
       }
 
       #[inline]
@@ -3843,35 +4445,27 @@ macro_rules! array_storage {
       }
 
       #[inline]
+      fn saturating_add_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
+        let mut out = [0; N];
+        unsigned::$lower::saturating_into::<N, false, true>(&mut out, self, rhs, bits);
+        out
+      }
+
+      #[inline]
+      fn saturating_sub_bits(&self, rhs: &Self, bits: u32, _: Token) -> Self {
+        let mut out = [0; N];
+        unsigned::$lower::saturating_into::<N, true, true>(&mut out, self, rhs, bits);
+        out
+      }
+
+      #[inline]
       fn overflowing_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> (Self, bool) {
         signed::$upper::overflowing_mul_bits_at(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn overflowing_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        work: &mut Self::ProductWork,
-        token: Token,
-      ) -> (Self, bool) {
-        signed::$upper::overflowing_mul_bits_in_fold(self, rhs, bits, token.place(), work)
-      }
-
-      #[inline]
       fn checked_mul_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
         signed::$upper::checked_mul_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn checked_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        work: &mut Self::ProductWork,
-        token: Token,
-      ) -> Option<Self> {
-        signed::$upper::checked_mul_bits_in_fold(self, rhs, bits, token.place(), work)
       }
 
       #[inline]
@@ -3906,7 +4500,7 @@ macro_rules! array_storage {
         carry: &Self,
         bits: u32,
         token: Token,
-      ) -> (Self::Magnitude, Self::Inline) {
+      ) -> (Self::Magnitude, Self) {
         signed::$upper::carrying_mul_bits_at(self, rhs, carry, bits, token.place())
       }
 
@@ -3918,7 +4512,7 @@ macro_rules! array_storage {
         add: &Self,
         bits: u32,
         token: Token,
-      ) -> (Self::Magnitude, Self::Inline) {
+      ) -> (Self::Magnitude, Self) {
         signed::$upper::carrying_mul_add_bits_at(self, rhs, carry, add, bits, token.place())
       }
 
@@ -3938,38 +4532,40 @@ macro_rules! array_storage {
       }
 
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, Self, bool)> {
-        signed::$upper::div_rem_bits_at(self, rhs, bits, token.place())
+      fn quotient_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<Self, DivError> {
+        unsigned::$lower::quotient_bits_at::<N, true>(self, rhs, bits, mode, token.place())
       }
 
       #[inline]
-      fn div_rem_euclid_bits(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        token: Token,
-      ) -> Option<(Self, Self, bool)> {
-        signed::$upper::div_rem_euclid_bits_at(self, rhs, bits, token.place())
+      fn remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<Self, DivError> {
+        unsigned::$lower::remainder_bits_at::<N, true>(self, rhs, bits, mode, token.place())
+      }
+
+      #[cfg(any(test, feature = "num-traits"))]
+      #[inline]
+      fn quotient_remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, token: Token,
+      ) -> Result<(Self, Self), DivError> {
+        unsigned::$lower::quotient_remainder_bits_at::<N, true>(
+          self, rhs, bits, mode, token.place(),
+        )
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        signed::$upper::div_floor_bits_at(self, rhs, bits, token.place())
+      fn exact_division_bits(
+        &self, rhs: &Self, bits: u32, token: Token,
+      ) -> Result<Option<Self>, DivError> {
+        unsigned::$lower::exact_division_bits_at::<N, true>(self, rhs, bits, token.place())
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        signed::$upper::div_ceil_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<(Self, bool)> {
-        signed::$upper::next_multiple_of_bits_at(self, rhs, bits, token.place())
-      }
-
-      #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, token: Token) -> Option<Self> {
-        signed::$upper::checked_div_exact_bits_at(self, rhs, bits, token.place())
+      #[track_caller]
+      fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, token: Token) -> Option<Self> {
+        unsigned::$lower::multiple_bits_at::<N, true>(self, rhs, bits, checked, token.place())
       }
 
       #[inline]
@@ -4230,7 +4826,12 @@ macro_rules! array_storage {
 
       #[inline]
       fn from_words(word: impl Fn(usize) -> u64, bits: u32, _: Token) -> Self {
-        signed::$upper::sign_extend(&limbs_of_words(word, |low| low as $limb), bits)
+        if bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64 {
+          return limbs_of_words(word, |low| low as $limb);
+        }
+        let mut out = limbs_of_words(word, |low| low as $limb);
+        unsigned::$lower::extend_assign(&mut out, bits, true);
+        out
       }
 
       #[inline]
@@ -4276,6 +4877,22 @@ macro_rules! array_storage {
       fn saturating_read_limbs(limbs: &[<Self as ReprLimb>::Limb], bits: u32, _: Token) -> Self {
         signed::$upper::saturating_read_limbs(limbs, bits)
       }
+
+      #[inline]
+      fn from_words_filled(
+        word: impl Fn(usize) -> u64,
+        count: usize,
+        fill_ones: bool,
+        bits: u32,
+        _: Token,
+      ) -> Self {
+        if bits.is_multiple_of(<$limb>::BITS) && (bits / <$limb>::BITS) as u64 == N as u64 {
+          return limbs_of_words_filled(word, count, fill_ones, |low| low as $limb);
+        }
+        let mut out = limbs_of_words_filled(word, count, fill_ones, |low| low as $limb);
+        unsigned::$lower::extend_assign(&mut out, bits, true);
+        out
+      }
     }
 
     impl<const N: usize> NonZeroRepr for [$limb; N] {}
@@ -4305,6 +4922,17 @@ macro_rules! array_storage {
     impl<const N: usize> InlineUintRepr for [$limb; N] {}
 
     impl<const N: usize> InlineUintConsts for [$limb; N] {
+      #[inline(always)]
+      fn wide_words<A: UintCore, B: UintCore>(
+        lhs: &A, rhs: &B, widths: (u32, u32), token: Token,
+      ) -> Self {
+        array_storage!(@small $limb, N, A, B, lhs, rhs, widths, false);
+        unsigned::$lower::wide_words_at(
+          |i| lhs.word(i, Token::new()), |i| rhs.word(i, Token::new()),
+          widths, false, token.place(),
+        )
+      }
+
       const ZERO: Self = [0; N];
       const ONE: Self = unsigned::$lower::one();
 
@@ -4320,6 +4948,17 @@ macro_rules! array_storage {
     impl<const N: usize> InlineIntRepr for [$limb; N] {}
 
     impl<const N: usize> InlineIntConsts for [$limb; N] {
+      #[inline(always)]
+      fn wide_words<A: IntCore, B: IntCore>(
+        lhs: &A, rhs: &B, widths: (u32, u32), token: Token,
+      ) -> Self {
+        array_storage!(@small $limb, N, A, B, lhs, rhs, widths, true);
+        unsigned::$lower::wide_words_at(
+          |i| lhs.word(i, Token::new()), |i| rhs.word(i, Token::new()),
+          widths, true, token.place(),
+        )
+      }
+
       const ZERO: Self = [0; N];
       const ONE: Self = unsigned::$lower::one();
 
@@ -4366,12 +5005,20 @@ macro_rules! native_storage {
     }
 
     impl UintCore for $uint {
-      #[cfg(feature = "serde")]
       #[inline]
       fn read_ruint(
-        digits: &[u8], radix: u32, bits: u32, _: Token,
+        digits: &[u8], radix: u32, bits: u32, nonzero: bool, _: Token,
       ) -> Result<Self, ParseIntError> {
-        int::$uint::separated_digits(digits, radix, bits)
+        let value = int::$uint::separated_digits(digits, radix, bits)?;
+        if nonzero && value == 0 {
+          return Err(crate::int::parse_errors::ZERO);
+        }
+        Ok(value)
+      }
+
+      #[inline]
+      fn read_hex_digits(digits: &[u8], bits: u32, _: Token) -> Result<Self, ParseIntError> {
+        int::$uint::hex_digits(digits, bits)
       }
 
       type DigitState = Self;
@@ -4406,7 +5053,6 @@ macro_rules! native_storage {
       type Complement = $int;
       type NonZeroStorage = core::num::NonZero<$uint>;
       type Inline = Self;
-      type ProductWork = ();
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -4414,18 +5060,52 @@ macro_rules! native_storage {
       }
 
       #[inline(always)]
-      fn from_inline(value: Self, _: Token) -> Self {
-        value
+      fn from_inline(value: &Self, _: Token) -> Self {
+        *value
+      }
+
+      #[inline]
+      fn build<T>(fill: impl FnOnce(&mut Self) -> T, _: Token) -> (Self, T) {
+        let mut value = 0;
+        let result = fill(&mut value);
+        (value, result)
       }
 
       #[inline(always)]
-      fn set_inline(&mut self, value: Self, _: Token) {
-        *self = value;
+      fn set_inline(&mut self, value: &Self, _: Token) {
+        *self = *value;
+      }
+
+      #[inline(always)]
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
+      }
+
+      #[inline]
+      fn update_nonzero<T>(
+        nonzero: &mut core::num::NonZero<$uint>,
+        body: impl FnOnce(&mut Self) -> T,
+        _: Token,
+      ) -> Option<T> {
+        let mut value = nonzero.get();
+        let out = body(&mut value);
+        *nonzero = int::$uint::known_nonzero(value);
+        Some(out)
       }
 
       #[inline]
       fn zero(_: Token) -> Self {
         0
+      }
+
+      #[inline]
+      fn one_value(_: Token) -> Self {
+        1
+      }
+
+      #[inline]
+      fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
+        if max { int::$uint::max_of_bits(bits) } else { 0 }
       }
 
       #[inline]
@@ -4621,29 +5301,7 @@ macro_rules! native_storage {
       }
 
       #[inline]
-      fn overflowing_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        _: &mut Self::ProductWork,
-        _: Token,
-      ) -> (Self, bool) {
-        int::$uint::overflowing_mul_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
       fn checked_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        int::$uint::checked_mul_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn checked_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        _: &mut Self::ProductWork,
-        _: Token,
-      ) -> Option<Self> {
         int::$uint::checked_mul_bits(*self, *rhs, bits)
       }
 
@@ -4702,33 +5360,38 @@ macro_rules! native_storage {
       // The layer is named by its path, as in `IntCore` below: method syntax on `self`, a
       // `&$uint`, would find these methods before the inherent methods of the same names.
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        int::$uint::div_rem_bits(*self, *rhs, bits)
+      fn quotient_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<Self, DivError> {
+        int::$uint::quotient_bits(*self, *rhs, bits, mode)
       }
 
       #[inline]
-      fn div_rem_euclid_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        int::$uint::div_rem_euclid_bits(*self, *rhs, bits)
+      fn remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<Self, DivError> {
+        int::$uint::remainder_bits(*self, *rhs, bits, mode)
+      }
+
+      #[cfg(any(test, feature = "num-traits"))]
+      #[inline]
+      fn quotient_remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<(Self, Self), DivError> {
+        int::$uint::division_pair_bits(*self, *rhs, bits, mode)
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$uint::div_floor_bits(*self, *rhs, bits)
+      fn exact_division_bits(
+        &self, rhs: &Self, bits: u32, _: Token,
+      ) -> Result<Option<Self>, DivError> {
+        int::$uint::exact_division_bits(*self, *rhs, bits)
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$uint::div_ceil_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$uint::next_multiple_of_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        int::$uint::checked_div_exact_bits(*self, *rhs, bits)
+      #[track_caller]
+      fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, _: Token) -> Option<Self> {
+        int::$uint::multiple_bits(*self, *rhs, bits, checked)
       }
 
       #[inline]
@@ -5092,7 +5755,6 @@ macro_rules! native_storage {
       type Magnitude = $uint;
       type NonZeroStorage = core::num::NonZero<$int>;
       type Inline = Self;
-      type ProductWork = ();
 
       #[inline(always)]
       fn inline(&self, _: Token) -> &Self {
@@ -5100,18 +5762,52 @@ macro_rules! native_storage {
       }
 
       #[inline(always)]
-      fn from_inline(value: Self, _: Token) -> Self {
-        value
+      fn from_inline(value: &Self, _: Token) -> Self {
+        *value
+      }
+
+      #[inline]
+      fn build<T>(fill: impl FnOnce(&mut Self) -> T, _: Token) -> (Self, T) {
+        let mut value = 0;
+        let result = fill(&mut value);
+        (value, result)
       }
 
       #[inline(always)]
-      fn set_inline(&mut self, value: Self, _: Token) {
-        *self = value;
+      fn set_inline(&mut self, value: &Self, _: Token) {
+        *self = *value;
+      }
+
+      #[inline(always)]
+      fn inline_mut(&mut self, _: Token) -> Option<&mut Self> {
+        Some(self)
+      }
+
+      #[inline]
+      fn update_nonzero<T>(
+        nonzero: &mut core::num::NonZero<$int>,
+        body: impl FnOnce(&mut Self) -> T,
+        _: Token,
+      ) -> Option<T> {
+        let mut value = nonzero.get();
+        let out = body(&mut value);
+        *nonzero = int::$int::known_nonzero(value);
+        Some(out)
       }
 
       #[inline]
       fn zero(_: Token) -> Self {
         0
+      }
+
+      #[inline]
+      fn one_value(_: Token) -> Self {
+        1
+      }
+
+      #[inline]
+      fn bound_bits(bits: u32, max: bool, _: Token) -> Self {
+        if max { int::$int::max_of_bits(bits) } else { int::$int::min_of_bits(bits) }
       }
 
       #[inline]
@@ -5248,29 +5944,7 @@ macro_rules! native_storage {
       }
 
       #[inline]
-      fn overflowing_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        _: &mut Self::ProductWork,
-        _: Token,
-      ) -> (Self, bool) {
-        int::$int::overflowing_mul_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
       fn checked_mul_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        int::$int::checked_mul_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn checked_mul_bits_in_fold(
-        &self,
-        rhs: &Self,
-        bits: u32,
-        _: &mut Self::ProductWork,
-        _: Token,
-      ) -> Option<Self> {
         int::$int::checked_mul_bits(*self, *rhs, bits)
       }
 
@@ -5306,7 +5980,7 @@ macro_rules! native_storage {
         carry: &Self,
         bits: u32,
         _: Token,
-      ) -> (Self::Magnitude, Self::Inline) {
+      ) -> (Self::Magnitude, Self) {
         int::$int::carrying_mul_bits(*self, *rhs, *carry, bits)
       }
 
@@ -5318,7 +5992,7 @@ macro_rules! native_storage {
         add: &Self,
         bits: u32,
         _: Token,
-      ) -> (Self::Magnitude, Self::Inline) {
+      ) -> (Self::Magnitude, Self) {
         int::$int::carrying_mul_add_bits(*self, *rhs, *carry, *add, bits)
       }
 
@@ -5340,33 +6014,38 @@ macro_rules! native_storage {
       }
 
       #[inline]
-      fn div_rem_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        int::$int::div_rem_bits(*self, *rhs, bits)
+      fn quotient_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<Self, DivError> {
+        int::$int::quotient_bits(*self, *rhs, bits, mode)
       }
 
       #[inline]
-      fn div_rem_euclid_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, Self, bool)> {
-        int::$int::div_rem_euclid_bits(*self, *rhs, bits)
+      fn remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<Self, DivError> {
+        int::$int::remainder_bits(*self, *rhs, bits, mode)
+      }
+
+      #[cfg(any(test, feature = "num-traits"))]
+      #[inline]
+      fn quotient_remainder_bits(
+        &self, rhs: &Self, bits: u32, mode: DivMode, _: Token,
+      ) -> Result<(Self, Self), DivError> {
+        int::$int::division_pair_bits(*self, *rhs, bits, mode)
       }
 
       #[inline]
-      fn div_floor_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$int::div_floor_bits(*self, *rhs, bits)
+      fn exact_division_bits(
+        &self, rhs: &Self, bits: u32, _: Token,
+      ) -> Result<Option<Self>, DivError> {
+        int::$int::exact_division_bits(*self, *rhs, bits)
       }
 
       #[inline]
-      fn div_ceil_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$int::div_ceil_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn next_multiple_of_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<(Self, bool)> {
-        int::$int::next_multiple_of_bits(*self, *rhs, bits)
-      }
-
-      #[inline]
-      fn checked_div_exact_bits(&self, rhs: &Self, bits: u32, _: Token) -> Option<Self> {
-        int::$int::checked_div_exact_bits(*self, *rhs, bits)
+      #[track_caller]
+      fn multiple_bits(&self, rhs: &Self, bits: u32, checked: bool, _: Token) -> Option<Self> {
+        int::$int::multiple_bits(*self, *rhs, bits, checked)
       }
 
       #[inline]
@@ -5724,6 +6403,15 @@ macro_rules! native_storage {
     impl InlineUintRepr for $uint {}
 
     impl InlineUintConsts for $uint {
+      #[inline]
+      fn wide_words<A: UintCore, B: UintCore>(
+        lhs: &A, rhs: &B, _: (u32, u32), _: Token,
+      ) -> Self {
+        let x = u128_of_words(|i| lhs.word(i, Token::new()), $uint::BITS);
+        let y = u128_of_words(|i| rhs.word(i, Token::new()), $uint::BITS);
+        x.wrapping_mul(y) as $uint
+      }
+
       const ZERO: Self = 0;
       const ONE: Self = 1;
 
@@ -5740,6 +6428,15 @@ macro_rules! native_storage {
     impl InlineIntRepr for $int {}
 
     impl InlineIntConsts for $int {
+      #[inline]
+      fn wide_words<A: IntCore, B: IntCore>(
+        lhs: &A, rhs: &B, _: (u32, u32), _: Token,
+      ) -> Self {
+        let x = u128_of_words(|i| lhs.word(i, Token::new()), $int::BITS);
+        let y = u128_of_words(|i| rhs.word(i, Token::new()), $int::BITS);
+        x.wrapping_mul(y) as $int
+      }
+
       const ZERO: Self = 0;
       const ONE: Self = 1;
 
@@ -6158,26 +6855,183 @@ fn hash_words<L: Copy + Into<u128>, H: Hasher>(limbs: &[L], bits: u32, fill: L, 
 /// gives, least significant first, as [`hash_words`] joins the limbs into words: for limbs of
 /// `B <= 64` bits, limb `i` holds the bits of word `i / (64 / B)` from `B * (i % (64 / B))` up,
 /// and a limb of 128 bits joins two words, the low one first. `limb` keeps the low bits of its
-/// argument as a limb. Each word is read once, since `word` can parse the digits of a text.
+/// argument as a limb. Each word is read once in ascending order, since `word` can decode the
+/// digits of a text.
+#[inline]
 fn limbs_of_words<L, const N: usize>(
   word: impl Fn(usize) -> u64,
   limb: impl Fn(u128) -> L,
 ) -> [L; N] {
-  let limb_bits = 8 * size_of::<L>();
-  // The word that holds a limb of at most 64 bits, read at the first limb of the word: `from_fn`
-  // makes the limbs in ascending order.
-  let mut current = 0;
-  core::array::from_fn(|i| {
-    if limb_bits == 128 {
-      limb(u128::from(word(2 * i)) | u128::from(word(2 * i + 1)) << 64)
-    } else {
-      let per_word = 64 / limb_bits;
-      if i % per_word == 0 {
+  if const { size_of::<L>() == 8 } {
+    core::array::from_fn(|i| limb(u128::from(word(i))))
+  } else if const { size_of::<L>() == 16 } {
+    core::array::from_fn(|i| {
+      let low = u128::from(word(2 * i));
+      let high = u128::from(word(2 * i + 1));
+      limb(low | high << 64)
+    })
+  } else {
+    let limb_bits = 8 * size_of::<L>();
+    let per_word = 64 / limb_bits;
+    // The word that holds a limb of at most 64 bits, read at the first limb of the word: `from_fn`
+    // makes the limbs in ascending order.
+    let mut current = 0;
+    core::array::from_fn(|i| {
+      if i.is_multiple_of(per_word) {
         current = word(i / per_word);
       }
       limb(u128::from(current >> (limb_bits * (i % per_word))))
+    })
+  }
+}
+
+/// Writes the `N` limbs of type `L`, least significant first, of the integer whose 64-bit words
+/// `word` gives, least significant first, into `out`, overwriting every limb, as [`hash_words`]
+/// joins the limbs into words: for limbs of `B <= 64` bits, limb `i` holds the bits of word
+/// `i / (64 / B)` from `B * (i % (64 / B))` up, and a limb of 128 bits joins two words, the low
+/// one first. `limb` keeps the low bits of its argument as a limb. Each word is read once in
+/// ascending order, since `word` can decode the digits of a text.
+#[cfg(any(
+  all(test, not(any(karat_test_floats, karat_test_storage))),
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[inline]
+fn limbs_of_words_into<L, const N: usize>(
+  out: &mut [L; N],
+  word: impl Fn(usize) -> u64,
+  limb: impl Fn(u128) -> L,
+) {
+  if const { size_of::<L>() == 8 } {
+    for (i, slot) in out.iter_mut().enumerate() {
+      *slot = limb(u128::from(word(i)));
     }
-  })
+  } else if const { size_of::<L>() == 16 } {
+    for (i, slot) in out.iter_mut().enumerate() {
+      let low = u128::from(word(2 * i));
+      let high = u128::from(word(2 * i + 1));
+      *slot = limb(low | high << 64);
+    }
+  } else {
+    let limb_bits = 8 * size_of::<L>();
+    let per_word = 64 / limb_bits;
+    // The word that holds a limb of at most 64 bits, read at the first limb of the word.
+    let mut current = 0;
+    for (i, slot) in out.iter_mut().enumerate() {
+      if i.is_multiple_of(per_word) {
+        current = word(i / per_word);
+      }
+      *slot = limb(u128::from(current >> (limb_bits * (i % per_word))));
+    }
+  }
+}
+
+/// Like [`limbs_of_words`], when every 64-bit word from `count` up is zero (`!fill_ones`) or
+/// `u64::MAX` (`fill_ones`), so only words below `count` are read and the remaining limbs take the
+/// constant fill.
+#[inline]
+fn limbs_of_words_filled<L: Copy, const N: usize>(
+  word: impl Fn(usize) -> u64,
+  count: usize,
+  fill_ones: bool,
+  limb: impl Fn(u128) -> L,
+) -> [L; N] {
+  let fill_limb = limb(if fill_ones { u128::MAX } else { 0 });
+  if const { size_of::<L>() == 8 } {
+    let copy = count.min(N);
+    let mut out = [fill_limb; N];
+    let (head, _) = out.split_at_mut(copy);
+    for (i, slot) in head.iter_mut().enumerate() {
+      *slot = limb(u128::from(word(i)));
+    }
+    out
+  } else if const { size_of::<L>() == 16 } {
+    let full = (count / 2).min(N);
+    let mut out = [fill_limb; N];
+    let (head, _) = out.split_at_mut(full);
+    for (i, slot) in head.iter_mut().enumerate() {
+      let low = u128::from(word(2 * i));
+      let high = u128::from(word(2 * i + 1));
+      *slot = limb(low | high << 64);
+    }
+    if !count.is_multiple_of(2) && full < N {
+      let low = u128::from(word(2 * full));
+      let high = u128::from(if fill_ones { u64::MAX } else { 0 });
+      out[full] = limb(low | high << 64);
+    }
+    out
+  } else {
+    let limb_bits = 8 * size_of::<L>();
+    let per_word = 64 / limb_bits;
+    let copy = count.saturating_mul(per_word).min(N);
+    let mut out = [fill_limb; N];
+    let (head, _) = out.split_at_mut(copy);
+    let mut current = 0;
+    for (i, slot) in head.iter_mut().enumerate() {
+      if i.is_multiple_of(per_word) {
+        current = word(i / per_word);
+      }
+      *slot = limb(u128::from(current >> (limb_bits * (i % per_word))));
+    }
+    out
+  }
+}
+
+/// Writes the `N` limbs of type `L` of [`limbs_of_words_filled`] into `out`, overwriting every
+/// limb.
+#[cfg(any(
+  all(test, not(any(karat_test_floats, karat_test_storage))),
+  feature = "std",
+  feature = "alloc",
+  all(feature = "triomphe", target_has_atomic = "ptr")
+))]
+#[inline]
+fn limbs_of_words_filled_into<L: Copy, const N: usize>(
+  out: &mut [L; N],
+  word: impl Fn(usize) -> u64,
+  count: usize,
+  fill_ones: bool,
+  limb: impl Fn(u128) -> L,
+) {
+  let fill_limb = limb(if fill_ones { u128::MAX } else { 0 });
+  if const { size_of::<L>() == 8 } {
+    let copy = count.min(N);
+    let (head, tail) = out.split_at_mut(copy);
+    for (i, slot) in head.iter_mut().enumerate() {
+      *slot = limb(u128::from(word(i)));
+    }
+    tail.fill(fill_limb);
+  } else if const { size_of::<L>() == 16 } {
+    let full = (count / 2).min(N);
+    let (head, _) = out.split_at_mut(full);
+    for (i, slot) in head.iter_mut().enumerate() {
+      let low = u128::from(word(2 * i));
+      let high = u128::from(word(2 * i + 1));
+      *slot = limb(low | high << 64);
+    }
+    let mut written = full;
+    if !count.is_multiple_of(2) && written < N {
+      let low = u128::from(word(2 * written));
+      let high = u128::from(if fill_ones { u64::MAX } else { 0 });
+      out[written] = limb(low | high << 64);
+      written += 1;
+    }
+    out[written..].fill(fill_limb);
+  } else {
+    let limb_bits = 8 * size_of::<L>();
+    let per_word = 64 / limb_bits;
+    let copy = count.saturating_mul(per_word).min(N);
+    let (head, tail) = out.split_at_mut(copy);
+    let mut current = 0;
+    for (i, slot) in head.iter_mut().enumerate() {
+      if i.is_multiple_of(per_word) {
+        current = word(i / per_word);
+      }
+      *slot = limb(u128::from(current >> (limb_bits * (i % per_word))));
+    }
+    tail.fill(fill_limb);
+  }
 }
 
 /// The integer whose 64-bit words `word` gives, least significant first, cut to the 128 bits of a
