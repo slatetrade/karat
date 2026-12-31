@@ -37,11 +37,11 @@ jobs:
   test:
     name: windows-${{ matrix.piece }}
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 200
     strategy:
       fail-fast: false
       matrix:
-        piece: [library, tests, native]
+        piece: [library, tests, native, release]
     defaults:
       run:
         shell: bash
@@ -75,9 +75,6 @@ jobs:
       - name: Check core alone and test allocations without std
         if: ${{ !cancelled() && steps.rust.outcome == 'success' && matrix.piece == 'native' }}
         run: bash ci/native.sh memory
-      - name: Test optimized arithmetic, layouts and atomics
-        if: ${{ !cancelled() && steps.rust.outcome == 'success' && matrix.piece == 'native' }}
-        run: bash ci/native.sh release
       - name: Run 32-bit tests and check Windows on ARM64
         if: ${{ !cancelled() && steps.rust.outcome == 'success' && matrix.piece == 'native' }}
         run: bash ci/native.sh windows
@@ -99,3 +96,6 @@ jobs:
       - name: Link and load the Diesel clients
         if: ${{ !cancelled() && steps.clients.outcome == 'success' && matrix.piece == 'native' }}
         run: bash ci/native.sh clients
+      - name: Test optimized arithmetic, layouts and atomics
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' && matrix.piece == 'release' }}
+        run: bash ci/native.sh release
