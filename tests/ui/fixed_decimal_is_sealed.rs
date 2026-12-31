@@ -69,11 +69,23 @@ impl FixedDecimal for Local {
     Self
   }
 
-  fn repr(self) -> u8 {
+  fn into_repr(self) -> u8 {
     0
   }
 
+  fn as_repr(&self) -> &u8 {
+    &0
+  }
+
   fn from_repr(_: u8) -> Option<Self> {
+    Some(Self)
+  }
+
+  fn checked_copy_coefficient_le(&self, _: &mut [u8]) -> Option<()> {
+    Some(())
+  }
+
+  fn checked_from_coefficient_le(_: &[u8]) -> Option<Self> {
     Some(Self)
   }
 

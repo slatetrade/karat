@@ -1,23 +1,23 @@
 error[E0382]: use of moved value: `value`
- --> tests/ui/fixed_decimal_has_no_copy.rs:5:18
+ --> tests/ui/fixed_decimal_has_no_copy.rs:5:23
   |
 4 | fn repr_and_value<T: FixedDecimal>(value: T) -> (T::Repr, T) {
   |                                    ----- move occurs because `value` has type `T`, which does not implement the `Copy` trait
-5 |   (value.repr(), value)
-  |          ------  ^^^^^ value used here after move
+5 |   (value.into_repr(), value)
+  |          -----------  ^^^^^ value used here after move
   |          |
   |          `value` moved due to this method call
   |
-note: `karat::traits::FixedDecimal::repr` takes ownership of the receiver `self`, which moves `value`
+note: `karat::traits::FixedDecimal::into_repr` takes ownership of the receiver `self`, which moves `value`
  --> src/decimal/traits/mod.rs
   |
   | pub trait FixedDecimal:
 ...
-  |   fn repr(self) -> Self::Repr;
-  |           ^^^^
+  |   fn into_repr(self) -> Self::Repr;
+  |                ^^^^
 help: you can `clone` the value and consume it, but this might not be your desired behavior
   |
-5 |   (value.clone().repr(), value)
+5 |   (value.clone().into_repr(), value)
   |         ++++++++
 help: consider further restricting type parameter `T` with trait `Copy`
   |

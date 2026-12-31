@@ -15,7 +15,7 @@ use typenum::{
 
 use super::{
   ConstDecimalOne, ConstFixedDecimal, ConvertTo, DecimalAssign, DecimalFloat, DecimalOne, DivRound,
-  ExactMul, FixedDecimal, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo,
+  FixedDecimal, SignedFixedDecimal, UnsignedFixedDecimal, WidenTo, WideningMul,
 };
 use crate::{
   ConvertError, Decimal, DivideError, FromFloatError, InlineStorage, ParseErrorKind, QuantizeError,
@@ -73,8 +73,8 @@ macro_rules! assert_fixed {
     for value in &values {
       assert_eq!(FixedDecimal::is_zero(value), value.is_zero(), "{value}");
       assert_eq!(FixedDecimal::is_positive(value), value.is_positive(), "{value}");
-      assert_eq!(FixedDecimal::repr(*value), value.repr(), "{value}");
-      assert_eq!(<T as FixedDecimal>::from_repr(value.repr()), Some(*value), "{value}");
+      assert_eq!(FixedDecimal::into_repr(*value), value.into_repr(), "{value}");
+      assert_eq!(<T as FixedDecimal>::from_repr(value.into_repr()), Some(*value), "{value}");
       for rhs in &values {
         assert_eq!(
           FixedDecimal::checked_add(value, rhs),
@@ -118,7 +118,7 @@ macro_rules! assert_fixed {
     );
     assert!(FixedDecimal::is_multiple_of(&T::ZERO, &T::ZERO));
     assert!(!FixedDecimal::is_multiple_of(&unit, &T::ZERO));
-    let beyond = InlineCore::checked_mul_pow10(&unit.repr(), T::DIGITS, Token::new()).unwrap();
+    let beyond = InlineCore::checked_mul_pow10(&unit.into_repr(), T::DIGITS, Token::new()).unwrap();
     assert_eq!(<T as FixedDecimal>::from_repr(beyond), None);
     assert_eq!(T::from_repr(beyond), None);
   })+};
@@ -146,7 +146,7 @@ macro_rules! assert_signed {
         FixedDecimal::quantize(&unit, &unit.neg(), RoundingMode::Up),
         Err(QuantizeError::InvalidStep)
       );
-      let beyond = InlineCore::checked_mul_pow10(&unit.repr(), T::DIGITS, Token::new()).unwrap();
+      let beyond = InlineCore::checked_mul_pow10(&unit.into_repr(), T::DIGITS, Token::new()).unwrap();
       let below = InlineCore::checked_neg(&beyond, Token::new()).unwrap();
       assert_eq!(<T as FixedDecimal>::from_repr(below), None);
     }
@@ -550,13 +550,13 @@ macro_rules! assert_floats {
             "{x}, {mode}"
           );
           assert_eq!(
-            <T as DecimalFloat>::from_f64_shortest(x, mode),
-            T::from_f64_shortest(x, mode),
+            <T as DecimalFloat>::shortest_from_f64(x, mode),
+            T::shortest_from_f64(x, mode),
             "{x}, {mode}"
           );
           assert_eq!(
-            <T as DecimalFloat>::from_f32_shortest(narrow, mode),
-            T::from_f32_shortest(narrow, mode),
+            <T as DecimalFloat>::shortest_from_f32(narrow, mode),
+            T::shortest_from_f32(narrow, mode),
             "{x}, {mode}"
           );
         }
@@ -625,7 +625,7 @@ fn the_example_of_decimal_float_in_the_docs() -> Result<(), Box<dyn core::error:
 
   // A measurement read by its shortest text into any decimal type.
   fn reading<T: DecimalFloat>(value: f64) -> Result<T, FromFloatError> {
-    T::from_f64_shortest(value, RoundingMode::HalfEven)
+    T::shortest_from_f64(value, RoundingMode::HalfEven)
   }
 
   type Price = Decimal<U10, U8>;
@@ -682,7 +682,7 @@ fn without_copy<T: FixedDecimal>(values: &[T]) -> (Option<T>, T, T, Option<T>) {
   let largest = values
     .iter()
     .fold(T::min_value(), |largest, value| largest.max(value.clone()));
-  let rebuilt = T::from_repr(largest.clone().repr());
+  let rebuilt = T::from_repr(largest.clone().into_repr());
   (sum, smallest, largest, rebuilt)
 }
 
@@ -997,17 +997,17 @@ fn negation_through_the_bound_of_the_scaled() {
 }
 
 /// Compiles only if the product of `P` and `Q` is `O`.
-fn product<P: ExactMul<Q, Output = O>, Q, O>() {}
+fn product<P: WideningMul<Q, Output = O>, Q, O>() {}
 
 /// The total of the products of the pairs, through the bound `FixedDecimal` of `Output`.
-fn total<P: ExactMul<Q>, Q>(pairs: &[(P, Q)]) -> Option<P::Output> {
+fn total<P: WideningMul<Q>, Q>(pairs: &[(P, Q)]) -> Option<P::Output> {
   pairs.iter().try_fold(P::Output::zero(), |sum, (lhs, rhs)| {
-    sum.checked_add(&lhs.exact_mul(rhs))
+    sum.checked_add(&lhs.widening_mul(rhs))
   })
 }
 
 #[test]
-fn exact_mul_is_the_inherent_one() {
+fn widening_mul_is_the_inherent_one() {
   type Price = Decimal<U10, U8>;
   type Quantity = Decimal<U12, U8>;
   type Volume = Decimal<U10, U9, u64>;
@@ -1031,8 +1031,8 @@ fn exact_mul_is_the_inherent_one() {
   ] {
     for rhs in [Quantity::MIN, Quantity::MAX, "-0.0015".parse().unwrap()] {
       assert_eq!(
-        ExactMul::exact_mul(&lhs, &rhs),
-        lhs.exact_mul(&rhs),
+        WideningMul::widening_mul(&lhs, &rhs),
+        lhs.widening_mul(&rhs),
         "{lhs} * {rhs}"
       );
     }
@@ -1040,15 +1040,15 @@ fn exact_mul_is_the_inherent_one() {
   for lhs in [Volume::ZERO, Volume::MAX, "64250.5".parse().unwrap()] {
     for rhs in [Lots::ZERO, Lots::MAX, "0.0015".parse().unwrap()] {
       assert_eq!(
-        ExactMul::exact_mul(&lhs, &rhs),
-        lhs.exact_mul(&rhs),
+        WideningMul::widening_mul(&lhs, &rhs),
+        lhs.widening_mul(&rhs),
         "{lhs} * {rhs}"
       );
     }
     for rhs in [Quantity::MIN, Quantity::MAX] {
       assert_eq!(
-        ExactMul::exact_mul(&lhs, &rhs),
-        lhs.exact_mul(&rhs),
+        WideningMul::widening_mul(&lhs, &rhs),
+        lhs.widening_mul(&rhs),
         "{lhs} * {rhs}"
       );
     }
@@ -1056,16 +1056,16 @@ fn exact_mul_is_the_inherent_one() {
   for lhs in [Large::MIN, Large::MAX, "-1e18".parse().unwrap()] {
     for rhs in [Large::MIN, Large::MAX, "1e-19".parse().unwrap()] {
       assert_eq!(
-        ExactMul::exact_mul(&lhs, &rhs),
-        lhs.exact_mul(&rhs),
+        WideningMul::widening_mul(&lhs, &rhs),
+        lhs.widening_mul(&rhs),
         "{lhs} * {rhs}"
       );
     }
   }
   for lhs in [Supply::MAX, "1.5".parse().unwrap()] {
     assert_eq!(
-      ExactMul::exact_mul(&lhs, &Volume::MAX),
-      lhs.exact_mul(&Volume::MAX),
+      WideningMul::widening_mul(&lhs, &Volume::MAX),
+      lhs.widening_mul(&Volume::MAX),
       "{lhs}"
     );
   }
@@ -1253,10 +1253,10 @@ mod collisions {
   )]
   use crate::{
     ArrayInteger, CheckedOps, ConstDecimalOne, ConstFixedDecimal, ConstFixedInteger,
-    ConstIntegerOne, ConvertTo, Decimal, DecimalFloat, DecimalOne, DivRound, ExactMul,
-    FixedDecimal, FixedInteger, FromLimbs, IntegerFloat, IntegerOne, NativeInteger, OverflowingOps,
+    ConstIntegerOne, ConvertTo, Decimal, DecimalFloat, DecimalOne, DivRound, FixedDecimal,
+    FixedInteger, FromLimbs, IntegerFloat, IntegerOne, NativeInteger, OverflowingOps,
     SaturatingOps, Scaled, SignedFixedDecimal, SignedFixedInteger, StrictOps, UncheckedOps,
-    UnsignedFixedDecimal, UnsignedFixedInteger, WidenTo, WrappingOps, i256, u256,
+    UnsignedFixedDecimal, UnsignedFixedInteger, WidenTo, WideningMul, WrappingOps, i256, u256,
   };
 
   type Price = Decimal<U10, U8>;

@@ -51,7 +51,7 @@ macro_rules! check_type {
     let values: Vec<$t> = (0..samples(<$t>::DIGITS))
       .map(|_| <$t as Arbitrary>::arbitrary(&mut g))
       .collect();
-    check_values(stringify!($t), &values, <$t>::repr, <$t>::from_repr);
+    check_values(stringify!($t), &values, <$t>::into_repr, <$t>::from_repr);
     // The values that `samples` adds above 256 digits are for the digit counts alone: shrinking
     // takes the first `SAMPLES`, as for every type.
     for &value in values.iter().take(SAMPLES) {
@@ -100,16 +100,16 @@ fn shrink_greedy(start: D, fails: fn(D) -> bool) -> D {
 
 #[test]
 fn greedy_shrinking_ends_on_a_value_whose_candidates_pass() {
-  let large: fn(D) -> bool = |value| value.repr().unsigned_abs() >= 100_000;
-  let shrink = |start| shrink_greedy(D::from_repr(start).unwrap(), large).repr();
+  let large: fn(D) -> bool = |value| value.into_repr().unsigned_abs() >= 100_000;
+  let shrink = |start| shrink_greedy(D::from_repr(start).unwrap(), large).into_repr();
   assert_eq!(shrink(123_456_789), 123_456);
   assert_eq!(shrink(-123_456_789), 123_456);
-  assert_eq!(shrink(D::MAX.repr()), 999_999);
+  assert_eq!(shrink(D::MAX.into_repr()), 999_999);
 
   let failures: [fn(D) -> bool; 3] = [
     large,
     |value| value.is_negative(),
-    |value| value.repr() % 2 != 0,
+    |value| value.into_repr() % 2 != 0,
   ];
   let mut g = seeded();
   for _ in 0..SAMPLES {

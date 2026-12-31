@@ -569,7 +569,7 @@ fn a_decimal_is_written_as_its_coefficient_and_read_with_a_check() {
   assert_eq!(Price::from_repr(max + 1), None);
 
   let wide = dec!(-1 as Decimal<U20, U20>);
-  let coefficient = wide.repr();
+  let coefficient = wide.into_repr();
   assert_eq!(bytes_of(&wide), bytes_of(coefficient.as_limbs()));
   let rounded = Rounded::<Price, Down>::new(prices[0]);
   assert_eq!(bytes_of(&rounded), bytes_of(&prices[0]));

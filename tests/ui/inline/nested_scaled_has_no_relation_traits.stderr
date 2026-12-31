@@ -145,7 +145,7 @@ note: required by a bound in `divides`
 13 | fn divides<A: DivRound<B, C>, B, C>() {}
    |               ^^^^^^^^^^^^^^ required by this bound in `divides`
 
-error[E0277]: the trait bound `Scaled<Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>, i32>>>: ExactMul<Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>>>>` is not satisfied
+error[E0277]: the trait bound `Scaled<Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>, i32>>>: WideningMul<Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>>>>` is not satisfied
   --> tests/ui/inline/nested_scaled_has_no_relation_traits.rs:29:16
    |
 29 |   multiplies::<Scaled<Scaled<Narrow>>, Scaled<Scaled<Wide>>>();
@@ -162,12 +162,12 @@ error[E0277]: the trait bound `Scaled<Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, 
              Scaled<Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 14]>>>
            and $N others
    = note: required for `Scaled<Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>, i32>>>` to implement `FixedDecimal`
-   = note: required for `Scaled<Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>, i32>>>` to implement `ExactMul<Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>>>>`
+   = note: required for `Scaled<Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>, i32>>>` to implement `WideningMul<Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>>>>`
 note: required by a bound in `multiplies`
   --> tests/ui/inline/nested_scaled_has_no_relation_traits.rs:15:18
    |
-15 | fn multiplies<A: ExactMul<B>, B>() {}
-   |                  ^^^^^^^^^^^ required by this bound in `multiplies`
+15 | fn multiplies<A: WideningMul<B>, B>() {}
+   |                  ^^^^^^^^^^^^^^ required by this bound in `multiplies`
 
 error[E0277]: the trait bound `Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>>>: FromStr` is not satisfied
   --> tests/ui/inline/nested_scaled_has_no_relation_traits.rs:29:16
@@ -187,12 +187,12 @@ error[E0277]: the trait bound `Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, 
              Scaled<Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 14]>>>
            and $N others
    = note: required for `Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>>>` to implement `FixedDecimal`
-   = note: required for `Scaled<Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>, i32>>>` to implement `ExactMul<Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>>>>`
+   = note: required for `Scaled<Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>, i32>>>` to implement `WideningMul<Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>>>>`
 note: required by a bound in `multiplies`
   --> tests/ui/inline/nested_scaled_has_no_relation_traits.rs:15:18
    |
-15 | fn multiplies<A: ExactMul<B>, B>() {}
-   |                  ^^^^^^^^^^^ required by this bound in `multiplies`
+15 | fn multiplies<A: WideningMul<B>, B>() {}
+   |                  ^^^^^^^^^^^^^^ required by this bound in `multiplies`
 
 error[E0277]: the trait bound `Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B0>, i128>>>: FromStr` is not satisfied
   --> tests/ui/inline/nested_scaled_has_no_relation_traits.rs:29:16
@@ -212,9 +212,9 @@ error[E0277]: the trait bound `Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, 
              Scaled<Decimal<I, F, Uint<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B1>, B0>, B0>, B0>, B0>, B0>, B0>, B0>, [u64; 14]>>>
            and $N others
    = note: required for `Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B1>, B0>, B0>, i128>>>` to implement `FixedDecimal`
-   = note: required for `Scaled<Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>, i32>>>` to implement `ExactMul<Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>>>>`
+   = note: required for `Scaled<Scaled<Decimal<UInt<UInt<UTerm, B1>, B0>, UInt<UInt<UInt<UTerm, B1>, B0>, B0>, i32>>>` to implement `WideningMul<Scaled<Scaled<Decimal<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B1>, B0>, UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, i64>>>>`
 note: required by a bound in `multiplies`
   --> tests/ui/inline/nested_scaled_has_no_relation_traits.rs:15:18
    |
-15 | fn multiplies<A: ExactMul<B>, B>() {}
-   |                  ^^^^^^^^^^^ required by this bound in `multiplies`
+15 | fn multiplies<A: WideningMul<B>, B>() {}
+   |                  ^^^^^^^^^^^^^^ required by this bound in `multiplies`

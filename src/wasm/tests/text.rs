@@ -85,9 +85,9 @@ fn decimal_coefficient_and_scale() {
     ),
   ] {
     let price = codec::decimal::<Price>(s).unwrap();
-    assert_eq!(price.repr(), coefficient);
+    assert_eq!(price.into_repr(), coefficient);
     let quote = codec::decimal::<Quote>(s).unwrap();
-    assert_eq!(quote.value().repr(), coefficient);
+    assert_eq!(quote.value().into_repr(), coefficient);
     assert_eq!(quote.scale(), scale);
     assert_eq!(codec::scaled(&quote, string).unwrap(), spelling);
   }
@@ -106,9 +106,16 @@ fn decimal_coefficient_and_scale() {
     assert_eq!(codec::decimal::<Price>(s), Err(expected));
   }
   assert_eq!(codec::decimal::<Amount>("-0.00"), Err(E::Negative));
-  assert_eq!(codec::decimal::<Decimal<U0, U2>>(".01").unwrap().repr(), 1);
   assert_eq!(
-    codec::decimal::<Decimal<U2, U0>>("99.0").unwrap().repr(),
+    codec::decimal::<Decimal<U0, U2>>(".01")
+      .unwrap()
+      .into_repr(),
+    1
+  );
+  assert_eq!(
+    codec::decimal::<Decimal<U2, U0>>("99.0")
+      .unwrap()
+      .into_repr(),
     99
   );
   let p = codec::decimal::<Price>("1.25").unwrap();
@@ -129,7 +136,7 @@ fn decimal_coefficient_and_scale() {
     "-9999999999.99999999"
   );
   assert_eq!(codec::decimal::<Quote>("0e-65536"), Err(E::ScaleTooLarge));
-  assert_eq!(codec::decimal::<Price>("0e-65536").unwrap().repr(), 0);
+  assert_eq!(codec::decimal::<Price>("0e-65536").unwrap().into_repr(), 0);
   for scale in [65534u16, 65535] {
     let quote = codec::decimal::<Quote>(&format!("0e-{scale}")).unwrap();
     assert_eq!(quote.scale(), scale);

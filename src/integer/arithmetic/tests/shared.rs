@@ -241,6 +241,28 @@ pub(super) fn address<L, const N: usize>(array: &[L; N]) -> *const [L; N] {
   array
 }
 
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn boxed_build_placement() {
+  fn check<const N: usize>(staged: bool) {
+    let (owner, filled_at) = <Box<[u8; N]> as UintCore>::build(
+      |out| {
+        out.fill(0xb5);
+        address(out)
+      },
+      Token::new(),
+    );
+    assert_eq!(address(owner.as_ref()) != filled_at, staged);
+    assert_eq!(*owner, [0xb5; N]);
+  }
+  check::<255>(crate::WORK_STACK >= 255);
+  check::<256>(crate::WORK_STACK >= 256);
+  check::<257>(crate::WORK_STACK >= 257);
+  check::<511>(crate::WORK_STACK >= 511);
+  check::<512>(crate::WORK_STACK >= 512);
+  check::<513>(false);
+}
+
 /// A second owner of the value of `storage`, for a shared pointer, which then keeps that value when
 /// a write gives `storage` a new allocation.
 pub(super) fn witness<P: Heap<L, N>, L, const N: usize>(storage: &P) -> Option<P> {
@@ -410,16 +432,29 @@ macro_rules! common_rows {
     let storage_bits = <L as bigint::Limb>::BITS * N as u32;
     let storage_bytes = size_of::<[L; N]>();
     row!($core::zero());
+    let (built, filled_at) = <P as $core>::build(
+      |out| {
+        out.copy_from_slice(&samples.values[0]);
+        address(out)
+      },
+      Token::new(),
+    );
+    // A small box copies the writer's array. A zero-sized box has no payload address.
+    if !P::IN_PLACE || storage_bytes != 0 {
+      let staged = P::IN_PLACE && storage_bytes <= crate::WORK_STACK.min(512);
+      assert_eq!(address(built.array()) != filled_at, staged);
+    }
+    assert_eq!(built.array(), &samples.values[0]);
     for a in &samples.values {
       let x = P::new(*a);
       // The protocol lends the array in the pointer, puts a value in an allocation of its own, and
       // stores one: in place, or for a shared pointer in a new allocation.
       assert!(core::ptr::eq($core::inline(&x, Token::new()), address(x.array())));
-      assert_eq!(*<P as $core>::from_inline(*a, Token::new()).array(), *a);
+      assert_eq!(*<P as $core>::from_inline(a, Token::new()).array(), *a);
       let old = samples.values[0];
-      let mut target = <P as $core>::from_inline(old, Token::new());
+      let mut target = <P as $core>::from_inline(&old, Token::new());
       let (before, other) = (address(target.array()), witness(&target));
-      $core::set_inline(&mut target, *a, Token::new());
+      $core::set_inline(&mut target, a, Token::new());
       written(&target, a, before, other, &old, &format!("set_inline of {a:?}"));
       row!($core::compare_u128(&x => a; 0));
       row!($core::compare_u128(&x => a; 1));
@@ -551,24 +586,17 @@ macro_rules! common_rows {
       row!($core::overflowing_sub_bits(&x => a, &y => b; bits));
       row!($core::overflowing_mul_bits(&x => a, &y => b; bits));
       row!($core::checked_mul_bits(&x => a, &y => b; bits));
-      // The steps of a fold share a working space, and give what the rows above give.
-      let mut work: <P as $core>::ProductWork = Default::default();
-      assert_eq!(
-        $core::overflowing_mul_bits_in_fold(&x, &y, bits, &mut work, Token::new()).unbox(),
-        $core::overflowing_mul_bits(a, b, bits, Token::new()),
-        "overflowing_mul_bits_in_fold of {a:?} and {b:?}"
-      );
-      assert_eq!(
-        $core::checked_mul_bits_in_fold(&x, &y, bits, &mut work, Token::new()).unbox(),
-        $core::checked_mul_bits(a, b, bits, Token::new()),
-        "checked_mul_bits_in_fold of {a:?} and {b:?}"
-      );
-      row!($core::div_rem_bits(&x => a, &y => b; bits));
-      row!($core::div_rem_euclid_bits(&x => a, &y => b; bits));
-      row!($core::div_floor_bits(&x => a, &y => b; bits));
-      row!($core::div_ceil_bits(&x => a, &y => b; bits));
-      row!($core::next_multiple_of_bits(&x => a, &y => b; bits));
-      row!($core::checked_div_exact_bits(&x => a, &y => b; bits));
+      for mode in [crate::int::DivMode::Truncate, crate::int::DivMode::Euclid] {
+        row!($core::quotient_remainder_bits(&x => a, &y => b; bits, mode));
+        row!($core::quotient_bits(&x => a, &y => b; bits, mode));
+        row!($core::remainder_bits(&x => a, &y => b; bits, mode));
+      }
+      for round in [crate::RoundingMode::Floor, crate::RoundingMode::Ceiling] {
+        let mode = crate::int::DivMode::Round(round);
+        row!($core::quotient_bits(&x => a, &y => b; bits, mode));
+      }
+      row!($core::multiple_bits(&x => a, &y => b; bits, true));
+      row!($core::exact_division_bits(&x => a, &y => b; bits));
       row!($core::checked_ilog(&x => a, &y => b));
       row!($core::midpoint(&x => a, &y => b));
       row!($core::and(&x => a, &y => b));
@@ -606,6 +634,26 @@ macro_rules! common_rows {
       <[L; N] as $core>::from_words(scrambled, bits, Token::new()),
       "from_words of scrambled words"
     );
+    for count in [0, 1, 2, 3, 4] {
+      for fill_ones in [false, true] {
+        let fill = if fill_ones { u64::MAX } else { 0 };
+        let expected = <[L; N] as $core>::from_words(
+          |index| if index < count { scrambled(index) } else { fill },
+          bits,
+          Token::new(),
+        );
+        assert_eq!(
+          <[L; N] as $core>::from_words_filled(scrambled, count, fill_ones, bits, Token::new()),
+          expected,
+          "inline from_words_filled count={count} fill_ones={fill_ones}"
+        );
+        assert_eq!(
+          *<P as $core>::from_words_filled(scrambled, count, fill_ones, bits, Token::new()).array(),
+          expected,
+          "heap from_words_filled count={count} fill_ones={fill_ones}"
+        );
+      }
+    }
     let field_bits = bits.min(128);
     let max_start = 128 - field_bits;
     for source in [0, 1, 0xdead_beef_cafe_babe_0123_4567_89ab_cdef, u128::MAX] {

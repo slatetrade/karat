@@ -1,7 +1,7 @@
 //! Tests for the bridge between [`Decimal`], [`Scaled`] and [`Float`](crate::Float) in every
 //! format and storage: conversions from decimals into any float (`FloatSource`, `to_f128`), from
 //! any float's exact binary value (`round_from_float`, `round_from_f128`), and from any float's
-//! shortest text (`from_float_shortest`), including `Scaled`, constants, heap storages and generic
+//! shortest text (`shortest_from_float`), including `Scaled`, constants, heap storages and generic
 //! code.
 
 use core::any::type_name;
@@ -1434,7 +1434,7 @@ fn heap_storages_round_from_float() {
   check::<Decimal<U19, U56, Int<U256, TriompheArc<[u64; 4]>>>>();
 }
 
-/// Oracle for `T::from_float_shortest(x, mode)` derived from `format!("{x:e}")` rounded once by
+/// Oracle for `T::shortest_from_float(x, mode)` derived from `format!("{x:e}")` rounded once by
 /// `bigint::round`.
 fn expected_shortest_from_float<T: FixedDecimal, S: FloatBits>(
   model: Model,
@@ -1493,10 +1493,10 @@ fn expected_shortest_from_float<T: FixedDecimal, S: FloatBits>(
   in_type(&rounded)
 }
 
-/// `from_float_shortest` on `f64` and `f32` matches `from_f64_shortest` and `from_f32_shortest`,
+/// `shortest_from_float` on `f64` and `f32` matches `shortest_from_f64` and `shortest_from_f32`,
 /// which read core's formatted text.
 #[test]
-fn from_float_shortest_matches_core_for_f64_and_f32() {
+fn shortest_from_float_matches_core_for_f64_and_f32() {
   type Wide = Decimal<U38, U38, i256>;
   let f64s = [
     0.0,
@@ -1539,42 +1539,42 @@ fn from_float_shortest_matches_core_for_f64_and_f32() {
   for mode in MODES {
     for x in f64s {
       assert_eq!(
-        Di64::from_float_shortest(x, mode),
-        Di64::from_f64_shortest(x, mode),
+        Di64::shortest_from_float(x, mode),
+        Di64::shortest_from_f64(x, mode),
         "f64 {x:e} into Di64 ({mode})"
       );
       assert_eq!(
-        Wide::from_float_shortest(x, mode),
-        Wide::from_f64_shortest(x, mode),
+        Wide::shortest_from_float(x, mode),
+        Wide::shortest_from_f64(x, mode),
         "f64 {x:e} into Wide ({mode})"
       );
       assert_eq!(
-        Du64::from_float_shortest(x, mode),
-        Du64::from_f64_shortest(x, mode),
+        Du64::shortest_from_float(x, mode),
+        Du64::shortest_from_f64(x, mode),
         "f64 {x:e} into Du64 ({mode})"
       );
     }
     for x in f32s {
       assert_eq!(
-        Di64::from_float_shortest(x, mode),
-        Di64::from_f32_shortest(x, mode),
+        Di64::shortest_from_float(x, mode),
+        Di64::shortest_from_f32(x, mode),
         "f32 {x:e} into Di64 ({mode})"
       );
       assert_eq!(
-        Wide::from_float_shortest(x, mode),
-        Wide::from_f32_shortest(x, mode),
+        Wide::shortest_from_float(x, mode),
+        Wide::shortest_from_f32(x, mode),
         "f32 {x:e} into Wide ({mode})"
       );
       assert_eq!(
-        Du64::from_float_shortest(x, mode),
-        Du64::from_f32_shortest(x, mode),
+        Du64::shortest_from_float(x, mode),
+        Du64::shortest_from_f32(x, mode),
         "f32 {x:e} into Du64 ({mode})"
       );
     }
   }
 }
 
-/// Checks `from_float_shortest` on `patterns` of format `S` against `format!("{x:e}")` rounded by
+/// Checks `shortest_from_float` on `patterns` of format `S` against `format!("{x:e}")` rounded by
 /// `bigint::round`, into `Di64`, `Di128`, `Decimal<U38, U38, i256>` and `D0x308`.
 #[inline(never)]
 fn check_shortest_patterns<S: FloatBits>(model: Model, patterns: &[u128]) {
@@ -1588,25 +1588,25 @@ fn check_shortest_patterns<S: FloatBits>(model: Model, patterns: &[u128]) {
     let x = S::from_bits_u128(bits);
     for &mode in modes {
       assert_eq!(
-        Di64::from_float_shortest(x, mode),
+        Di64::shortest_from_float(x, mode),
         expected_shortest_from_float::<Di64, S>(model, bits, mode),
         "{bits:#x} ({}) -> Di64 ({mode})",
         type_name::<S>()
       );
       assert_eq!(
-        Di128::from_float_shortest(x, mode),
+        Di128::shortest_from_float(x, mode),
         expected_shortest_from_float::<Di128, S>(model, bits, mode),
         "{bits:#x} ({}) -> Di128 ({mode})",
         type_name::<S>()
       );
       assert_eq!(
-        D38x38::from_float_shortest(x, mode),
+        D38x38::shortest_from_float(x, mode),
         expected_shortest_from_float::<D38x38, S>(model, bits, mode),
         "{bits:#x} ({}) -> D38x38 ({mode})",
         type_name::<S>()
       );
       assert_eq!(
-        D0x308::from_float_shortest(x, mode),
+        D0x308::shortest_from_float(x, mode),
         expected_shortest_from_float::<D0x308, S>(model, bits, mode),
         "{bits:#x} ({}) -> D0x308 ({mode})",
         type_name::<S>()
@@ -1615,12 +1615,12 @@ fn check_shortest_patterns<S: FloatBits>(model: Model, patterns: &[u128]) {
   }
 }
 
-/// All nine karat float formats read through `from_float_shortest` match `format!("{x:e}")`
+/// All nine karat float formats read through `shortest_from_float` match `format!("{x:e}")`
 /// rounded by `bigint::round`: every number of the formats of 8 bits or fewer, every 61st of the
 /// 16-bit formats (all in Full), and random `f80` and `f128` values (whose shortest texts reach 36
 /// digits).
 #[test]
-fn karat_formats_from_float_shortest_match_display_text() {
+fn karat_formats_shortest_from_float_match_display_text() {
   let step_small = if tier().is_miri() { 16 } else { 1 };
   let p8: Vec<u128> = (0..256u128).step_by(step_small).collect();
   let p6: Vec<u128> = (0..64u128).step_by(step_small.min(8)).collect();
@@ -1679,10 +1679,10 @@ fn karat_formats_from_float_shortest_match_display_text() {
   check_shortest_patterns::<aliases::f128>(F128, &f128s);
 }
 
-/// Direct tests of `Decimal::from_shortest` at the edges of `u128`, especially 38 vs 39 dropped
+/// Direct tests of `Decimal::shortest_from` at the edges of `u128`, especially 38 vs 39 dropped
 /// digits (`10^38` fits in `u128`, `10^39` does not).
 #[test]
-fn from_shortest_at_u128_edges() {
+fn shortest_from_at_u128_edges() {
   type Small = Decimal<U1, U0, i8>;
   type Full128 = Decimal<U38, U0, i128>;
   let half_36 = 5u128 * 10u128.pow(35);
@@ -1727,14 +1727,14 @@ fn from_shortest_at_u128_edges() {
             }
           };
           assert_eq!(
-            Small::from_shortest(negative, digits, exponent, mode),
+            Small::shortest_from(negative, digits, exponent, mode),
             in_type::<Small>(&expected_coeff),
-            "Small from_shortest neg={negative} digits={digits} exp={exponent} mode={mode}"
+            "Small shortest_from neg={negative} digits={digits} exp={exponent} mode={mode}"
           );
           assert_eq!(
-            Full128::from_shortest(negative, digits, exponent, mode),
+            Full128::shortest_from(negative, digits, exponent, mode),
             in_type::<Full128>(&expected_coeff),
-            "Full128 from_shortest neg={negative} digits={digits} exp={exponent} mode={mode}"
+            "Full128 shortest_from neg={negative} digits={digits} exp={exponent} mode={mode}"
           );
         }
       }
@@ -1748,7 +1748,7 @@ fn golden_shortest_floats_into_decimals() {
   fn assert_texts<T: DecimalFloat, S: BinaryFloat>(x: S, expected: [&str; 8], label: &str) {
     for (mode, text) in MODES.into_iter().zip(expected) {
       assert_eq!(
-        T::from_float_shortest(x, mode),
+        T::shortest_from_float(x, mode),
         Ok(value(text)),
         "{label} ({mode})"
       );
@@ -1758,7 +1758,7 @@ fn golden_shortest_floats_into_decimals() {
     for (mode, coeff) in MODES.into_iter().zip(expected) {
       let big: BigInt = coeff.parse().expect("coefficient");
       assert_eq!(
-        T::from_float_shortest(x, mode),
+        T::shortest_from_float(x, mode),
         Ok(of_coefficient(&big)),
         "{label} ({mode})"
       );
@@ -1886,26 +1886,26 @@ fn golden_shortest_floats_into_decimals() {
   );
 }
 
-/// `Scaled::from_float_shortest` takes the fraction digits of the shortest text, at most those of
+/// `Scaled::shortest_from_float` takes the fraction digits of the shortest text, at most those of
 /// the type.
 #[test]
-fn scaled_from_float_shortest_scales() {
+fn scaled_shortest_from_float_scales() {
   type Fine = Scaled<Di64>;
   type Cents = Scaled<Decimal<U10, U2, i64>>;
   let tenth =
-    Fine::from_float_shortest(aliases::f16::from_bits(0x2e66), RoundingMode::HalfEven).unwrap();
+    Fine::shortest_from_float(aliases::f16::from_bits(0x2e66), RoundingMode::HalfEven).unwrap();
   assert_eq!((tenth.to_string(), tenth.scale()), (String::from("0.1"), 1));
   let max =
-    Fine::from_float_shortest(aliases::f16::from_bits(0x7bff), RoundingMode::HalfEven).unwrap();
+    Fine::shortest_from_float(aliases::f16::from_bits(0x7bff), RoundingMode::HalfEven).unwrap();
   assert_eq!((max.to_string(), max.scale()), (String::from("65500"), 0));
-  let neg_zero = Fine::from_float_shortest(aliases::f16::NEG_ZERO, RoundingMode::HalfEven).unwrap();
+  let neg_zero = Fine::shortest_from_float(aliases::f16::NEG_ZERO, RoundingMode::HalfEven).unwrap();
   assert_eq!(
     (neg_zero.to_string(), neg_zero.scale()),
     (String::from("0"), 0)
   );
   // Clamped to `FRACTION` when the shortest text has more fraction digits than the type.
   let third =
-    Cents::from_float_shortest(aliases::f16::from_bits(0xb555), RoundingMode::HalfEven).unwrap();
+    Cents::shortest_from_float(aliases::f16::from_bits(0xb555), RoundingMode::HalfEven).unwrap();
   assert_eq!(
     (third.to_string(), third.scale()),
     (String::from("-0.33"), 2)
@@ -1919,7 +1919,7 @@ fn scaled_from_float_shortest_scales() {
   all(feature = "triomphe", target_has_atomic = "ptr")
 ))]
 #[test]
-fn heap_storages_from_float_shortest() {
+fn heap_storages_shortest_from_float() {
   fn check<T: DecimalFloat>()
   where
     T::Inline: DecimalFloat,
@@ -1940,14 +1940,14 @@ fn heap_storages_from_float_shortest() {
     for mode in MODES {
       for x in f16s {
         assert_eq!(
-          T::from_float_shortest(x, mode).map(|v| v.to_inline()),
-          <T::Inline as DecimalFloat>::from_float_shortest(x, mode)
+          T::shortest_from_float(x, mode).map(|v| v.to_inline()),
+          <T::Inline as DecimalFloat>::shortest_from_float(x, mode)
         );
       }
       for x in f128s {
         assert_eq!(
-          T::from_float_shortest(x, mode).map(|v| v.to_inline()),
-          <T::Inline as DecimalFloat>::from_float_shortest(x, mode)
+          T::shortest_from_float(x, mode).map(|v| v.to_inline()),
+          <T::Inline as DecimalFloat>::shortest_from_float(x, mode)
         );
       }
     }
@@ -1966,7 +1966,7 @@ fn heap_storages_from_float_shortest() {
 
 /// Generic round-trip converting a decimal into a float and back through its shortest text.
 fn twice<D: DecimalFloat, T: BinaryFloat>(x: &D, mode: RoundingMode) -> Result<D, FromFloatError> {
-  D::from_float_shortest(T::round_from(x, mode), mode)
+  D::shortest_from_float(T::round_from(x, mode), mode)
 }
 
 /// Converting an 18-digit decimal (or its `Scaled`) into `f128` and back through its shortest text
@@ -2015,7 +2015,7 @@ fn the_bridge_example_in_the_docs() -> Result<(), FromFloatError> {
     "0.09997559"
   );
   assert_eq!(
-    Quote::from_float_shortest(half, RoundingMode::HalfEven)?,
+    Quote::shortest_from_float(half, RoundingMode::HalfEven)?,
     tenth
   );
 
@@ -2029,7 +2029,7 @@ fn the_bridge_example_in_the_docs() -> Result<(), FromFloatError> {
     0x3f81
   );
   assert_eq!(
-    Quote::from_float_shortest(tenth.to_f128(), RoundingMode::Down)?,
+    Quote::shortest_from_float(tenth.to_f128(), RoundingMode::Down)?,
     tenth
   );
   Ok(())
@@ -2066,7 +2066,7 @@ fn scaled_reads_the_value_of_its_decimal() {
       "{mode}"
     );
     assert_eq!(
-      text(Cents::from_float_shortest(eighth, mode)),
+      text(Cents::shortest_from_float(eighth, mode)),
       shortest[index],
       "{mode}"
     );
@@ -2081,7 +2081,7 @@ fn scaled_reads_the_value_of_its_decimal() {
     (aliases::f16::NEG_INFINITY, FromFloatError::Infinite),
   ] {
     assert_eq!(Fine::round_from_float(x, RoundingMode::Down), Err(error));
-    assert_eq!(Fine::from_float_shortest(x, RoundingMode::Down), Err(error));
+    assert_eq!(Fine::shortest_from_float(x, RoundingMode::Down), Err(error));
   }
 }
 

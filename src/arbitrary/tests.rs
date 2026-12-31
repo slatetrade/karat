@@ -142,7 +142,7 @@ fn check_bytes<I, F, R>(
 
 macro_rules! check_type {
   ($t:ty) => {
-    check_bytes(stringify!($t), <$t>::repr, <$t>::from_repr)
+    check_bytes(stringify!($t), <$t>::into_repr, <$t>::from_repr)
   };
 }
 
@@ -160,9 +160,9 @@ fn single_digits_from_bytes() {
     (&[0, 3, 1, 0xff][..], -9, 9),
   ] {
     let (value, _) = read::<U1, U0, i8>(bytes);
-    assert_eq!(value.repr(), signed, "{bytes:?}");
+    assert_eq!(value.into_repr(), signed, "{bytes:?}");
     let (value, _) = read::<U1, U0, u8>(bytes);
-    assert_eq!(value.repr(), unsigned, "{bytes:?}");
+    assert_eq!(value.into_repr(), unsigned, "{bytes:?}");
   }
   check_size_of_single_digits::<i8>(4);
   check_size_of_single_digits::<u8>(3);

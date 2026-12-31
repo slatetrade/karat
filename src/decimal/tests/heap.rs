@@ -381,8 +381,8 @@ where
         "{value} {mode:?}"
       );
       assert_eq!(
-        T::from_f64_shortest(value, mode).map(|v| v.to_inline()),
-        <T::Inline as DecimalFloat>::from_f64_shortest(value, mode),
+        T::shortest_from_f64(value, mode).map(|v| v.to_inline()),
+        <T::Inline as DecimalFloat>::shortest_from_f64(value, mode),
         "{value} {mode:?}"
       );
       assert_eq!(
@@ -391,8 +391,8 @@ where
         "{narrow} {mode:?}"
       );
       assert_eq!(
-        T::from_f32_shortest(narrow, mode).map(|v| v.to_inline()),
-        <T::Inline as DecimalFloat>::from_f32_shortest(narrow, mode),
+        T::shortest_from_f32(narrow, mode).map(|v| v.to_inline()),
+        <T::Inline as DecimalFloat>::shortest_from_f32(narrow, mode),
         "{narrow} {mode:?}"
       );
     }
@@ -768,7 +768,7 @@ fn placed<I, F, R: Allocated>(value: &Decimal<I, F, R>) -> (Decimal<I, F, R::Inl
 /// Checks where the results of `Decimal<I, F, R>` live, over `R`, a heap storage that holds its
 /// coefficient in place, at each sample and each pair of samples whose sum or difference is in the
 /// range: `+=` and `-=` by value and by reference, `clone_from`, also of a `Scaled`, and
-/// `from_repr` of the storage that `repr` moved out keep the allocation of their target; `a + b`,
+/// `from_repr` of the storage that `into_repr` moved out keep the allocation of their target; `a + b`,
 /// `a + &b` and a sum of values store into the allocation of `a`, the first item, and `&a + b`
 /// into that of `b`.
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -788,7 +788,7 @@ where
   for (a, x) in &values {
     let value = x.clone();
     let at = address(&value);
-    let value = Decimal::<I, F, R>::from_repr(value.repr()).expect("in range");
+    let value = Decimal::<I, F, R>::from_repr(value.into_repr()).expect("in range");
     assert_eq!(placed(&value), (*a, at), "{a}");
     for (b, y) in &values {
       let mut target = x.clone();
@@ -839,7 +839,7 @@ where
 
 /// Checks where the results of `Decimal<I, F, R>` live, over `R`, a shared heap storage, at each
 /// sample and each pair of samples whose sum is in the range: `clone` shares the allocation of its
-/// source, and so does `from_repr` of the storage that `repr` moved out; `clone_from`, also of a
+/// source, and so does `from_repr` of the storage that `into_repr` moved out; `clone_from`, also of a
 /// `Scaled`, shares that of its source; and `a + b`, `a + &b`, `&a + b`, `&a + &b` and a sum of
 /// values store into an allocation of their own, while the other owner of each operand keeps its
 /// value and its address.
@@ -858,7 +858,7 @@ where
     let at = address(x);
     let shared = x.clone();
     assert_eq!(placed(&shared), (*a, at), "{a}");
-    let value = Decimal::<I, F, R>::from_repr(shared.repr()).expect("in range");
+    let value = Decimal::<I, F, R>::from_repr(shared.into_repr()).expect("in range");
     assert_eq!(placed(&value), (*a, at), "{a}");
     for (b, y) in &values {
       let owners = [placed(x), placed(y)];
@@ -1006,7 +1006,7 @@ macro_rules! conversions_agree {
   }};
 }
 
-/// Checks `exact_mul` of values of `Decimal<Integral, Fraction, Storage>`, written so, over a
+/// Checks `widening_mul` of values of `Decimal<Integral, Fraction, Storage>`, written so, over a
 /// heap storage, against the product of their twins: with each other at every pair of the samples,
 /// or with each of zero and the limits of the decimal of one digit `Rhs`, written after a `;`. The
 /// product is that of the twins, of the type of that product, in an inline storage. Each type
@@ -1020,8 +1020,8 @@ macro_rules! products_agree {
       type Rhs = $rhs;
       for (twin, heap) in pairs::<Twin, Heap>(Heap::from_inline) {
         for rhs in [Rhs::ZERO, Rhs::MIN, Rhs::MAX] {
-          let product = heap.exact_mul(&rhs);
-          let expected = twin.exact_mul(&rhs);
+          let product = heap.widening_mul(&rhs);
+          let expected = twin.widening_mul(&rhs);
           assert_eq!(type_of(&product), type_of(&expected), "{twin} * {rhs}");
           assert_eq!(product, expected, "{twin} * {rhs}");
         }
@@ -1037,8 +1037,8 @@ macro_rules! products_agree {
       let values = pairs::<Twin, Heap>(Heap::from_inline);
       for (a, heap_a) in &values {
         for (b, heap_b) in &values {
-          let product = heap_a.exact_mul(heap_b);
-          let expected = a.exact_mul(b);
+          let product = heap_a.widening_mul(heap_b);
+          let expected = a.widening_mul(b);
           assert_eq!(type_of(&product), type_of(&expected), "{a} * {b}");
           assert_eq!(product, expected, "{a} * {b}");
         }
@@ -1048,8 +1048,8 @@ macro_rules! products_agree {
   }};
 }
 
-/// Checks `repr` and `from_repr` of `Decimal<Integral, Fraction, Storage>`, written so, over a heap
-/// storage: at each sample, the storage that `repr` moves out makes the value again; at the largest
+/// Checks `into_repr` and `from_repr` of `Decimal<Integral, Fraction, Storage>`, written so, over a heap
+/// storage: at each sample, the storage that `into_repr` moves out makes the value again; at the largest
 /// coefficient of the type, `10^DIGITS - 1`, at `10^DIGITS` and, for a signed storage, at their
 /// negations, `from_repr` gives what the twin's `from_repr` gives for the same coefficient; and the
 /// largest value of the storage, built from its limbs, which has a digit more than the type holds,
@@ -1061,14 +1061,14 @@ macro_rules! repr_agrees {
       type Heap = Decimal<$integral, $fraction, $repr>;
       type Twin = Decimal<$integral, $fraction, <$repr as Storage>::Inline>;
       for (twin, heap) in pairs::<Twin, Heap>(Heap::from_inline) {
-        let value = Heap::from_repr(heap.repr()).expect("in range");
+        let value = Heap::from_repr(heap.into_repr()).expect("in range");
         assert_eq!(value.to_inline(), twin);
       }
       let one = <<$repr as Storage>::Inline as IntegerOne>::one();
-      let largest = Twin::MAX.repr();
+      let largest = Twin::MAX.into_repr();
       let mut coefficients = Vec::from([largest, largest + one]);
       if <Twin as FixedDecimal>::SIGNED {
-        let smallest = Twin::MIN.repr();
+        let smallest = Twin::MIN.into_repr();
         coefficients.extend([smallest, smallest - one]);
       }
       for coefficient in coefficients {
@@ -1134,7 +1134,7 @@ macro_rules! heap_tests {
       for_each_type!(conversions_agree, $pointer);
     }
 
-    /// `exact_mul` of two values over the pointer gives the product of their twins, in an inline
+    /// `widening_mul` of two values over the pointer gives the product of their twins, in an inline
     /// storage: for each type whose square has a storage, and for the type of 576 bits by a decimal
     /// of one digit in an `i8`.
     #[test]
@@ -1156,10 +1156,10 @@ macro_rules! heap_tests {
       for_each_decimal!(check_trait_layer, $pointer);
     }
 
-    /// `repr` moves the storage out and `from_repr` takes it back, and refuses a storage above the
+    /// `into_repr` moves the storage out and `from_repr` takes it back, and refuses a storage above the
     /// range of the type, for each type over the pointer.
     #[test]
-    fn repr_and_from_repr_move_the_storage() {
+    fn into_repr_and_from_repr_move_the_storage() {
       for_each_type!(repr_agrees, $pointer);
     }
 
@@ -1273,7 +1273,7 @@ macro_rules! heap_tests {
 macro_rules! shared_tests {
   ($pointer:ident) => {
     /// A result over the pointer takes an allocation of its own, while the other owners of its
-    /// operands keep their values and their addresses, and `clone`, `clone_from` and `repr` with
+    /// operands keep their values and their addresses, and `clone`, `clone_from` and `into_repr` with
     /// `from_repr` share an allocation, for each type over the pointer.
     #[test]
     fn results_take_allocations_of_their_own() {
@@ -1332,8 +1332,8 @@ mod boxed {
     let rcs = pairs(Shared::from_inline);
     for (a, boxed) in pairs(Boxed::from_inline) {
       for (b, shared) in &rcs {
-        let product = boxed.exact_mul(shared);
-        let expected = a.exact_mul(b);
+        let product = boxed.widening_mul(shared);
+        let expected = a.widening_mul(b);
         assert_eq!(type_of(&product), type_of(&expected), "{a} * {b}");
         assert_eq!(product, expected, "{a} * {b}");
       }
@@ -1343,7 +1343,7 @@ mod boxed {
   /// A result in a `Box` stays in the allocation of the operand that the operation owns: of its
   /// target for an assignment, by value or by reference, and for `clone_from`; of the left operand
   /// of `a + b` and `a + &b` and of the right one of `&a + b`; of the first item of a sum; and of
-  /// the storage that `repr` moved out and `from_repr` took back.
+  /// the storage that `into_repr` moved out and `from_repr` took back.
   #[test]
   fn results_stay_in_the_allocation_of_an_operand() {
     for_each_type!(in_place_agrees, Box);
