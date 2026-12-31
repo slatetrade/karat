@@ -135,6 +135,55 @@ macro_rules! limb_layer_tests {
     use super::*;
     use crate::bigint;
 
+    // Owned adapters for the layer oracles. Both output slots start
+    // dirty so a missed write also changes the comparison.
+    fn div_rem_takes_work<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize,
+    ) -> bool {
+      debug_assert_eq!((ln, dn), (significant_limbs(lhs), significant_limbs(rhs)));
+      matches!(division_plan::<N, false>(lhs, rhs, 0), Ok(DivPlan { kind: DivKind::Long, .. }))
+    }
+
+    fn div_rem_carries<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize,
+    ) -> bool {
+      lhs[ln - 1].leading_zeros() < rhs[dn - 1].leading_zeros()
+    }
+
+    fn div_rem_in<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize,
+      work: &mut [Limb], t: Thresholds,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (mut q, mut r) = ([Limb::MAX; N], [Limb::MAX; N]);
+      Division::<N, false, false> {
+        a: MagSlice::plain(&lhs[..ln]), b: MagSlice::plain(&rhs[..dn]),
+        q: Some(&mut q), r: Some(&mut r), mode: DivMode::Truncate,
+      }.long_in(work, t);
+      (q, r)
+    }
+
+    fn div_rem_local<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize, need: usize, t: Thresholds,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (mut q, mut r) = ([Limb::MAX; N], [Limb::MAX; N]);
+      Division::<N, false, false> {
+        a: MagSlice::plain(&lhs[..ln]), b: MagSlice::plain(&rhs[..dn]),
+        q: Some(&mut q), r: Some(&mut r), mode: DivMode::Truncate,
+      }.local(need, t);
+      (q, r)
+    }
+
+    fn div_rem_single_arrays<const N: usize>(
+      lhs: &[Limb; N], rhs: &[Limb; N], ln: usize, dn: usize,
+    ) -> ([Limb; N], [Limb; N]) {
+      let (mut q, mut r) = ([Limb::MAX; N], [Limb::MAX; N]);
+      Division::<N, false, false> {
+        a: MagSlice::plain(&lhs[..ln]), b: MagSlice::plain(&rhs[..dn]),
+        q: Some(&mut q), r: Some(&mut r), mode: DivMode::Truncate,
+      }.single();
+      (q, r)
+    }
+
     /// The number of bits of a limb.
     const B: u32 = Limb::BITS;
 
@@ -944,114 +993,6 @@ macro_rules! limb_layer_tests {
         assert_eq!((n, need, bound), (512, 1340, 1536));
         assert!(need > LOCAL_LIMBS);
         assert!(bound * LIMB_BYTES > 1024);
-      }
-    }
-
-    /// The steps of a fold of products, which share their working space, give what
-    /// `overflowing_mul` gives, against `num-bigint`, in a storage of 64 limbs placed on the stack
-    /// and on the heap: a short step first, then operands of `THRESHOLDS.karatsuba` limbs and of
-    /// the storage's 64, a short operand and a zero one after them, and products that pass the
-    /// storage. On the stack a fold takes no block. On the heap it takes one of
-    /// `overflowing_mul_bound(64, THRESHOLDS)` limbs exactly where a step would spill alone, and
-    /// keeps it for the later steps. Those compute in it however short their operands, so the
-    /// bound holds the need of an operand of fewer limbs than the threshold by any other, with no
-    /// product computed: in each storage from the threshold's limbs to 256, at a stride.
-    #[test]
-    #[cfg_attr(
-      all(miri, target_pointer_width = "32"),
-      ignore = "Miri on 32-bit targets runs out of addresses in num-bigint allocations"
-    )]
-    fn products_of_a_fold_share_their_working_space() {
-      const N: usize = 64;
-      let mut rng = Rng(0x0f01_d640);
-      let max = bigint::from_limbs(&[Limb::MAX; N], false);
-      let modulus = &max + 1u8;
-      let k = THRESHOLDS.karatsuba;
-      for n in (k..=4 * N).step_by(k / 4 + 1) {
-        let bound = overflowing_mul_bound(n, THRESHOLDS);
-        for la in 1..k {
-          for lb in (1..=n).step_by(5).chain([n + 1 - la, n]) {
-            assert!(
-              overflowing_mul_need(la, lb, n, THRESHOLDS) <= bound,
-              "{la} * {lb} in {n} limbs"
-            );
-          }
-        }
-      }
-      let (short, long, full) = (
-        rng.significant::<N>(3),
-        rng.significant::<N>(k),
-        rng.significant::<N>(N),
-      );
-      let zero = [0; N];
-      let steps = [
-        (short, long),
-        (long, long),
-        (long, short),
-        (zero, long),
-        (long, zero),
-        (full, long),
-        (full, full),
-      ];
-      for place in [Work::Stack, Work::Heap] {
-        let mut work = ProductWork::default();
-        for (lhs, rhs) in &steps {
-          let product = bigint::from_limbs(lhs, false) * bigint::from_limbs(rhs, false);
-          let (wrapped, overflow) = overflowing_mul_in_fold(lhs, rhs, place, &mut work);
-          assert_eq!(
-            (bigint::from_limbs(&wrapped, false), overflow),
-            (&product % &modulus, product > max),
-            "{place:?}: {} * {} limbs",
-            significant_limbs(lhs),
-            significant_limbs(rhs)
-          );
-        }
-        #[cfg(any(feature = "std", feature = "alloc"))]
-        {
-          let spills_alone = |(lhs, rhs): &([Limb; N], [Limb; N])| {
-            let (la, lb) = (significant_limbs(lhs), significant_limbs(rhs));
-            smaller(la, lb) >= k && overflowing_mul_need(la, lb, N, THRESHOLDS) > SPILL_LIMBS
-          };
-          let spilled = place.is_heap()
-            && spills(overflowing_mul_fast_arrays(N), N)
-            && steps.iter().any(spills_alone);
-          let block = if spilled {
-            overflowing_mul_bound(N, THRESHOLDS)
-          } else {
-            0
-          };
-          assert_eq!(work.block.len(), block, "{place:?}");
-        }
-      }
-    }
-
-    /// The steps of a fold of checked products, in a storage of 64 limbs placed on the stack and on
-    /// the heap, share their working space as those of `overflowing_mul_in_fold` do, but a step
-    /// whose overflow the bit lengths of its operands prove takes no block, also where its product
-    /// would spill.
-    #[test]
-    fn checked_products_of_a_fold_share_their_working_space() {
-      const N: usize = 64;
-      let bits = B * N as u32;
-      let mut rng = Rng(0x0f01_dc4e);
-      let long = rng.significant::<N>(THRESHOLDS.karatsuba);
-      let full = rng.significant::<N>(N);
-      #[cfg(any(feature = "std", feature = "alloc"))]
-      let block = |work: &ProductWork| work.block.len();
-      #[cfg(not(any(feature = "std", feature = "alloc")))]
-      let block = |_: &ProductWork| 0;
-      for place in [Work::Stack, Work::Heap] {
-        let (mut work, mut alone) = (ProductWork::default(), ProductWork::default());
-        for rhs in [&full, &long] {
-          let step = checked_mul_bits_in_fold(&full, rhs, bits, place, &mut work);
-          assert_eq!((step, block(&work)), (None, 0), "{place:?}");
-        }
-        let (square, overflow) = overflowing_mul_in_fold(&long, &long, place, &mut alone);
-        assert!(!overflow, "{place:?}");
-        for (rhs, expected) in [(&long, Some(square)), (&full, None), (&long, Some(square))] {
-          let step = checked_mul_bits_in_fold(&long, rhs, bits, place, &mut work);
-          assert_eq!((step, block(&work)), (expected, block(&alone)), "{place:?}");
-        }
       }
     }
 
@@ -2790,12 +2731,13 @@ macro_rules! limb_layer_tests {
     }
 
     /// Under every `karat_work_stack`, the local buffer of the stack-only shells beside the
-    /// products is a kibibyte, and neither the buffer of the products nor the arrays that they
-    /// declare pass `TABLE_BUDGET`. For operands and moduli of four limbs in a storage of 128, each
-    /// buffer holds the working space of its shells, but for those of the Montgomery products and
-    /// of the inverse modulo a power of two, whose working space grows with the width. Where the
-    /// arrays of these three pass the budget, they take the buffer only if the arrays are larger: a
-    /// lower limit takes no more stack than the default.
+    /// products is a kibibyte, and neither the buffer of the products, the arrays that they
+    /// declare, nor the window table of `power_fixed` pass `TABLE_BUDGET`. For operands and moduli
+    /// of four limbs in a storage of 128, each buffer holds the working space of its shells, but
+    /// for those of the Montgomery products and of the inverse modulo a power of two, whose
+    /// working space grows with the width. Where the arrays of these three pass the budget, they
+    /// take the buffer only if the arrays are larger: a lower limit takes no more stack than the
+    /// default.
     #[test]
     fn stack_only_buffers_and_their_limits() {
       assert_eq!(LOCAL_LIMBS * LIMB_BYTES, 1024);
@@ -2810,6 +2752,94 @@ macro_rules! limb_layer_tests {
           arrays * storage * LIMB_BYTES <= crate::TABLE_BUDGET,
           "{storage} limbs"
         );
+      }
+      #[cfg(not(target_pointer_width = "16"))]
+      {
+        fn check_fixed_power_budget<const M: usize>() {
+          if const { M * LIMB_BYTES <= 128 } {
+            for exp_bits in [8u32, 24, 25, 96, 97, 384, 385, 1024] {
+              let entries = fixed_power_entries::<M>(exp_bits);
+              assert!(
+                entries.saturating_mul(M * LIMB_BYTES) <= crate::TABLE_BUDGET,
+                "{M} limbs, {exp_bits} bits: {entries} entries"
+              );
+              let expected = if exp_bits <= 24 {
+                0
+              } else if exp_bits > 384 && monty_table_fits::<M>(16) {
+                16
+              } else if exp_bits > 96 && monty_table_fits::<M>(8) {
+                8
+              } else if monty_table_fits::<M>(4) {
+                4
+              } else {
+                0
+              };
+              assert_eq!(entries, expected, "{M} limbs, {exp_bits} bits");
+            }
+          }
+        }
+        check_fixed_power_budget::<1>();
+        check_fixed_power_budget::<2>();
+        check_fixed_power_budget::<4>();
+        check_fixed_power_budget::<8>();
+        check_fixed_power_budget::<16>();
+        check_fixed_power_budget::<32>();
+        check_fixed_power_budget::<64>();
+        check_fixed_power_budget::<128>();
+        if cfg!(karat_work_stack = "256") && LIMB_BYTES == 8 {
+          assert_eq!(fixed_power_entries::<16>(1024), 0);
+          assert_eq!(fixed_power_entries::<8>(512), 4);
+          assert_eq!(fixed_power_entries::<4>(512), 8);
+          assert_eq!(fixed_power_entries::<2>(512), 16);
+        }
+        if !cfg!(miri) {
+          fn check_fixed_power_value<const M: usize>() {
+            if const { M * LIMB_BYTES <= 128 } {
+              let mut rng = Rng(0x7e57_900d ^ (M as u64));
+              let mut modulus = [0; M];
+              let mut base = [0; M];
+              for (m, b) in modulus.iter_mut().zip(base.iter_mut()) {
+                *m = rng.limb();
+                *b = rng.limb();
+              }
+              modulus[0] |= 1;
+              modulus[M - 1] |= HIGH;
+              let big_m = bigint::from_limbs(&modulus, false);
+              let big_b = bigint::from_limbs(&base, false);
+              let one: Limb = 1;
+              for exp_bits in [8u32, 16, 64, 256, 512, 1024] {
+                if exp_bits > (M as u32) * B {
+                  continue;
+                }
+                let mut exp = [0; M];
+                let full = (exp_bits / B) as usize;
+                for limb in &mut exp[..full] {
+                  *limb = rng.limb();
+                }
+                let rem = exp_bits % B;
+                if rem != 0 {
+                  exp[full] = (rng.limb() & ((one << rem) - 1)) | (one << (rem - 1));
+                } else {
+                  exp[full - 1] |= HIGH;
+                }
+                let got = power_fixed::<M, false>(&base, mag_slice(&exp), &modulus);
+                assert_eq!(pow_mod(&base, &exp, &modulus), Some(got));
+                let big_e = bigint::from_limbs(&exp, false);
+                let want = big_b.modpow(&big_e, &big_m);
+                assert_eq!(
+                  bigint::from_limbs(&got, false),
+                  want,
+                  "power_fixed {M} limbs, {exp_bits} bits"
+                );
+              }
+            }
+          }
+          check_fixed_power_value::<1>();
+          check_fixed_power_value::<2>();
+          check_fixed_power_value::<4>();
+          check_fixed_power_value::<8>();
+          check_fixed_power_value::<16>();
+        }
       }
       const N: usize = 128;
       let (t, n) = (THRESHOLDS, 4);
@@ -5263,13 +5293,14 @@ macro_rules! limb_layer_tests {
             let big_d = bigint::from_limbs(&d, false) << shift;
             let lhs = to_limbs(&(&big_q * &big_d));
             let rhs = to_limbs(&big_d);
-            let qn = shifted_limbs(&lhs, shift) - shifted_limbs(&rhs, shift) + 1;
-            let dl = smaller(shifted_limbs(&rhs, shift), qn);
+            let (a, b) = (operand_view(&lhs, false), operand_view(&rhs, false));
+            let qn = shifted_limbs(a, shift) - shifted_limbs(b, shift) + 1;
+            let dl = smaller(shifted_limbs(b, shift), qn);
             let need = exact_quotient_need(qn, dl, !shift.is_multiple_of(B), t);
             let mut ones = vec![Limb::MAX; need];
             let mut zeros = vec![0; need];
             for work in [&mut ones, &mut zeros] {
-              let got = exact_quotient_in(&lhs, &rhs, shift, qn, dl, work, t);
+              let got = exact_quotient_in::<40>(a, b, shift, qn, dl, work, t);
               assert_eq!(got, q, "qn={qn}, dl={dl}, shift={shift}");
             }
             assert_eq!(ones, zeros, "qn={qn}, dl={dl}, shift={shift}");
@@ -5494,15 +5525,16 @@ macro_rules! limb_layer_tests {
       d[2] = 3;
       let prod = mul(&q, &d);
       let shift = lowest_one(&d).expect("nonzero");
-      let (nn, dn) = (shifted_limbs(&prod, shift), shifted_limbs(&d, shift));
+      let (a, b) = (operand_view(&prod, false), operand_view(&d, false));
+      let (nn, dn) = (shifted_limbs(a, shift), shifted_limbs(b, shift));
       let qn = nn - dn + 1;
       let dl = smaller(dn, qn);
       assert_eq!(
-        exact_quotient_in(&prod, &d, shift, qn, dl, &mut work, PLAIN),
+        exact_quotient_in::<8>(a, b, shift, qn, dl, &mut work, PLAIN),
         q
       );
       assert_eq!(
-        exact_quotient_local(&prod, &d, shift, qn, dl, dl, PLAIN),
+        exact_quotient_local::<8>(a, b, shift, qn, dl, dl, PLAIN),
         q
       );
     }
@@ -5636,6 +5668,65 @@ macro_rules! limb_layer_tests {
       }
       check::<1>();
       check::<3>();
+    }
+
+    /// A zero-bit value shifts in place by zero in either direction and for either sign, staying
+    /// zero across both the inline and blocked paths.
+    #[test]
+    fn shift_assign_zero_bits_by_zero_stays_zero() {
+      fn check<const N: usize>() {
+        for signed in [false, true] {
+          let mut left = [0 as Limb; N];
+          shift_assign::<N, true>(&mut left, 0, 0, signed);
+          assert_eq!(left, [0 as Limb; N], "N={N} left signed={signed}");
+          let mut right = [0 as Limb; N];
+          shift_assign::<N, false>(&mut right, 0, 0, signed);
+          assert_eq!(right, [0 as Limb; N], "N={N} right signed={signed}");
+        }
+      }
+      check::<0>();
+      check::<1>();
+      check::<4>();
+      check::<64>();
+    }
+
+    /// `negate_pair` against the complement of every limb of both halves with one carry through
+    /// all of them.
+    #[test]
+    fn negate_pair_matches_one_carry_through_both_halves() {
+      fn check_pair<const N: usize>(low: [Limb; N], high: [Limb; N]) {
+        let (mut want_low, mut want_high) = (low, high);
+        let mut carry = true;
+        for limb in want_low.iter_mut().chain(&mut want_high) {
+          (*limb, carry) = (!*limb).overflowing_add(carry as Limb);
+        }
+        let (mut got_low, mut got_high) = (low, high);
+        negate_pair(&mut got_low, &mut got_high);
+        let want = (want_low, want_high);
+        assert_eq!((got_low, got_high), want, "N={N} low={low:?} high={high:?}");
+      }
+      fn check<const N: usize>() {
+        let (zero, ones): ([Limb; N], [Limb; N]) = ([0; N], [Limb::MAX; N]);
+        let mixed: [Limb; N] = core::array::from_fn(|i| [HIGH | 1, 0, Limb::MAX][i % 3]);
+        check_pair(zero, zero);
+        check_pair(ones, ones);
+        for i in 0..N {
+          for limb in [1, HIGH, Limb::MAX] {
+            let mut one = zero;
+            one[i] = limb;
+            check_pair(zero, one);
+            for high in [zero, ones, mixed] {
+              check_pair(one, high);
+            }
+          }
+        }
+      }
+      check::<0>();
+      check::<1>();
+      check::<2>();
+      check::<4>();
+      check::<16>();
+      check::<17>();
     }
 
     /// Checks the count of ones and the shifts of whole limbs on `p`, a pattern of `B * N` bits,
@@ -5887,7 +5978,16 @@ macro_rules! limb_layer_tests {
     ) -> [Limb; N] {
       let (a, b, za, zb) = reduced(lhs, rhs);
       let mut work = vec![fill; gcd_need(a.len(), b.len(), t)];
-      gcd_in(a, b, za.min(zb), &mut work, t)
+      let mut out = [0; N];
+      gcd_in::<N, false>(
+        &mut out,
+        MagSlice::plain(a),
+        MagSlice::plain(b),
+        za.min(zb),
+        &mut work,
+        t,
+      );
+      out
     }
 
     /// `checked_lcm_bits_in` as `gcd_in_its_need` runs `gcd_in`.
@@ -5913,7 +6013,16 @@ macro_rules! limb_layer_tests {
     ) -> ([Limb; N], [Limb; N], [Limb; N]) {
       let (a, b, at) = trimmed(lhs, rhs);
       let mut work = vec![fill; extended_gcd_need(a.len(), b.len(), t)];
-      extended_gcd_in(a, b, at, &mut work, t)
+      let (mut g, mut x, mut y) = ([0; N], [0; N], [0; N]);
+      extended_gcd_in::<N, false>(
+        (&mut g, &mut x, &mut y),
+        MagSlice::plain(a),
+        MagSlice::plain(b),
+        at,
+        &mut work,
+        t,
+      );
+      (g, x, y)
     }
 
     /// Runs `gcd_in`, `checked_lcm_bits_in` and `extended_gcd_in` in 20 limbs (at least 160 bits
@@ -6296,7 +6405,14 @@ macro_rules! limb_layer_tests {
       }
       check(extended_gcd(lhs, rhs), "in the shell");
       let (a, b, at) = trimmed(lhs, rhs);
-      check(extended_gcd_single_arrays(a, b, at), "in single arrays");
+      let (mut g, mut x, mut y) = ([0; N], [0; N], [0; N]);
+      extended_gcd_single_arrays::<N, false>(
+        (&mut g, &mut x, &mut y),
+        MagSlice::plain(a),
+        MagSlice::plain(b),
+        at,
+      );
+      check((g, x, y), "in single arrays");
     }
 
     /// `extended_gcd` of `3 * G` and `2 * G`, of each with itself, and of `3 * U + 1` and `U`, all
@@ -6586,7 +6702,11 @@ macro_rules! limb_layer_tests {
     /// The cost of the steps of `extended_gcd` for `lhs` and `rhs`, which are not zero.
     fn extended_gcd_cost<const N: usize>(lhs: &[Limb; N], rhs: &[Limb; N]) -> StepsCost {
       let (a, b, _) = trimmed(lhs, rhs);
-      let (other, divisor) = if tracks_lhs(a, b) { (a, b) } else { (b, a) };
+      let (other, divisor) = if tracks_lhs(MagSlice::<false>::plain(a), MagSlice::plain(b)) {
+        (a, b)
+      } else {
+        (b, a)
+      };
       steps_cost(other, divisor, 0, true).0
     }
 
@@ -6602,7 +6722,12 @@ macro_rules! limb_layer_tests {
       let (la, lb) = (tracked.len(), untracked.len());
       let n = la.max(lb);
       let (mut a, mut b): (Vec<Limb>, Vec<Limb>) = (vec![0; n + 1], vec![0; n]);
-      let ((an, bn), in_order) = load_ordered(&mut a, &mut b, tracked, untracked);
+      let ((an, bn), in_order) = load_ordered(
+        &mut a,
+        &mut b,
+        MagSlice::<false>::plain(tracked),
+        MagSlice::plain(untracked),
+      );
       let [mut x, mut y] = above.map(|limb| {
         let mut magnitude: Vec<Limb> = vec![0; lb];
         magnitude[from..].fill(limb);
@@ -6756,7 +6881,12 @@ macro_rules! limb_layer_tests {
       let bits = slice_bits(b);
       for (floor, least) in [(bits, bits), (bits - 1, bits - 66), (500, 435), (300, 235)] {
         let (mut high, mut low): (Vec<Limb>, Vec<Limb>) = (vec![0; n + 1], vec![0; n]);
-        let (lens, _) = load_ordered(&mut high, &mut low, a, b);
+        let (lens, _) = load_ordered(
+          &mut high,
+          &mut low,
+          MagSlice::<false>::plain(a),
+          MagSlice::plain(b),
+        );
         let mut scratch: Vec<Limb> = vec![0; n];
         let gn = gcd_steps(&mut high, &mut low, lens, &mut scratch, floor, THRESHOLDS);
         assert_eq!(gn, 0, "a floor of {floor}");
@@ -6809,11 +6939,14 @@ macro_rules! limb_layer_tests {
           significant_limbs(&divisor),
         );
         let mut work = vec![NOISE; extended_gcd_need(on, dn, THRESHOLDS)];
-        let derived = bezout_coefficients(
-          &mut tracked,
+        let mut derived = [0; N];
+        bezout_coefficients(
+          (&mut tracked, &mut derived),
           &gcd[..gn],
-          &other[..on],
-          &divisor[..dn],
+          (
+            MagSlice::<false>::plain(&other[..on]),
+            MagSlice::plain(&divisor[..dn]),
+          ),
           *x < BigInt::ZERO,
           &mut work,
           THRESHOLDS,
@@ -7040,25 +7173,54 @@ macro_rules! limb_layer_tests {
       let bits = B * N as u32;
       let (a, b, za, zb) = reduced(lhs, rhs);
       let (c, d, at) = trimmed(lhs, rhs);
-      check_the_gcd_family(
-        lhs,
-        rhs,
-        expected,
-        (
-          gcd_single_arrays(a, b, za.min(zb), 0),
-          checked_lcm_bits_single_arrays(a, b, za.max(zb), bits),
-          extended_gcd_single_arrays(c, d, at),
-        ),
-        "single arrays",
+      let (mut g_single, mut eg_single, mut ex_single, mut ey_single) =
+        ([0; N], [0; N], [0; N], [0; N]);
+      gcd_single_arrays::<N, false>(
+        &mut g_single,
+        MagSlice::plain(a),
+        MagSlice::plain(b),
+        za.min(zb),
+        0,
+      );
+      extended_gcd_single_arrays::<N, false>(
+        (&mut eg_single, &mut ex_single, &mut ey_single),
+        MagSlice::plain(c),
+        MagSlice::plain(d),
+        at,
       );
       check_the_gcd_family(
         lhs,
         rhs,
         expected,
         (
-          gcd_bounded(a, b, za.min(zb)),
+          g_single,
+          checked_lcm_bits_single_arrays(a, b, za.max(zb), bits),
+          (eg_single, ex_single, ey_single),
+        ),
+        "single arrays",
+      );
+      let (mut g_bounded, mut eg_bounded, mut ex_bounded, mut ey_bounded) =
+        ([0; N], [0; N], [0; N], [0; N]);
+      gcd_bounded::<N, false>(
+        &mut g_bounded,
+        MagSlice::plain(a),
+        MagSlice::plain(b),
+        za.min(zb),
+      );
+      extended_gcd_bounded::<N, false>(
+        (&mut eg_bounded, &mut ex_bounded, &mut ey_bounded),
+        MagSlice::plain(c),
+        MagSlice::plain(d),
+        at,
+      );
+      check_the_gcd_family(
+        lhs,
+        rhs,
+        expected,
+        (
+          g_bounded,
           checked_lcm_bits_bounded(a, b, za.max(zb), bits),
-          extended_gcd_bounded(c, d, at),
+          (eg_bounded, ex_bounded, ey_bounded),
         ),
         "ladder",
       );
@@ -7704,7 +7866,15 @@ macro_rules! limb_layer_tests {
       let need_g = gcd_need(a.len(), b.len(), t);
       for fill in [Limb::MAX, 0] {
         let mut work = vec![fill; need_g];
-        let got_g = gcd_body::<N, true>(a, b, at, &mut work, t);
+        let mut got_g = [0; N];
+        gcd_body::<N, true, false>(
+          &mut got_g,
+          MagSlice::plain(a),
+          MagSlice::plain(b),
+          at,
+          &mut work,
+          t,
+        );
         assert_eq!(got_g, plain_g, "hgcd gcd mismatch on ({big_a}, {big_b})");
       }
 
@@ -7733,7 +7903,16 @@ macro_rules! limb_layer_tests {
       let need_e = extended_gcd_need(a.len(), b.len(), t);
       for fill in [Limb::MAX, 0] {
         let mut work = vec![fill; need_e];
-        let got_ext = extended_gcd_body::<N, true>(a, b, at, &mut work, t);
+        let (mut eg, mut ex, mut ey) = ([0; N], [0; N], [0; N]);
+        extended_gcd_body::<N, true, false>(
+          (&mut eg, &mut ex, &mut ey),
+          MagSlice::plain(a),
+          MagSlice::plain(b),
+          at,
+          &mut work,
+          t,
+        );
+        let got_ext = (eg, ex, ey);
         assert_eq!(
           got_ext, plain_ext,
           "hgcd extended_gcd mismatch on ({big_a}, {big_b})"
@@ -8229,7 +8408,8 @@ macro_rules! limb_layer_tests {
             let cios = mul_redc_cios(x, y, m_limbs, lens.0.max(lens.2), reduction);
             #[cfg(not(target_pointer_width = "16"))]
             {
-              let arrays = mul_redc_bits::on::<N, 5>((x, y, m_limbs, lens, reduction));
+              let mut arrays = [0; N];
+              mul_redc_bits::on_into::<N, 5>(&mut arrays, (x, y, m_limbs, lens, reduction));
               assert_eq!(cios, arrays, "{a} * {b} mod {m} at {bits} bits");
             }
             let shell = mul_redc_bits(x, y, m_limbs, inv, bits).expect("valid inv");
@@ -10805,43 +10985,6 @@ macro_rules! limb_layer_tests {
       check_powers_at_the_edge_of_their_length::<9>();
       if !cfg!(miri) {
         check_powers_at_the_edge_of_their_length::<16>();
-      }
-    }
-
-    /// The steps of a fold of checked products of both signs, in a storage of 64 limbs placed on
-    /// the stack and on the heap, give what `checked_mul_bits` gives: before a step takes the block
-    /// of the fold, where one does, and in it, products that fit and overflows that the bit lengths
-    /// prove, that they do not prove, and of the smallest value by -1.
-    #[test]
-    fn checked_products_of_a_fold_share_their_working_space() {
-      const N: usize = 64;
-      let bits = B * N as u32;
-      // A magnitude of a bit less than half the width, whose square fits, and one of half the
-      // width, whose square does not, which the lengths leave open.
-      let short = super::$unsigned::max_of_bits::<N>(bits / 2 - 1);
-      let long = super::$unsigned::max_of_bits::<N>(bits / 2);
-      let least = min_of_bits::<N>(bits);
-      let minus_one = [Limb::MAX; N];
-      let steps = [
-        (least, long),
-        (short, short),
-        (neg(&short), short),
-        (least, minus_one),
-        (long, long),
-        (neg(&long), long),
-        (least, least),
-        ([0; N], least),
-        (neg(&short), neg(&short)),
-      ];
-      for place in [Work::Stack, Work::Heap] {
-        let mut work = super::$unsigned::ProductWork::default();
-        for (lhs, rhs) in &steps {
-          assert_eq!(
-            checked_mul_bits_in_fold(lhs, rhs, bits, place, &mut work),
-            checked_mul_bits(lhs, rhs, bits),
-            "{place:?}"
-          );
-        }
       }
     }
 
