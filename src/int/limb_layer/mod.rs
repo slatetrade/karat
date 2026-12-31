@@ -562,6 +562,36 @@ macro_rules! work_shells {
   };
 }
 
+/// Dispatches a compile-time array count in `try_region_arrays` across every index of
+/// [`REGION_ARRAY_COUNTS`].
+#[cfg(all(
+  not(target_pointer_width = "16"),
+  any(
+    feature = "std",
+    feature = "alloc",
+    all(feature = "triomphe", target_has_atomic = "ptr")
+  )
+))]
+macro_rules! region_array_arms {
+  (
+    $counts:ident,
+    $n:ident,
+    $count:expr,
+    ($t:ident, $cap:ident, $state:ident, $body:ident),
+    $($i:literal),+ $(,)?
+  ) => {
+    const {
+      let indexes: &[usize] = &[$($i),+];
+      assert!(indexes.len() == $crate::int::limb_layer::REGION_ARRAY_COUNTS.len());
+    };
+    $(
+      if const { ($count) == $counts[$i] && arrays_fit_object($counts[$i], $n) } {
+        return Ok(region_arrays::<$n, { $counts[$i] }, _, _, _>($t, $cap, $state, $body));
+      }
+    )+
+  };
+}
+
 /// The two signs share the destination kernels. Keep const callers and
 /// the storage trait on the same preflight, including the logical minimum.
 macro_rules! division_rows {
@@ -7535,84 +7565,14 @@ macro_rules! limb_layer {
       B: RegionBody<S, Out>,
     {
       const COUNTS: [usize; 15] = $crate::int::limb_layer::REGION_ARRAY_COUNTS;
-      if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[0]
-          && arrays_fit_object(COUNTS[0], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[0] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[1]
-          && arrays_fit_object(COUNTS[1], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[1] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[2]
-          && arrays_fit_object(COUNTS[2], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[2] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[3]
-          && arrays_fit_object(COUNTS[3], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[3] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[4]
-          && arrays_fit_object(COUNTS[4], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[4] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[5]
-          && arrays_fit_object(COUNTS[5], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[5] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[6]
-          && arrays_fit_object(COUNTS[6], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[6] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[7]
-          && arrays_fit_object(COUNTS[7], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[7] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[8]
-          && arrays_fit_object(COUNTS[8], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[8] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[9]
-          && arrays_fit_object(COUNTS[9], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[9] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[10]
-          && arrays_fit_object(COUNTS[10], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[10] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[11]
-          && arrays_fit_object(COUNTS[11], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[11] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[12]
-          && arrays_fit_object(COUNTS[12], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[12] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[13]
-          && arrays_fit_object(COUNTS[13], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[13] }, _, _, _>(t, cap, state, body))
-      } else if const {
-        (if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS }) == COUNTS[14]
-          && arrays_fit_object(COUNTS[14], N)
-      } {
-        Ok(region_arrays::<N, { COUNTS[14] }, _, _, _>(t, cap, state, body))
-      } else {
-        Err((state, body))
-      }
+      $crate::int::limb_layer::region_array_arms!(
+        COUNTS,
+        N,
+        if PLAIN_FALLBACK { F::PLAIN_ARRAYS } else { F::FAST_ARRAYS },
+        (t, cap, state, body),
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
+      );
+      Err((state, body))
     }
 
     /// Lends a zeroed working-space region for family `F` from `SPILL_LIMBS`, `WorkBuf`,
@@ -26480,6 +26440,15 @@ macro_rules! limb_layer {
 
 pub(crate) use division_rows;
 pub(crate) use limb_layer;
+#[cfg(all(
+  not(target_pointer_width = "16"),
+  any(
+    feature = "std",
+    feature = "alloc",
+    all(feature = "triomphe", target_has_atomic = "ptr")
+  )
+))]
+pub(crate) use region_array_arms;
 pub(crate) use work_shells;
 
 #[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
