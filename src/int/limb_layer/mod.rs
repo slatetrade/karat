@@ -11942,7 +11942,7 @@ macro_rules! limb_layer {
 
     /// Places `value` (`< 2^(B * N)`) into `N` limbs using its low and high 64-bit words.
     #[inline]
-    const fn from_u128<const N: usize>(value: u128) -> [Limb; N] {
+    pub(crate) const fn from_u128<const N: usize>(value: u128) -> [Limb; N] {
       let mut out = [0; N];
       set_word(&mut out, 0, value as u64);
       set_word(&mut out, 1, (value >> 64) as u64);
