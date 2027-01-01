@@ -167,7 +167,12 @@ where
 
   fn complicate(&mut self) -> bool {
     match self.cursor {
-      Some(slot) => self.move_from(slot + 1),
+      Some(slot) => {
+        // Past the last candidate, this returns to the parent, which has failed, so the state
+        // changes either way.
+        self.move_from(slot + 1);
+        true
+      }
       None => false,
     }
   }
@@ -324,9 +329,11 @@ where
     };
     self.scale_lo = self.scale_curr + 1;
     if self.scale_lo >= prev {
+      // Restores the last failing scale, so the state changes; the next `simplify` stops on
+      // `scale_curr <= scale_lo`.
       self.scale_curr = prev;
       self.scale_prev = None;
-      return false;
+      return true;
     }
     self.scale_curr = self.scale_lo + (prev - self.scale_lo) / 2;
     true
