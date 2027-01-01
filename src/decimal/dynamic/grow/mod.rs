@@ -317,19 +317,22 @@ impl Growing {
     }
   }
 
-  /// Streams a `Growing` decimal's canonical wire encoding (`sign: u8`, `len: u32` LE, `len` LE
-  /// magnitude bytes, `scale: i32` LE) in 256-byte chunks through `write`.
+  /// Streams a `Growing` decimal's canonical wire encoding (`sign: u8`, codec-specific byte length
+  /// via `write_len`, `len` LE magnitude bytes, `scale: i32` LE) in 256-byte chunks through
+  /// `write`.
   #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
-  pub(crate) fn write_wire<E>(
+  pub(crate) fn write_wire<S: ?Sized, E>(
     &self,
+    state: &mut S,
     scale: i32,
-    mut write: impl FnMut(&[u8]) -> Result<(), E>,
+    mut write_len: impl FnMut(&mut S, u32) -> Result<(), E>,
+    mut write: impl FnMut(&mut S, &[u8]) -> Result<(), E>,
   ) -> Result<(), E> {
     let live = self.live();
     let sign = u8::from(self.is_negative());
     let byte_len = Self::mag_byte_len(live);
-    let len_le = (byte_len as u32).to_le_bytes();
-    write(&[sign, len_le[0], len_le[1], len_le[2], len_le[3]])?;
+    write(state, &[sign])?;
+    write_len(state, byte_len as u32)?;
     if let Some((&top, init)) = live.split_last() {
       let mut chunk = [0u8; Self::WIRE_CHUNK];
       let mut pos = 0usize;
@@ -337,27 +340,32 @@ impl Growing {
         chunk[pos..pos + 8].copy_from_slice(&word.to_le_bytes());
         pos += 8;
         if pos == chunk.len() {
-          write(&chunk)?;
+          write(state, &chunk)?;
           pos = 0;
         }
       }
       let top_bytes = 8 - (top.leading_zeros() / 8) as usize;
       chunk[pos..pos + top_bytes].copy_from_slice(&top.to_le_bytes()[..top_bytes]);
-      write(&chunk[..pos + top_bytes])?;
+      write(state, &chunk[..pos + top_bytes])?;
     }
-    write(&scale.to_le_bytes())
+    write(state, &scale.to_le_bytes())
   }
 
   /// Reads and validates a `Growing` decimal's canonical wire encoding from `state` in 256-byte
   /// stack chunks, packing each chunk straight into guarded `u64` words.
   ///
-  /// The first allocation holds `min(total_words, 512)` words and subsequent growths double
-  /// capacity up to `total_words`, so a false length allocates at most 4 KiB before its bytes
-  /// arrive. Before each allocation or growth, `charge` receives the newly added byte count.
+  /// `read_len` decodes the codec-specific length prefix (`u32` LE for `borsh`, `Compact<u32>`
+  /// for SCALE). After validating the sign and digit-capacity length bound, `check_len` may reject
+  /// lengths exceeding known remaining input before any allocation occurs. The first allocation
+  /// holds `min(total_words, 512)` words and subsequent growths double capacity up to
+  /// `total_words`, so a false length allocates at most 4 KiB before its bytes arrive. Before each
+  /// allocation or growth, `charge` receives the newly added byte count.
   #[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
   pub(crate) fn read_wire<S, E>(
     state: &mut S,
     max_digits: u32,
+    mut read_len: impl FnMut(&mut S) -> Result<u32, E>,
+    mut check_len: impl FnMut(&mut S, usize) -> Result<(), E>,
     mut read: impl FnMut(&mut S, &mut [u8]) -> Result<(), E>,
     mut charge: impl FnMut(&mut S, usize) -> Result<(), E>,
     mut invalid: impl FnMut(&'static str) -> E,
@@ -368,9 +376,7 @@ impl Growing {
     if sign > 1 {
       return Err(invalid("invalid growing decimal sign"));
     }
-    let mut len_buf = [0u8; 4];
-    read(state, &mut len_buf)?;
-    let len = u32::from_le_bytes(len_buf);
+    let len = read_len(state)?;
     if len == 0 {
       if sign != 0 {
         return Err(invalid("negative sign on zero growing decimal"));
@@ -384,6 +390,7 @@ impl Growing {
     }
     let byte_len =
       usize::try_from(len).map_err(|_| invalid("growing decimal length exceeds platform limit"))?;
+    check_len(state, byte_len)?;
     let total_words = byte_len.div_ceil(8);
     if total_words
       .checked_mul(size_of::<u64>())

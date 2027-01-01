@@ -1,15 +1,20 @@
 //! `borsh` (`1`, `no_std` + `alloc`) codecs for [`DynamicDecimal`] over fixed storages and
 //! `Growing`.
 //!
+//! One `(coefficient, scale)` pair has one encoding, whereas equal numeric values can have
+//! different bytes (`1.5` and `1.50`): call
+//! [`normalize()`](crate::traits::VariableScale::normalize) before bytes are hashed, signed, or
+//! compared.
+//!
 //! - **Fixed storages (`DynamicDecimal<D, R>: VariableScale + FixedRow`):** constant-size
 //!   full-width little-endian two's-complement coefficient (`COEFF_BYTES` bytes, matching
 //!   [`Decimal`](crate::Decimal) on shared storages) followed by `scale: i32` little-endian.
 //! - **`Growing` (`GrowingDecimal<D>`):** `sign: u8` (`0` or `1`), `len: u32` little-endian
 //!   magnitude byte count, `len` little-endian magnitude bytes (with a non-zero last byte; zero is
-//!   `sign = 0, len = 0`), then `scale: i32` little-endian. Reads reject invalid signs, negative
-//!   zero, trailing zero magnitude bytes, out-of-range coefficients, and lengths exceeding what `D`
-//!   digits can hold before allocating; a false length allocates at most 4 KiB before its bytes
-//!   arrive.
+//!   `sign = 0, len = 0`), then `scale: i32` little-endian (matching Borsh's `(bool, Vec<u8>,
+//!   i32)`). Reads reject invalid signs, negative zero, trailing zero magnitude bytes,
+//!   out-of-range coefficients, and lengths exceeding what `D` digits can hold before allocating;
+//!   a false length allocates at most 4 KiB before its bytes arrive.
 
 use ::borsh::{BorshDeserialize, BorshSerialize, io};
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -72,9 +77,12 @@ where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
   W: io::Write,
 {
-  value
-    .as_repr()
-    .write_wire(value.scale(), |bytes| writer.write_all(bytes))
+  value.as_repr().write_wire(
+    writer,
+    value.scale(),
+    |w, len| w.write_all(&len.to_le_bytes()),
+    |w, bytes| w.write_all(bytes),
+  )
 }
 
 /// Reads and validates a `Growing` [`DynamicDecimal`], rejecting invalid signs, negative zero,
@@ -89,6 +97,12 @@ where
   Growing::read_wire(
     reader,
     D::U32,
+    |r| {
+      let mut len_buf = [0u8; 4];
+      read_exact_borsh(r, &mut len_buf)?;
+      Ok(u32::from_le_bytes(len_buf))
+    },
+    |_, _| Ok(()),
     read_exact_borsh,
     |_, _| Ok(()),
     invalid_data,

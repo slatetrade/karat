@@ -1,15 +1,25 @@
 //! `parity-scale-codec` (`3`, `no_std` + `alloc`) implementations for [`DynamicDecimal`] over
-//! fixed storages and `Growing`, producing the exact same wire bytes as `borsh`.
+//! fixed storages and `Growing`.
 //!
-//! - **Fixed storages (`DynamicDecimal<D, R>: VariableScale + FixedRow`):** implement `Encode`,
-//!   `EncodeLike`, `Decode`, `DecodeWithMemTracking`, and `MaxEncodedLen` (`COEFF_BYTES + 4`).
-//!   Decoding validates coefficient bounds and reads the scale before accounting for any heap
-//!   storage allocation via [`store`].
-//! - **`Growing` (`GrowingDecimal<D>`):** implements `Encode`, `EncodeLike`, `Decode`, and
-//!   `DecodeWithMemTracking` (omitting `MaxEncodedLen`, as encoded length depends on magnitude),
-//!   validating headers before allocating, allocating at most 4 KiB for a false length before its
-//!   bytes arrive, and accounting for guarded word allocations before allocating.
+//! One `(coefficient, scale)` pair has one encoding, whereas equal numeric values can have
+//! different bytes (`1.5` and `1.50`): call
+//! [`normalize()`](crate::traits::VariableScale::normalize) before bytes are hashed, signed, or
+//! compared.
+//!
+//! - **Fixed storages (`DynamicDecimal<D, R>: VariableScale + FixedRow`):** produce the exact same
+//!   wire bytes as `borsh`, implementing `Encode`, `EncodeLike`, `Decode`, `DecodeWithMemTracking`,
+//!   and `MaxEncodedLen` (`COEFF_BYTES + 4`). Decoding validates coefficient bounds and reads the
+//!   scale before accounting for any heap storage allocation via [`store`].
+//! - **`Growing` (`GrowingDecimal<D>`):** encodes as SCALE's `(bool, Vec<u8>, i32)` (`sign: u8`,
+//!   magnitude byte length as `Compact<u32>`, minimal little-endian magnitude bytes with a
+//!   non-zero last byte, and `scale: i32` little-endian), differing from `borsh` in the length
+//!   prefix alone. Implements `Encode`, `EncodeLike`, `Decode`, and `DecodeWithMemTracking`
+//!   (omitting `MaxEncodedLen`), checking the sign, digit capacity, and `input.remaining_len()`
+//!   before allocating, allocating at most 4 KiB for a false length when the input length is
+//!   unknown, and accounting for guarded word allocations before allocating.
 
+#[cfg(any(feature = "std", feature = "alloc"))]
+use parity_scale_codec::{Compact, CompactLen};
 use parity_scale_codec::{
   Decode, DecodeWithMemTracking, Encode, EncodeLike, Error, Input, MaxEncodedLen, Output,
 };
@@ -22,7 +32,7 @@ use crate::{
   decimal::{DynamicSealed, FixedRow},
 };
 #[cfg(any(feature = "std", feature = "alloc"))]
-use crate::{Growing, width::Canonical};
+use crate::{Growing, int::work::WorkBuf, width::Canonical};
 
 /// Lends the fixed-width SCALE wire bytes (`COEFF_BYTES + 4`) of `value` to `f`.
 pub(crate) fn using_encoded_fixed<T, R, F>(value: &T, f: F) -> R
@@ -64,17 +74,21 @@ where
   })
 }
 
-/// Exact SCALE encoded byte length for a `Growing` decimal (`1 + 4 + mag_bytes + 4`).
+/// Exact SCALE encoded byte length for a `Growing` decimal
+/// (`1 + Compact::<u32>::compact_len(&len) + len + 4`).
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[inline]
 pub(crate) fn encoded_size_growing<D>(value: &DynamicDecimal<D, Growing>) -> usize
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
-  9 + Growing::mag_byte_len(value.as_repr().live())
+  let mag_len = Growing::mag_byte_len(value.as_repr().live());
+  let len = mag_len as u32;
+  1 + Compact::<u32>::compact_len(&len) + mag_len + 4
 }
 
-/// Writes the complete `Growing` wire encoding into `dst` (`dst.len() == encoded_size_growing`).
+/// Writes the complete `Growing` SCALE wire encoding into `dst`
+/// (`dst.len() == encoded_size_growing`).
 #[cfg(any(feature = "std", feature = "alloc"))]
 fn write_growing_to_slice<D>(value: &DynamicDecimal<D, Growing>, dst: &mut [u8])
 where
@@ -84,8 +98,11 @@ where
   let sign = u8::from(value.as_repr().is_negative());
   let byte_len = Growing::mag_byte_len(live);
   dst[0] = sign;
-  dst[1..5].copy_from_slice(&(byte_len as u32).to_le_bytes());
-  let mut pos = 5;
+  let mut pos = 1;
+  Compact(byte_len as u32).using_encoded(|len_bytes| {
+    dst[pos..pos + len_bytes.len()].copy_from_slice(len_bytes);
+    pos += len_bytes.len();
+  });
   if let Some((&top, init)) = live.split_last() {
     for &word in init {
       dst[pos..pos + 8].copy_from_slice(&word.to_le_bytes());
@@ -105,15 +122,22 @@ where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
   O: Output + ?Sized,
 {
-  let Ok(()) = value
-    .as_repr()
-    .write_wire::<core::convert::Infallible>(value.scale(), |bytes| {
+  let Ok(()) = value.as_repr().write_wire::<O, core::convert::Infallible>(
+    out,
+    value.scale(),
+    |out, len| {
+      Compact(len).encode_to(out);
+      Ok(())
+    },
+    |out, bytes| {
       out.write(bytes);
       Ok(())
-    });
+    },
+  );
 }
 
-/// Lends the `Growing` SCALE wire bytes to `f`.
+/// Lends the `Growing` SCALE wire bytes to `f`, using a guarded [`WorkBuf`] for values over 256
+/// bytes so temporary copies are zeroed before being freed under `zeroize`.
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub(crate) fn using_encoded_growing<D, T, F>(value: &DynamicDecimal<D, Growing>, f: F) -> T
 where
@@ -126,14 +150,16 @@ where
     write_growing_to_slice(value, &mut buf[..len]);
     return f(&buf[..len]);
   }
-  let mut buf = std::vec![0u8; len];
+  let mut buf = WorkBuf::new(std::vec![0u8; len]);
   write_growing_to_slice(value, &mut buf);
   f(&buf)
 }
 
-/// Reads and validates a `Growing` decimal from SCALE wire bytes, rejecting invalid headers
-/// before allocating, allocating at most 4 KiB for a false length before its bytes arrive, and
-/// accounting for word memory via `input` hooks.
+/// Reads and validates a `Growing` decimal from SCALE wire bytes (`(bool, Vec<u8>, i32)`),
+/// rejecting invalid signs, non-canonical compact lengths, lengths exceeding `D` digits, and
+/// lengths exceeding `input.remaining_len()` before allocating; allocating at most 4 KiB for a
+/// false length when the input length is unknown; and accounting for word memory via `input`
+/// hooks.
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub(crate) fn decode_growing<D, I>(input: &mut I) -> Result<DynamicDecimal<D, Growing>, Error>
 where
@@ -144,6 +170,16 @@ where
   let result = Growing::read_wire(
     input,
     D::U32,
+    |input| Compact::<u32>::decode(input).map(|c| c.0),
+    |input, byte_len| {
+      if input
+        .remaining_len()?
+        .is_some_and(|remaining| remaining < byte_len)
+      {
+        return Err(Error::from("Not enough data to fill buffer"));
+      }
+      Ok(())
+    },
     I::read,
     |input, bytes| {
       if !descended {
