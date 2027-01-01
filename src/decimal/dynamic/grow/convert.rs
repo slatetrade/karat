@@ -5,10 +5,11 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
+  add::add_in_place,
   order::{divisible_by_5_slice, with_stripped},
-  round::{add_one_in_place, shift_growable, with_cut},
-  text::{append19, with_digits},
-  words::{fits_decimal, join_u128, mul_pow10_assign, mul_pow10_in_place, room, trim_slice},
+  round::{round_fraction, shift_growable, with_cut},
+  text::{TEXT_BYTES, append19, with_digits},
+  words::{fits_decimal, join_u128, mul_pow10_in_place, pow10_bits, trim_slice},
 };
 use crate::{
   BinaryFloat, Decimal, DynamicDecimal, DynamicDecimalError, RoundingMode, Scaled, VariableScale,
@@ -17,11 +18,11 @@ use crate::{
     rounded,
   },
   float::dynamic::{
-    BinaryDigits, exact_scale, finite_parts, finite_parts_f64, parse_f64_checked, parse_f64_exact,
-    read_binary_digits_alloc, read_target_checked, read_target_exact, shortest_parts,
+    binary_digits_room, exact_scale, finite_parts, finite_parts_f64, parse_f64_checked,
+    parse_f64_exact, read_binary_digits, read_target_checked, read_target_exact, shortest_parts,
     shortest_parts_f64,
   },
-  int::{float::FloatParts, work::WorkBuf},
+  int::{float::FloatParts, work::with_scratch},
   integer::{
     DecimalInteger, build_expanded_growable_integer, build_integer, magnitude_words_growable,
   },
@@ -36,53 +37,8 @@ pub(crate) fn transfer<T>(live: &[u64], f: impl FnOnce(&[u64]) -> T) -> T {
   f(trim_slice(live))
 }
 
-/// Converts streamed binary float decimal digits into a validated [`Growable`] coefficient at
-/// `scale`, either requiring exactness (`mode == None`) or rounding once under `mode`.
-fn finish_binary_growable(
-  bd: BinaryDigits,
-  digits: &[u8],
-  mode: Option<RoundingMode>,
-  max_digits: u32,
-) -> Result<Growable, DynamicDecimalError> {
-  let (mut words, mut used) = if bd.written == 0 {
-    (WorkBuf::default(), 0_usize)
-  } else {
-    append19(digits, 0, bd.written, bd.written as u32)?
-  };
-
-  let trailing = bd.total_digits - bd.written;
-  if trailing > 0 && used > 0 {
-    let total_u32 = u32::try_from(bd.total_digits).map_err(|_| DynamicDecimalError::OutOfRange)?;
-    let cap = room(total_u32)?.max(used);
-    super::words::ensure(&mut words, used, cap)?;
-    mul_pow10_assign(&mut words, &mut used, trailing as u32)?;
-  }
-
-  match mode {
-    None => {
-      if bd.lost {
-        return Err(DynamicDecimalError::Inexact);
-      }
-      if !fits_decimal(&words[..used], max_digits)? {
-        return Err(DynamicDecimalError::OutOfRange);
-      }
-      Ok(Growable::from_parts_raw(bd.negative, used, words))
-    }
-    Some(m) => {
-      let odd = used > 0 && (words[0] & 1) != 0;
-      let ends05 = used == 0 || divisible_by_5_slice(&words[..used]);
-      if rounding::increments(m, bd.negative, !bd.lost, bd.half, odd, ends05) {
-        add_one_in_place(&mut words, &mut used)?;
-      }
-      if !fits_decimal(&words[..used], max_digits)? {
-        return Err(DynamicDecimalError::OutOfRange);
-      }
-      Ok(Growable::from_parts_raw(bd.negative, used, words))
-    }
-  }
-}
-
-/// Imports finite binary `parts` at `scale` into a growable decimal with optional single rounding.
+/// Imports nonzero binary `parts` at `scale` into a growable decimal: exactly, or with a `mode`
+/// rounded once.
 fn import_binary_parts<D>(
   parts: FloatParts<u128>,
   scale: i32,
@@ -91,9 +47,36 @@ fn import_binary_parts<D>(
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
-  let (bd, digit_buf) = read_binary_digits_alloc(parts, scale, D::U32, true)?;
-  let coeff = finish_binary_growable(bd, &digit_buf, mode, D::U32)?;
-  Ok(DynamicDecimal::from_valid_parts(coeff, scale))
+  // The digits are counted in a `usize`, which can have 16 bits.
+  let most = D::U32.min(u32::try_from(usize::MAX).unwrap_or(u32::MAX));
+  let room = binary_digits_room(parts, scale, most);
+  let value = with_scratch::<u8, TEXT_BYTES, _>(room, |digits| {
+    let read = read_binary_digits(parts, scale, most, true, digits)?;
+    if read.lost && mode.is_none() {
+      return Err(DynamicDecimalError::Inexact);
+    }
+    // Where no digit is lost, no mode rounds.
+    let mode = mode.unwrap_or(RoundingMode::Down);
+    if read.written == 0 {
+      let unit = round_fraction(read.negative, read.half, mode);
+      return Ok(Growable::from_words(read.negative, unit));
+    }
+    // The block has room for the zeros behind the digits, and for a carry to `10^total_digits`.
+    let (mut words, used) = append19(digits, 0, read.written, read.total_digits as u32)?;
+    let used = mul_pow10_in_place(&mut words, used, (read.total_digits - read.written) as u32);
+    let odd = words[0] & 1 != 0;
+    let ends05 = divisible_by_5_slice(&words[..used]);
+    if rounding::increments(mode, read.negative, !read.lost, read.half, odd, ends05) {
+      add_in_place(false, &mut words, false, &[1]);
+    }
+    Ok(Growable::from_parts_raw(read.negative, words.len(), words))
+  })
+  .ok_or(DynamicDecimalError::OutOfRange)??;
+  // Only a carry passes the limit here.
+  if !fits_decimal(value.live(), D::U32)? {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  Ok(DynamicDecimal::from_valid_parts(value, scale))
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
@@ -228,7 +211,8 @@ where
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] if `|x|` exceeds `10^DIGITS - 1`.
   pub fn from_integer<U: DecimalInteger>(x: &U) -> Result<Self, DynamicDecimalError> {
-    let max_words = room(Self::DIGITS)?;
+    // This bounds the length of `x` alone: no block has to hold so many words.
+    let max_words = pow10_bits(Self::DIGITS).div_ceil(64) as usize;
     let (neg, words, used) = magnitude_words_growable(x, true, max_words)?;
     if used == 0 {
       return Ok(Self::zero());
