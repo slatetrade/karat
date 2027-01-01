@@ -19,7 +19,7 @@ fn pow_growable(
   max_digits: u32,
 ) -> Result<(Growable, i32), DynamicDecimalError> {
   if exponent == 0 {
-    return Ok((Growable::one()?, 0));
+    return Ok((Growable::one(), 0));
   }
   let target_scale = i64::from(scale) * i64::from(exponent);
   let checked_scale =
@@ -28,18 +28,9 @@ fn pow_growable(
     return Ok((Growable::zero(), checked_scale));
   }
   let result_neg = neg && (exponent & 1) != 0;
-  if live.len() == 1 && live[0] == 1 {
-    let mut one = space(1)?;
-    one[0] = 1;
-    return Ok((Growable::from_parts_raw(result_neg, 1, one), checked_scale));
-  }
-  if exponent == 1 {
-    let mut copy = space(live.len())?;
-    copy.copy_from_slice(live);
-    return Ok((
-      Growable::from_parts_raw(neg, live.len(), copy),
-      checked_scale,
-    ));
+  // A power of one has the digits of its base, and so has a first power.
+  if live == [1] || exponent == 1 {
+    return Ok((Growable::from_words(result_neg, live), checked_scale));
   }
 
   // |c| >= 2^(bits - 1) >= 2, and 10^D < 2^ceil(3322 * D / 1000). Reject guaranteed overflow

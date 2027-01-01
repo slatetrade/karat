@@ -81,6 +81,48 @@ impl<L: WorkLimb> Drop for WorkBuf<L> {
   }
 }
 
+/// Elements on the stack, of which the first `len` are lent. With the `zeroize` feature these are
+/// zeroed at the end, on return and on unwinding.
+#[cfg(any(feature = "std", feature = "alloc"))]
+struct Local<L: WorkLimb, const N: usize> {
+  limbs: [L; N],
+  len: usize,
+}
+
+#[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+impl<L: WorkLimb, const N: usize> Drop for Local<L, N> {
+  #[inline]
+  fn drop(&mut self) {
+    L::zeroize_slice(&mut self.limbs[..self.len]);
+  }
+}
+
+/// Calls `f` with `len` zeroed elements of working space: on the stack up to `N`, and in one block
+/// above that. With the `zeroize` feature they are zeroed again when `f` returns or unwinds.
+///
+/// Returns `None`, without a call, if the block would pass `isize::MAX` bytes.
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub(crate) fn with_scratch<L: WorkLimb + Default, const N: usize, T>(
+  len: usize,
+  f: impl FnOnce(&mut [L]) -> T,
+) -> Option<T> {
+  let mut local = Local {
+    limbs: [L::default(); N],
+    len: if len <= N { len } else { 0 },
+  };
+  let mut block: WorkBuf<L>;
+  let limbs = if len <= N {
+    &mut local.limbs[..local.len]
+  } else {
+    if len.checked_mul(size_of::<L>())? > isize::MAX as usize {
+      return None;
+    }
+    block = WorkBuf::new(self::alloc::vec![L::default(); len]);
+    &mut block[..]
+  };
+  Some(f(limbs))
+}
+
 #[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests {
   use std::vec;

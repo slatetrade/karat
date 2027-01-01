@@ -29,7 +29,7 @@ pub(crate) mod round;
 pub(crate) mod text;
 pub(crate) mod words;
 
-use self::words::{fits_decimal, format_mag_digits, space, trim_slice};
+use self::words::{fits_decimal, format_mag_digits, trim_slice};
 
 /// A signed [`DynamicDecimal`] whose coefficient grows on demand in guarded `u64` words up to `D`
 /// decimal digits (defaulting to [`U4096`](typenum::U4096), maximum
@@ -126,14 +126,22 @@ impl Growable {
 
   /// Returns `1` in a single guarded word.
   #[inline]
-  pub(crate) fn one() -> Result<Self, DynamicDecimalError> {
-    let mut words = space(1)?;
-    words[0] = 1;
-    Ok(Self {
-      negative: false,
-      used: 1,
-      words,
-    })
+  pub(crate) fn one() -> Self {
+    Self::from_words(false, &[1])
+  }
+
+  /// Copies `words` without their high zeros into a block of exactly that length, or into none for
+  /// zero, which has no sign.
+  pub(crate) fn from_words(negative: bool, words: &[u64]) -> Self {
+    let words = trim_slice(words);
+    if words.is_empty() {
+      return Self::zero();
+    }
+    Self {
+      negative,
+      used: words.len(),
+      words: WorkBuf::new(words.to_vec()),
+    }
   }
 
   /// Wraps `(negative, used, words)`, trimming high zero words. Zero has no sign and keeps no
@@ -174,32 +182,23 @@ impl Growable {
 
   /// Overwrites `self` with `(negative, live)`, reusing existing guarded capacity when sufficient
   /// and clearing obsolete digits, or swapping in a guarded replacement block when growing.
-  pub(crate) fn store_live(
-    &mut self,
-    negative: bool,
-    live: &[u64],
-  ) -> Result<(), DynamicDecimalError> {
+  pub(crate) fn store_live(&mut self, negative: bool, live: &[u64]) {
     let live = trim_slice(live);
     let old_used = self.used;
     if live.is_empty() {
       self.clear_range(0, old_used);
       self.used = 0;
       self.negative = false;
-      return Ok(());
+      return;
     }
     if self.words.len() >= live.len() {
       self.words[..live.len()].copy_from_slice(live);
       self.clear_range(live.len(), old_used);
       self.used = live.len();
       self.negative = negative;
-      return Ok(());
+      return;
     }
-    let mut replacement = space(live.len())?;
-    replacement.copy_from_slice(live);
-    core::mem::swap(&mut self.words, &mut replacement);
-    self.used = live.len();
-    self.negative = negative;
-    Ok(())
+    *self = Self::from_words(negative, live);
   }
 
   /// Replaces `self` with a validated owned `next`, retaining `self`'s larger guarded reserve when
@@ -304,7 +303,7 @@ impl Growable {
   #[cfg(feature = "rand")]
   #[inline]
   pub(crate) fn alloc_words(n: usize) -> Result<WorkBuf<u64>, DynamicDecimalError> {
-    space(n)
+    words::space(n)
   }
 
   /// Exact maximum minimal byte length of a `digits`-digit unsigned decimal integer
@@ -482,7 +481,7 @@ impl Growable {
     let mut words = match value {
       Cow::Owned(value) if value.words.len() >= need => value.words,
       value => {
-        let mut words = space(need)?;
+        let mut words = words::space(need)?;
         words[..used].copy_from_slice(value.live());
         words
       }
@@ -496,41 +495,13 @@ impl Growable {
 impl Clone for Growable {
   /// Copies the live word prefix into independent guarded storage without retaining dead reserve.
   fn clone(&self) -> Self {
-    if self.used == 0 {
-      return Self::zero();
-    }
-    let mut words = space(self.used).expect("existing growable coefficient fits allocation limits");
-    words.copy_from_slice(self.live());
-    Self {
-      negative: self.negative,
-      used: self.used,
-      words,
-    }
+    Self::from_words(self.negative, self.live())
   }
 
   /// Copies `source` into `self`, reusing existing capacity when sufficient and clearing obsolete
   /// digits, or swapping in a guarded replacement block when growing.
   fn clone_from(&mut self, source: &Self) {
-    let old_used = self.used;
-    if source.used == 0 {
-      self.clear_range(0, old_used);
-      self.used = 0;
-      self.negative = false;
-      return;
-    }
-    if self.words.len() >= source.used {
-      self.words[..source.used].copy_from_slice(source.live());
-      self.clear_range(source.used, old_used);
-      self.used = source.used;
-      self.negative = source.negative;
-      return;
-    }
-    let mut replacement =
-      space(source.used).expect("existing growable coefficient fits allocation limits");
-    replacement.copy_from_slice(source.live());
-    core::mem::swap(&mut self.words, &mut replacement);
-    self.used = source.used;
-    self.negative = source.negative;
+    self.store_live(source.negative, source.live());
   }
 }
 
@@ -602,10 +573,7 @@ where
   #[must_use]
   #[inline]
   pub fn one() -> Self {
-    Self::from_valid_parts(
-      Growable::one().expect("single word fits allocation limits"),
-      0,
-    )
+    Self::from_valid_parts(Growable::one(), 0)
   }
 
   /// Validates that `|coefficient| <= 10^DIGITS - 1` and pairs it with `scale`, reusing the
@@ -672,17 +640,12 @@ where
     negative: bool,
     scale: i32,
   ) -> Result<Self, DynamicDecimalError> {
-    let trimmed = trim_slice(magnitude);
-    if trimmed.is_empty() {
-      return Ok(Self::from_valid_parts(Growable::zero(), scale));
-    }
-    if !fits_decimal(trimmed, Self::DIGITS)? {
+    let magnitude = trim_slice(magnitude);
+    if !fits_decimal(magnitude, Self::DIGITS)? {
       return Err(DynamicDecimalError::OutOfRange);
     }
-    let mut words = space(trimmed.len())?;
-    words.copy_from_slice(trimmed);
     Ok(Self::from_valid_parts(
-      Growable::from_parts_raw(negative, trimmed.len(), words),
+      Growable::from_words(negative, magnitude),
       scale,
     ))
   }
