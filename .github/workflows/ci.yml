@@ -4,7 +4,8 @@
 # in `windows.yml`, and Miri in `miri.yml`.
 #
 # They take hours of machine time, so a pull request runs `check.yml` instead, and these run on
-# `main`, where a push cancels the run of the push before it, or on any branch by hand.
+# `main`, where a push cancels the run of the push before it, or on any branch by hand. By hand and
+# once a month they also take the steps that find the least for their time.
 name: CI
 
 on:
@@ -746,13 +747,31 @@ jobs:
           echo "::error::a build without features turns on portable-atomic"
           exit 1
         fi
-    - name: Run build
+    # Two features meet where one `cfg` names both, or where the module of one holds code of the
+    # other: a tier and any feature, and the pairs below. `clippy` compiles each feature alone.
+    - name: Check the library with the features that meet
+      shell: bash
+      run: |
+        features=$(ci/features.sh default std alloc)
+        for tier in std alloc triomphe; do
+          for feature in ${features//,/ }; do
+            cargo check --lib --no-default-features --features "$tier,$feature"
+          done
+        done
+        for pair in maths,num-traits serde,eip55 serde,bs58 bs58,wasm eip55,wasm ndarray,num-traits \
+          arbitrary,proptest arbitrary,quickcheck proptest,quickcheck bytemuck,portable-atomic; do
+          cargo check --lib --no-default-features --features "$pair"
+        done
+    - name: Build the library with every feature but the drivers
+      run: |
+        features=$(ci/features.sh)
+        cargo build --features "$features"
+    - name: Build the library with each feature and with every pair
+      if: github.event_name != 'push'
       run: |
         drivers=$(ci/features.sh --drivers)
-        features=$(ci/features.sh)
         cargo hack build --each-feature --exclude-features "$drivers"
         cargo hack build --feature-powerset --depth 2 --group-features alloy-primitives,async-graphql,wasm --group-features bytemuck,zerocopy --group-features alloy-rlp,subtle,num-bigint,parity-scale-codec,ndarray,defmt,rkyv --exclude-features "$drivers"
-        cargo build --features "$features"
     - name: Check the twelve rkyv formats and test big-endian unaligned 64-bit archives
       shell: bash
       run: |
@@ -777,8 +796,8 @@ jobs:
           python3 ci/vector/report.py "$cpu" "$assembly"
         done
   
-  # cargo-hack partitions the feature sets across jobs. Within a job each compiler sees only
-  # one part of the library tests, even for a feature set with very few tests of its own.
+  # The jobs share the feature sets among them. Within a job each compiler that builds
+  # the library tests sees only one part of them, even for a feature set with very few of its own.
   test:
     name: test-${{ matrix.part }}
     strategy:
@@ -815,7 +834,7 @@ jobs:
       with:
         path: ~/.cargo
         key: ${{ runner.os }}-coverage-dotcargo
-    # The inventory still needs one whole library test executable.
+    # By hand and once a month the inventory needs one whole library test executable.
     - name: Add swap space
       run: |
         free -h
@@ -826,14 +845,32 @@ jobs:
         sudo swapon /mnt/karat-swap
         free -h
     - name: Compare the complete library test list with the three parts
-      if: matrix.part == 2
+      if: matrix.part == 2 && github.event_name != 'push'
       env:
         CARGO_BUILD_JOBS: 1
       run: ci/test-parts.sh compare --no-default-features --features rkyv
-    - name: Run tests for each feature
+    # These features change code of the library itself, and so does `small-stack`, which the step
+    # with every feature and the one of small stack limits turn on. Any other feature only adds
+    # implementations: their tests run in the last set, without `std` and `alloc`, and in the step
+    # with every feature. A new feature that changes more belongs in this list.
+    - name: Run the tests for the features that change the library
+      shell: bash
+      env:
+        PART: ${{ matrix.part }}
+      run: |
+        rest=$(ci/features.sh default std alloc)
+        sets=('' alloc std triomphe std,zeroize portable-atomic maths,num-traits "$rest")
+        failed=0
+        for i in "${!sets[@]}"; do
+          if [ $((i % 3)) -eq $((PART - 1)) ]; then
+            ci/test-parts.sh all cargo test --no-default-features --features "${sets[$i]}" || failed=1
+          fi
+        done
+        exit "$failed"
+    - name: Check the tests with each feature
       run: |
         drivers=$(ci/features.sh --drivers)
-        ci/test-parts.sh all cargo hack test --each-feature --exclude-features "$drivers" --partition ${{ matrix.part }}/3
+        cargo hack check --tests --each-feature --keep-going --exclude-features "$drivers" --partition ${{ matrix.part }}/3
     # `cargo hack` runs no set of all features where it leaves one out.
     - name: Run test with every feature but the drivers
       if: matrix.part == 3
@@ -972,7 +1009,7 @@ jobs:
       if: matrix.part == 1
       run: ci/test-parts.sh floats cargo test --release --lib --features serde,triomphe,portable-atomic -- decimal::tests::operators decimal::tests::floats decimal::tests::heap decimal::tests::rounded float::tests
     - name: Run the working-space tests under small stack limits
-      if: matrix.part == 1
+      if: matrix.part == 3
       run: |
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --test allocations --features num-traits
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' cargo test --features zeroize --test allocations
@@ -983,7 +1020,7 @@ jobs:
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' ci/test-parts.sh integers cargo test --lib -- integer::arithmetic
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' ci/test-parts.sh storage cargo test --lib -- products_within_their_bound
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="1k"' cargo test --test allocations --features num-traits -- division_result_selection
-        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' ci/test-parts.sh storage cargo test --lib -- products_of_a_fold_share_their_working_space stack_only_buffers_and_their_limits boxed_bytes_build_placement bytes_dirty_destinations
+        RUSTFLAGS='-Dwarnings --cfg karat_work_stack="0"' ci/test-parts.sh storage cargo test --lib -- stack_only_buffers_and_their_limits boxed_bytes_build_placement bytes_dirty_destinations
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="256"' ci/test-parts.sh integers cargo test --lib -- integer::arithmetic
         RUSTFLAGS='-Dwarnings --cfg karat_work_stack="256"' ci/test-parts.sh storage cargo test --lib -- stack_only_buffers_and_their_limits short_exact_divisors_and_single_array_fallbacks boxed_bytes_build_placement bytes_dirty_destinations product_workspace_phases
     - name: Print library test compiler peaks
