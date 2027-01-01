@@ -2,7 +2,9 @@
 
 use std::vec::Vec;
 
-use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, EncodeLike, MaxEncodedLen};
+#[cfg(any(feature = "std", feature = "alloc"))]
+use parity_scale_codec::Encode;
+use parity_scale_codec::{Decode, DecodeWithMemTracking, EncodeLike, MaxEncodedLen};
 use typenum::{U2, U9, U18, U19, U28, U38, U64, U76, U96, U256};
 
 use crate::{DynamicDecimal, Int, Uint, VariableScale};

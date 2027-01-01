@@ -228,7 +228,7 @@ fn checksummed_address() {
 #[test]
 fn dynamic_decimal_wasm_codec() {
   use crate::{
-    DynamicDecimal, Int, VariableScale,
+    DynamicDecimal, Int,
     typenum::{U18, U76, U256},
   };
 
