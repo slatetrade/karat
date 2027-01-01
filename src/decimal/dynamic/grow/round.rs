@@ -7,9 +7,12 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 use super::{
   Growable,
   add::add_in_place,
-  order::{count_digits, divisible_by_5_slice},
+  order::{count_digits, digits_exceed, divisible_by_5_slice},
   text::take19,
-  words::{POW10_U64, ensure, fits_decimal, scale_up, scaled_bits, space, trim_slice, trimmed_len},
+  words::{
+    POW10_U64, cmp_pow10, ensure, fits_decimal, scale_up, scaled_bits, space, trailing_zero_bits,
+    trim_slice, trimmed_len, with_space,
+  },
 };
 use crate::{
   DynamicDecimal, DynamicDecimalError, RoundingMode, int::work::WorkBuf, rounding, width::Canonical,
@@ -41,6 +44,20 @@ pub(crate) fn add_one_in_place(
   buf[*used] = 1;
   *used = next_used;
   Ok(())
+}
+
+/// Returns the magnitude to which `mode` rounds a value between zero and one unit: zero or one.
+/// `half` compares the value with half a unit.
+pub(crate) const fn round_fraction(
+  negative: bool,
+  half: Ordering,
+  mode: RoundingMode,
+) -> &'static [u64] {
+  if rounding::increments(mode, negative, false, half, false, true) {
+    &[1]
+  } else {
+    &[]
+  }
 }
 
 /// Divides `words[..used]` by `10^drop` in place: cut to an integer, or with a `mode` rounded once.
@@ -84,109 +101,27 @@ pub(crate) fn cut_digits(
   (used, exact)
 }
 
-/// Shifts a signed magnitude `(negative, words)` by `diff = target_scale - src_scale` decimal
-/// places, enforcing `max_digits` and either requiring exactness (`mode == None`) or rounding once
-/// under `mode`.
-pub(crate) fn shift_growable_diff(
-  negative: bool,
+/// Calls `f` with `words / 10^drop` cut to an integer, and with whether nothing but zeros went, for
+/// a trimmed nonzero magnitude and a `drop` that is not zero. `f` runs while working space is
+/// taken, so it asks for none itself.
+pub(crate) fn with_cut<T>(
   words: &[u64],
-  diff: i64,
-  max_digits: u32,
-  mode: Option<RoundingMode>,
-) -> Result<Growable, DynamicDecimalError> {
-  let words = trim_slice(words);
-  if words.is_empty() {
-    return Ok(Growable::zero());
+  drop: u32,
+  f: impl FnOnce(&[u64], bool) -> Result<T, DynamicDecimalError>,
+) -> Result<T, DynamicDecimalError> {
+  // With fewer than `drop` digits it is below a tenth of a unit. The `1` counts for one digit.
+  if !digits_exceed(words, &[1], i64::from(drop))? {
+    return f(&[], false);
   }
-
-  if diff == 0 {
-    if !fits_decimal(words, max_digits)? {
-      return Err(DynamicDecimalError::OutOfRange);
-    }
-    let mut out = space(words.len())?;
-    out.copy_from_slice(words);
-    return Ok(Growable::from_parts_raw(negative, words.len(), out));
-  }
-
-  if diff > 0 {
-    let gap = u32::try_from(diff).unwrap_or(u32::MAX);
-    // At least one digit stands before the zeros, and the digits are below the power that is left.
-    if gap >= max_digits || !fits_decimal(words, max_digits - gap)? {
-      return Err(DynamicDecimalError::OutOfRange);
-    }
-    let (out, used) = scale_up(words, gap, scaled_bits(words, gap))?;
-    return Ok(Growable::from_parts_raw(negative, used, out));
-  }
-
-  let len = count_digits(words)?;
-  let drop = diff.unsigned_abs();
-  if drop > u64::from(len) {
-    let Some(m) = mode else {
-      return Err(DynamicDecimalError::Inexact);
-    };
-    if rounding::increments(m, negative, false, Ordering::Less, false, true) {
-      let mut out = space(1)?;
-      out[0] = 1;
-      return Ok(Growable::from_parts_raw(negative, 1, out));
-    }
-    return Ok(Growable::zero());
-  }
-
-  // 1 <= drop <= len.
-  let mut scratch = space(words.len())?;
-  scratch.copy_from_slice(words);
-  let mut cur_len = words.len();
-  let mut sticky = false;
-  let mut remaining = drop as u32;
-
-  while remaining > 19 {
-    let (next_len, rem) = take19(&mut scratch, cur_len, 19);
-    if rem != 0 {
-      sticky = true;
-    }
-    cur_len = next_len;
-    remaining -= 19;
-  }
-
-  let divisor = POW10_U64[remaining as usize];
-  let (next_len, rem) = take19(&mut scratch, cur_len, remaining);
-  cur_len = next_len;
-  let lost = sticky || rem != 0;
-
-  match mode {
-    None => {
-      if !fits_decimal(&scratch[..cur_len], max_digits)? {
-        return Err(DynamicDecimalError::OutOfRange);
-      }
-      if lost {
-        return Err(DynamicDecimalError::Inexact);
-      }
-      Ok(Growable::from_parts_raw(negative, cur_len, scratch))
-    }
-    Some(m) => {
-      let rest = divisor - rem;
-      let half = if rem < rest {
-        Ordering::Less
-      } else if rem > rest || sticky {
-        Ordering::Greater
-      } else {
-        Ordering::Equal
-      };
-      let q_odd = cur_len > 0 && (scratch[0] & 1) != 0;
-      let q_05 = cur_len == 0 || divisible_by_5_slice(&scratch[..cur_len]);
-      if rounding::increments(m, negative, !lost, half, q_odd, q_05) {
-        add_one_in_place(&mut scratch, &mut cur_len)?;
-      }
-      if !fits_decimal(&scratch[..cur_len], max_digits)? {
-        return Err(DynamicDecimalError::OutOfRange);
-      }
-      Ok(Growable::from_parts_raw(negative, cur_len, scratch))
-    }
-  }
+  with_space(words.len(), |cut| {
+    cut.copy_from_slice(words);
+    let (used, exact) = cut_digits(false, cut, words.len(), drop, None);
+    f(&cut[..used], exact)
+  })
 }
 
-/// Shifts a growable decimal from `src_scale` to `target_scale`.
-#[inline]
+/// Shifts a signed magnitude from `src_scale` to `target_scale` in the block of the result, which
+/// has at most `max_digits` digits. With a `mode` it is rounded once, and without one it is exact.
 pub(crate) fn shift_growable(
   negative: bool,
   words: &[u64],
@@ -195,13 +130,47 @@ pub(crate) fn shift_growable(
   max_digits: u32,
   mode: Option<RoundingMode>,
 ) -> Result<Growable, DynamicDecimalError> {
-  shift_growable_diff(
-    negative,
-    words,
-    i64::from(target_scale) - i64::from(src_scale),
-    max_digits,
-    mode,
-  )
+  let words = trim_slice(words);
+  if words.is_empty() {
+    return Ok(Growable::zero());
+  }
+  let gap = target_scale.abs_diff(src_scale);
+  if target_scale >= src_scale {
+    // At least one digit stands before the zeros, and the digits are below the power that is left.
+    if gap >= max_digits || !fits_decimal(words, max_digits - gap)? {
+      return Err(DynamicDecimalError::OutOfRange);
+    }
+    let (scaled, used) = scale_up(words, gap, scaled_bits(words, gap))?;
+    return Ok(Growable::from_parts_raw(negative, used, scaled));
+  }
+  // With fewer than `gap` digits it is below a tenth of a unit. The `1` counts for one digit.
+  if !digits_exceed(words, &[1], i64::from(gap))? {
+    let mode = mode.ok_or(DynamicDecimalError::Inexact)?;
+    let unit = round_fraction(negative, Ordering::Less, mode);
+    return Ok(Growable::from_words(negative, unit));
+  }
+  let mut cut = space(words.len())?;
+  cut.copy_from_slice(words);
+  let (used, exact) = cut_digits(negative, &mut cut, words.len(), gap, mode);
+  if !fits_decimal(&cut[..used], max_digits)? {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  if mode.is_none() && !exact {
+    return Err(DynamicDecimalError::Inexact);
+  }
+  Ok(Growable::from_parts_raw(negative, used, cut))
+}
+
+/// Turns a `value` of `10^digits`, to which rounding can carry a number of `digits` digits, into
+/// `10^(digits - 1)`, and tells whether it was that. Its scale is one less then.
+pub(crate) fn drop_carry(value: &mut Growable, digits: u32) -> Result<bool, DynamicDecimalError> {
+  // The power ends in exactly `digits` zero bits. Hardly any other value does, so few are compared.
+  let carried = trailing_zero_bits(value.live()) == u64::from(digits)
+    && cmp_pow10(value.live(), digits)?.is_eq();
+  if carried {
+    (value.used, _) = take19(&mut value.words, value.used, 1);
+  }
+  Ok(carried)
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
@@ -288,64 +257,22 @@ where
     digits: NonZeroU32,
     mode: RoundingMode,
   ) -> Result<Self, DynamicDecimalError> {
-    let live = self.coefficient.live();
-    if live.is_empty() {
-      return Ok(self.clone());
-    }
-    let len = count_digits(live)?;
     let p = digits.get();
-    if p >= len {
+    // Zero counts as one digit.
+    let len = count_digits(self.coefficient.live())?;
+    if len <= p {
       return Ok(self.clone());
     }
-    let drop = len - p;
-    let mut target_scale = i64::from(self.scale) - i64::from(drop);
-
-    let mut scratch = space(live.len())?;
-    scratch.copy_from_slice(live);
-    let mut cur_len = live.len();
-    let mut sticky = false;
-    let mut remaining = drop;
-
-    while remaining > 19 {
-      let (next_len, rem) = take19(&mut scratch, cur_len, 19);
-      if rem != 0 {
-        sticky = true;
-      }
-      cur_len = next_len;
-      remaining -= 19;
+    let scale = self
+      .scale
+      .checked_sub_unsigned(len - p)
+      .ok_or(DynamicDecimalError::ScaleOutOfRange)?;
+    let mut rounded = self.rescale(scale, mode)?;
+    if drop_carry(&mut rounded.coefficient, p)? {
+      rounded.scale = scale
+        .checked_sub(1)
+        .ok_or(DynamicDecimalError::ScaleOutOfRange)?;
     }
-
-    let divisor = POW10_U64[remaining as usize];
-    let (next_len, rem) = take19(&mut scratch, cur_len, remaining);
-    cur_len = next_len;
-    let lost = sticky || rem != 0;
-    let rest = divisor - rem;
-    let half = if rem < rest {
-      Ordering::Less
-    } else if rem > rest || sticky {
-      Ordering::Greater
-    } else {
-      Ordering::Equal
-    };
-    let negative = self.coefficient.is_negative();
-    let q_odd = cur_len > 0 && (scratch[0] & 1) != 0;
-    let q_05 = cur_len == 0 || divisible_by_5_slice(&scratch[..cur_len]);
-    if rounding::increments(mode, negative, !lost, half, q_odd, q_05) {
-      add_one_in_place(&mut scratch, &mut cur_len)?;
-      if count_digits(&scratch[..cur_len])? > p {
-        // Carry reached 10^p: drop one zero to 10^(p - 1) and decrease scale by 1.
-        let (next_len, rem10) = take19(&mut scratch, cur_len, 1);
-        debug_assert_eq!(rem10, 0);
-        cur_len = next_len;
-        target_scale -= 1;
-      }
-    }
-
-    let checked_scale =
-      i32::try_from(target_scale).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
-    Ok(Self::from_valid_parts(
-      Growable::from_parts_raw(negative, cur_len, scratch),
-      checked_scale,
-    ))
+    Ok(rounded)
   }
 }

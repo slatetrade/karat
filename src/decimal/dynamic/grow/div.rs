@@ -9,6 +9,7 @@ use super::{
   Growable,
   add::add_in_place,
   order::{count_digits, digit_bounds, divisible_by_5_slice},
+  round::round_fraction,
   words::{
     cmp_mag, cmp_pow10_in_place, fits_decimal, mul_pow10_in_place, scaled_bits, trim_slice,
     with_space, words_for,
@@ -121,12 +122,8 @@ pub(crate) fn with_quotient<T>(
   }
   if digits < -1 {
     // Below a tenth of a unit.
-    let Some(mode) = mode else {
-      return Err(DynamicDecimalError::Inexact);
-    };
-    let up = rounding::increments(mode, negative, false, Ordering::Less, false, true);
-    let quotient: &[u64] = if up { &[1] } else { &[] };
-    return Ok((f(quotient)?, false));
+    let mode = mode.ok_or(DynamicDecimalError::Inexact)?;
+    return Ok((f(round_fraction(negative, Ordering::Less, mode))?, false));
   }
   // The digits of `a` and `b` and the limit bound the shift now, by 2_097_152.
   let (a_gap, b_gap) = (shift.max(0) as u32, (-shift).max(0) as u32);

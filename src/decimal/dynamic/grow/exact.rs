@@ -10,10 +10,10 @@ use super::{
   add::add_in_place,
   div::{divide_in_place, with_quotient},
   order::{count_digits, divisible_by_5_slice},
-  text::take19,
+  round::drop_carry,
   words::{
-    bit_length, cmp_mag, cmp_pow10, fits_decimal, pow10_bits, space, trailing_zero_bits,
-    trim_slice, trimmed_len, with_scaled, with_space, words_for,
+    bit_length, cmp_mag, fits_decimal, pow10_bits, space, trailing_zero_bits, trim_slice,
+    trimmed_len, with_scaled, with_space, words_for,
   },
 };
 use crate::{
@@ -194,12 +194,8 @@ pub(crate) fn significant_ratio(
   let (mut value, _) = with_quotient(neg, a, b, k, Some(mode), max_digits, |quotient| {
     Ok(Growable::from_words(neg, quotient))
   })?;
-  let mut scale = i64::from(a_scale) - i64::from(b_scale) + k;
-  if cmp_pow10(value.live(), p)?.is_eq() {
-    // Rounding has carried to `10^p`, which is `10^(p - 1)` at one decimal place less.
-    (value.used, _) = take19(&mut value.words, value.used, 1);
-    scale -= 1;
-  }
+  let carried = drop_carry(&mut value, p)?;
+  let scale = i64::from(a_scale) - i64::from(b_scale) + k - i64::from(carried);
   let scale = i32::try_from(scale).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
   Ok((value, scale))
 }
