@@ -479,6 +479,8 @@ pub(crate) fn format_mag_digits(
 
 #[cfg(test)]
 mod tests {
+  use num_bigint::BigUint;
+
   use super::*;
 
   fn sub_one(words: &[u64]) -> std::vec::Vec<u64> {
@@ -518,8 +520,8 @@ mod tests {
     let widths: &[u32] = if cfg!(miri) {
       &[100, 1000]
     } else {
-      // `10^327` is the last power that is compared on the stack.
-      &[100, 327, 328, 1000, 4096, 4968]
+      // `10^693` is the last power that is compared on the stack.
+      &[100, 327, 328, 693, 694, 1000, 4096, 4968]
     };
     for &d in widths {
       let (ten_d, used) = pow10_words(d).unwrap();
@@ -563,6 +565,101 @@ mod tests {
     }
   }
 
+  /// The exponents are the ends of the ranges that are compared in the same way.
+  #[test]
+  fn cmp_pow10_agrees_with_the_power_itself() {
+    let exponents: &[u32] = if cfg!(miri) {
+      &[0, 19, 38, 39, 110, 111, 328]
+    } else {
+      &[
+        0, 1, 19, 20, 38, 39, 76, 77, 78, 97, 110, 111, 327, 328, 692, 693, 694, 4967, 4968, 9934,
+        16_384,
+      ]
+    };
+    for &exp in exponents {
+      let power = BigUint::from(10_u32).pow(exp);
+      let check = |value: &BigUint| {
+        let (words, expected) = (value.to_u64_digits(), value.cmp(&power));
+        let order = cmp_pow10(&words, exp).unwrap();
+        assert_eq!(order, expected, "{value} and 10^{exp}");
+        // Only a value that is less than a 2^240th of the power away from it is left open.
+        let apart = if expected.is_lt() {
+          &power - value
+        } else {
+          value - &power
+        };
+        match cmp_pow10_in_place(&words, exp) {
+          Some(order) => assert_eq!(order, expected, "{value} and 10^{exp}"),
+          None => assert!(
+            exp > 110 && apart << 240_u32 < power,
+            "{value} and 10^{exp}"
+          ),
+        }
+      };
+      check(&power);
+      // The last of the leading 256 bits, the next one, and the last bit of all.
+      let unit = power.bits().saturating_sub(256);
+      for place in [unit, unit.saturating_sub(1), 0] {
+        for units in [1_u32, 3, 4, 4096, 4097] {
+          let apart = BigUint::from(units) << place;
+          check(&(&power + &apart));
+          if apart <= power {
+            check(&(&power - &apart));
+          }
+        }
+      }
+      // The least and the greatest number with as many bits, and their neighbors.
+      let least = BigUint::from(1_u32) << (power.bits() - 1);
+      for value in [
+        &least - 1_u32,
+        least.clone(),
+        &least * 2_u32 - 1_u32,
+        &least * 2_u32,
+      ] {
+        check(&value);
+      }
+      check(&BigUint::ZERO);
+    }
+  }
+
+  /// Returns the leading 256 bits of `10^exp`, which two bounds of it with 512 bits share.
+  fn leading_bits_of_pow10(exp: u32) -> BigUint {
+    let (mut low, mut high) = (BigUint::from(1_u32), BigUint::from(1_u32));
+    for bit in (0..u32::BITS).rev() {
+      let factor = if (exp >> bit) & 1 != 0 { 10_u32 } else { 1 };
+      low = &low * &low * factor;
+      high = &high * &high * factor;
+      let cut = high.bits().saturating_sub(512);
+      if cut > 0 {
+        low >>= cut;
+        high = (high >> cut) + 1_u32;
+      }
+    }
+    let [low, high] = [low, high].map(|bound| {
+      let cut = bound.bits() - 256;
+      bound >> cut
+    });
+    assert_eq!(low, high, "10^{exp}");
+    low
+  }
+
+  #[test]
+  fn leading_pow10_is_close_to_the_leading_bits_of_the_power() {
+    for exp in [
+      4968, 9933, 9934, 9935, 16_384, 524_287, 1_048_576, 2_097_151, 2_097_152,
+    ] {
+      let exact = leading_bits_of_pow10(exp);
+      let lead = leading_pow10(exp);
+      assert_eq!(lead[3] >> 63, 1, "10^{exp}");
+      let lead = lead
+        .iter()
+        .rev()
+        .fold(BigUint::ZERO, |bits, &word| (bits << 64_u32) + word);
+      assert!(lead <= &exact + 2538_u32, "10^{exp}");
+      assert!(exact <= &lead + 844_u32, "10^{exp}");
+    }
+  }
+
   #[test]
   fn pow10_bits_is_the_bit_length_of_the_power() {
     let last = if cfg!(miri) { 60 } else { 5000 };
@@ -573,6 +670,7 @@ mod tests {
     }
     assert_eq!(pow10_bits(1_048_576), 3_483_295);
     assert_eq!(pow10_bits(2_097_152), 6_966_589);
+    assert_eq!(pow10_bits(u32::MAX), 14_267_572_524);
   }
 
   // One bit to either side of `10^1048576` decides without building it.
@@ -606,6 +704,16 @@ mod tests {
         assert!(
           !is_pow10(&off, e).unwrap(),
           "10^{e} plus one in word {word}"
+        );
+      }
+      // The lowest bit that only the comparison with the whole power sees.
+      let place = u64::from(e) + 64;
+      if place + 1 < bit_length(power) {
+        let mut off = power.to_vec();
+        off[(place / 64) as usize] ^= 1 << (place % 64);
+        assert!(
+          !is_pow10(&off, e).unwrap(),
+          "10^{e} with another bit {place}"
         );
       }
     }

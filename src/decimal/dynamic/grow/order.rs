@@ -461,6 +461,33 @@ mod tests {
   }
 
   #[test]
+  fn divisible_by_5_slice_agrees_with_a_long_division() {
+    let mut state = 0x1234_5678_9abc_def1_u64;
+    for len in [1, 2, 3, 16, 17, 40] {
+      let random: std::vec::Vec<u64> = (0..len)
+        .map(|_| {
+          state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+          state
+        })
+        .collect();
+      for mut words in [random, std::vec![u64::MAX; len]] {
+        // One of five numbers in a row is a multiple.
+        for low in 0..5 {
+          words[0] = u64::MAX - low;
+          let rest = words
+            .iter()
+            .rev()
+            .fold(0_u128, |rest, &word| ((rest << 64) | u128::from(word)) % 5);
+          assert_eq!(divisible_by_5_slice(&words), rest == 0, "{words:?}");
+        }
+      }
+    }
+    assert!(divisible_by_5_slice(&[]));
+  }
+
+  #[test]
   fn count_digits_matches_text_and_exact_from_39_to_5000() {
     let max_k: u32 = if cfg!(miri) { 60 } else { 5_000 };
     let (mut pow, mut used) = pow10_words(39).unwrap();
