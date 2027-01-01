@@ -7834,6 +7834,86 @@ fn graphql_checks_a_run_time_decimal_without_building_it() {
   assert!(allocates!(0, 0; <Long as ScalarType>::is_valid(&long)));
 }
 
+#[cfg(all(feature = "async-graphql", any(feature = "std", feature = "alloc")))]
+#[test]
+fn graphql_checks_build_no_value() {
+  use async_graphql::{ScalarType, Value};
+  use karat::{
+    Decimal, FixedHash, Scaled,
+    typenum::{U38, U65536},
+  };
+
+  type Limbs = Box<[u64; 4]>;
+  type Price = Decimal<U38, U38, Int<U256, Limbs>>;
+  let text = |text: String| black_box(Value::String(text));
+
+  let hex = text(format!("0x{}", "f".repeat(64)));
+  assert!(allocates!(0, 0; <FixedHash<U256, Limbs> as ScalarType>::is_valid(&hex)));
+  assert!(allocates!(0, 0; <FixedBytes<U256, Limbs> as ScalarType>::is_valid(&hex)));
+  assert!(allocates!(0, 0; <FixedBits<U256, Limbs> as ScalarType>::is_valid(&hex)));
+
+  // 76 digits are more than `u128` holds, so the decimal reader takes working space where none
+  // may be on the stack.
+  let digits = text("9".repeat(76));
+  assert!(allocates!(WORK, WORK; <Uint<U256, Limbs> as ScalarType>::is_valid(&digits)));
+  assert!(allocates!(WORK, WORK; <Int<U256, Limbs> as ScalarType>::is_valid(&digits)));
+  assert!(allocates!(WORK, WORK; <NonZeroUint<U256, Limbs> as ScalarType>::is_valid(&digits)));
+  assert!(allocates!(WORK, WORK; <NonZeroInt<U256, Limbs> as ScalarType>::is_valid(&digits)));
+  assert!(allocates!(0, 0; <Uint<U256, Limbs> as ScalarType>::is_valid(&hex)));
+  let negative = text(format!("-0x{}", "7".repeat(64)));
+  assert!(allocates!(0, 0; <Int<U256, Limbs> as ScalarType>::is_valid(&negative)));
+  assert!(allocates!(0, 0; <NonZeroInt<U256, Limbs> as ScalarType>::is_valid(&negative)));
+
+  let decimal = text(format!("{0}.{0}", "9".repeat(38)));
+  assert!(allocates!(0, 0; <Price as ScalarType>::is_valid(&decimal)));
+  assert!(allocates!(0, 0; <Scaled<Price> as ScalarType>::is_valid(&decimal)));
+
+  type Long = Box<[u64; 1024]>;
+  type Unsigned = Uint<U65536, Long>;
+  type Signed = Int<U65536, Long>;
+  type NonZeroUnsigned = NonZeroUint<U65536, Long>;
+  type NonZeroSigned = NonZeroInt<U65536, Long>;
+
+  // A long decimal text takes one block of working space where the eight arrays of the reader, 64
+  // KiB here, pass `WORK_STACK`, and no block for a value.
+  let block = usize::from(karat::WORK_STACK < 65_536);
+  let digits = text("9".repeat(19_728));
+  let negative = text(format!("-{}", "9".repeat(19_728)));
+  assert!(allocates!(block, block; <Unsigned as ScalarType>::is_valid(&digits)));
+  assert!(allocates!(block, block; <NonZeroUnsigned as ScalarType>::is_valid(&digits)));
+  assert!(allocates!(block, block; <Signed as ScalarType>::is_valid(&negative)));
+  assert!(allocates!(block, block; <NonZeroSigned as ScalarType>::is_valid(&negative)));
+
+  // A text of so few digits that it fits, or one with a wrong byte, is only scanned.
+  type Wider = Uint<karat::typenum::U131072, Box<[u64; 2048]>>;
+  let digits = text("9".repeat(16_384));
+  assert!(allocates!(0, 0; <Unsigned as ScalarType>::is_valid(&digits)));
+  let wrong = text(format!("{}!", "9".repeat(19_728)));
+  assert!(!allocates!(0, 0; <Unsigned as ScalarType>::is_valid(&wrong)));
+  let wrong = text(format!("{}-", "9".repeat(39_000)));
+  assert!(!allocates!(0, 0; <Wider as ScalarType>::is_valid(&wrong)));
+
+  // So is a hexadecimal text.
+  let hex = text(format!("0x{}", "f".repeat(16_384)));
+  assert!(allocates!(0, 0; <Unsigned as ScalarType>::is_valid(&hex)));
+  assert!(allocates!(0, 0; <NonZeroUnsigned as ScalarType>::is_valid(&hex)));
+  let smallest = text(format!("-0x8{}", "0".repeat(16_383)));
+  assert!(allocates!(0, 0; <Signed as ScalarType>::is_valid(&smallest)));
+  assert!(allocates!(0, 0; <NonZeroSigned as ScalarType>::is_valid(&smallest)));
+
+  // Twice as wide, the reader passes the 64 KiB of a hosted target too.
+  #[cfg(feature = "zeroize")]
+  {
+    let digits = text("9".repeat(39_000));
+    DIRTY.set(0);
+    WATCHED.set(true);
+    let (valid, [_, frees]) = counted(|| <Wider as ScalarType>::is_valid(&digits));
+    WATCHED.set(false);
+    assert!(valid);
+    assert_eq!([frees, DIRTY.get()], [1, 0], "the working space is wiped");
+  }
+}
+
 #[cfg(all(feature = "rkyv", any(feature = "std", feature = "alloc")))]
 #[test]
 fn archive_allocates_only_the_result() {
