@@ -496,13 +496,13 @@ impl Growable {
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
 impl Clone for Growable {
-  /// Copies the live word prefix into independent guarded storage without retaining dead reserve.
+  /// Copies the value into a block of its own length, and a zero into none.
   fn clone(&self) -> Self {
     Self::from_words(self.negative, self.live())
   }
 
-  /// Copies `source` into `self`, reusing existing capacity when sufficient and clearing obsolete
-  /// digits, or swapping in a guarded replacement block when growing.
+  /// Copies `source` into the block of `self` where that is long enough, and into a new one where
+  /// it is not.
   fn clone_from(&mut self, source: &Self) {
     self.store_live(source.negative, source.live());
   }

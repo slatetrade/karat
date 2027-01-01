@@ -131,7 +131,7 @@
 //!
 //! [`DynamicDecimal<Digits, Repr>`](DynamicDecimal) represents `coefficient * 10^(-scale)` with a
 //! compile-time coefficient digit limit `Digits` (`1..=307` signed, or `308` with explicit
-//! unsigned 1024-bit storage on fixed storages; up to `1,048,576` digits with the guarded
+//! unsigned 1024-bit storage on fixed storages; up to `1,048,576` digits with the
 //! heap-backed `Growable` storage and `GrowableDecimal<D = U4096>` alias under `std` or `alloc`,
 //! where zero allocates nothing) and a run-time `i32` scale. Common signed fixed capacities have
 //! aliases in [`aliases`] (`D18`, `D28`, `D38`, `D76`, `D100`, `D307`), kept out of the crate
@@ -1922,7 +1922,7 @@
 //!   - [`Monty`] and [`ConstMonty`], which retain their modulus and become zero in that ring.
 //!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`DynamicDecimal`] (over
 //!     mutable inline, `Box`, and `Growable` storages, zeroizing both coefficient and `scale` in
-//!     place to `0 @ 0`, with `Growable` wiping its guarded buffer on replacement, error, unwind,
+//!     place to `0 @ 0`, with `Growable` wiping its buffer on replacement, error, unwind,
 //!     and drop), [`Rounded`], [`Wrapping`], [`Saturating`], [`db::OrderedBytes`],
 //!     [`db::CanonicalText`], and [`db::Coefficient`] (whenever their inner type implements
 //!     `zeroize::Zeroize`).

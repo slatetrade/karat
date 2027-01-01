@@ -29,7 +29,7 @@ primitive library.
   `Ceiling`, `Floor`, `HalfUp`, `HalfDown`, `HalfEven`, `Up05`).
 - `DynamicDecimal<Digits, Repr>` and `GrowableDecimal<D = U4096>`: run-time signed `i32` scale with
   compile-time digit capacity up to 307/308 fixed digits (`aliases::{D18, D28, D38, D76, D100, D307}`)
-  or 1,048,576 guarded `Growable` digits; bounded parsing (`DecimalLimits`), exact `+`, `-`, `*`,
+  or 1,048,576 `Growable` digits; bounded parsing (`DecimalLimits`), exact `+`, `-`, `*`,
   `%`, unary `-`, `Sum`, and compound assignments; explicit exact or rounded division, rescaling,
   quantization, and exact/shortest/rounded binary-float conversions via `traits::VariableScale`
   and `traits::ConstVariableScale`.
@@ -76,7 +76,7 @@ primitive library.
 ## Storages
 
 - Native integers (`u8`–`u128`, `i8`–`i128`), inline limb arrays (`[u8/u16/u32/u64/u128; N]`), heap
-  storages (`Box`, `Rc`, `Arc`, `triomphe::Arc`) under `std` or `alloc`, and guarded on-demand
+  storages (`Box`, `Rc`, `Arc`, `triomphe::Arc`) under `std` or `alloc`, and on-demand
   `Growable` storage for `DynamicDecimal` (zero allocates nothing).
 - A method or an operator of integers or of decimals of a fixed width that fails builds no result
   (sums, products, and powers known not to fit before calculation allocate nothing at all;
