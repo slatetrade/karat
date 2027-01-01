@@ -9,7 +9,8 @@ use typenum::U;
 
 use super::{ArchiveError, Bytes, CheckedValue, Codec, pack::Pack, write_bytes};
 use crate::{
-  Decimal, FixedDecimal, InlineStorage, Layout, Scaled, Storage,
+  Decimal, DynamicDecimal, FixedDecimal, InlineStorage, Layout, Scaled, Storage, VariableScale,
+  decimal::FixedRow,
   layout::{InlineCore, Token},
 };
 
@@ -191,3 +192,76 @@ where
     super::format_value(&Scaled::new(value, scale(bytes)), debug, f)
   }
 }
+
+// The last four bytes of a checked DynamicDecimal are always present.
+const fn dynamic_scale(bytes: &[u8]) -> i32 {
+  let n = bytes.len();
+  i32::from_le_bytes([bytes[n - 4], bytes[n - 3], bytes[n - 2], bytes[n - 1]])
+}
+
+impl<D, R> CheckedValue<'_, DynamicDecimal<D, R>> {
+  /// The signed decimal scale `s`, where the value is `coefficient * 10^(-s)`. Comparisons and
+  /// hashing go by numeric value and ignore scale (`1.5 == 1.50`).
+  #[must_use]
+  pub const fn scale(&self) -> i32 {
+    dynamic_scale(self.bytes)
+  }
+}
+
+impl<D, R> Codec for DynamicDecimal<D, R>
+where
+  Self: VariableScale + FixedRow,
+{
+  type Len = <Self as FixedRow>::ArchiveLen;
+  type Comparison = Ordering;
+
+  fn write_field(&self, out: Place<Bytes<Self>>, _: Token) {
+    let mut bytes = [0u8; 128 + 4];
+    let width = Self::COEFF_BYTES;
+    self.write_coeff_le(&mut bytes[..width]);
+    bytes[width..width + 4].copy_from_slice(&self.scale().to_le_bytes());
+    write_bytes::<Self>(out, |i| bytes[i]);
+  }
+
+  fn validate_field(bytes: &[u8], _: Token) -> Result<(), ArchiveError> {
+    let width = Self::COEFF_BYTES;
+    if bytes.len() != width + 4 {
+      return Err(ArchiveError::Length);
+    }
+    Self::validate_coeff_le(&bytes[..width]).map_err(|_| ArchiveError::Coefficient)
+  }
+
+  fn read_field(bytes: &[u8], _: Token) -> Result<Self, ArchiveError> {
+    let width = Self::COEFF_BYTES;
+    Ok(Self::from_validated_coeff_le(
+      &bytes[..width],
+      dynamic_scale(bytes),
+    ))
+  }
+
+  fn compare_fields(a: &[u8], b: &[u8], _: Token) -> Ordering {
+    Self::cmp_archive_fields(a, b)
+  }
+
+  fn compare_value(a: &[u8], b: &Self, _: Token) -> Ordering {
+    Self::cmp_archive_value(a, b)
+  }
+
+  fn hash_field<H: Hasher>(bytes: &[u8], state: &mut H, _: Token) {
+    Self::hash_archive_field(bytes, state);
+  }
+
+  fn fmt_field(bytes: &[u8], debug: bool, f: &mut fmt::Formatter<'_>, _: Token) -> fmt::Result {
+    Self::fmt_archive_field(bytes, debug, f)
+  }
+}
+
+/// `GrowableDecimal` intentionally omits `rkyv::Archive`: an `ArchivedValue` has a fixed width and
+/// holds no pointer. Archive a growable decimal's `Display` text or `borsh` bytes instead.
+///
+/// ```compile_fail,E0277
+/// fn accepts<T: rkyv::Archive>() {}
+/// accepts::<karat::GrowableDecimal>();
+/// ```
+#[cfg(all(doctest, any(feature = "std", feature = "alloc")))]
+mod growable_not_archived {}

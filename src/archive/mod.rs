@@ -12,7 +12,7 @@ use rkyv::{
 use zerocopy::IntoBytes;
 
 use crate::layout::Token;
-use pack::Pack;
+pub(crate) use pack::Pack;
 
 mod bytes;
 mod decimal;
@@ -292,8 +292,8 @@ macro_rules! archives {
 }
 
 use crate::{
-  Decimal, FixedBits, FixedBytes, FixedHash, Float, Int, NonZeroInt, NonZeroUint, Rounded,
-  RoundingMode, Saturating, Scaled, Uint, Wrapping,
+  Decimal, DynamicDecimal, FixedBits, FixedBytes, FixedHash, Float, Int, NonZeroInt, NonZeroUint,
+  Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping,
 };
 
 archives!(
@@ -305,6 +305,7 @@ archives!(
   [B, R] FixedBytes<B, R>,
   [B, R] FixedHash<B, R>,
   [I, F, R] Decimal<I, F, R>,
+  [D, R] DynamicDecimal<D, R>,
   [I, F, R] Scaled<Decimal<I, F, R>>,
   [T, P] Rounded<T, P>,
   [T] Wrapping<T>,
