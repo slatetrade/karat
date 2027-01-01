@@ -96,6 +96,19 @@ pub(crate) fn count_digits(words: &[u64]) -> Result<u32, DynamicDecimalError> {
   }
 }
 
+/// Tests whether the trimmed nonzero `a` and `b` have more than `limit` decimal digits together.
+///
+/// These are counted only where their bounds leave it open, because the count of a long power of
+/// ten builds it.
+pub(crate) fn digits_exceed(a: &[u64], b: &[u64], limit: i64) -> Result<bool, DynamicDecimalError> {
+  let ((a_least, a_most), (b_least, b_most)) = (digit_bounds(a), digit_bounds(b));
+  let exceed = |a: u32, b: u32| i64::from(a) + i64::from(b) > limit;
+  Ok(
+    exceed(a_least, b_least)
+      || (exceed(a_most, b_most) && exceed(count_digits(a)?, count_digits(b)?)),
+  )
+}
+
 /// Strips up to `max_drop` trailing factors of ten from a trimmed nonzero `u64` slice in guarded
 /// scratch, returning `(normalized_words, used, dropped_zeros)`.
 pub(crate) fn strip_growable(
