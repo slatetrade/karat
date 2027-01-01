@@ -65,7 +65,7 @@
 //! gets the same fixed message.
 //!
 //! For a fixed exponent, reading a decimal takes linear time and Python space in its coefficient
-//! digits. The time of a `GrowableDecimal` grows with their square, as for a text.
+//! digits. In this release the time of a `GrowableDecimal` grows with their square, as for a text.
 //!
 //! Karat's temporary heap buffers are wiped with `zeroize`. This excludes the stack and all Python
 //! objects, including temporary integers, bytes and strings.

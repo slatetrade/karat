@@ -31,14 +31,14 @@ use self::{
   words::{fits_decimal, trim_slice},
 };
 
-/// A signed [`DynamicDecimal`] whose coefficient grows on demand in guarded `u64` words up to `D`
-/// decimal digits (defaulting to [`U4096`](typenum::U4096), maximum
-/// [`U1048576`](typenum::U1048576)).
+/// A signed [`DynamicDecimal`] whose coefficient grows on demand, in `u64` words, up to `D` decimal
+/// digits (defaulting to [`U4096`](typenum::U4096), maximum [`U1048576`](typenum::U1048576)).
 ///
-/// Small values occupy only the words they need and zero requires no heap allocation.
-/// Multiplication, multi-word division, reading and writing text and counting digits take time
-/// that grows quadratically with the live word count, and so does a check against the limit for a
-/// coefficient of as many bits as `10^D`, so choose a digit budget `D` sized to the workload.
+/// The coefficient lies in a heap block that grows with its digits: [`Growable`] says what a value
+/// and an operation take. In this release multiplication, division and `%` by a long number,
+/// powers, changes of scale (also inside a sum, a comparison or a division), removing trailing
+/// zeros, and reading and writing text take time that grows with the square of the number of
+/// digits, so choose a digit budget `D` sized to the workload.
 ///
 /// `GrowableDecimal` implements [`VariableScale`](crate::traits::VariableScale) and exact standard
 /// operators (`+`, `-`, `*`, `%`, unary `-`, compound assignments, and `Sum`), while intentionally
@@ -61,12 +61,22 @@ use self::{
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
 pub type GrowableDecimal<D = typenum::U4096> = DynamicDecimal<D, Growable>;
 
-/// Signed owned coefficient storage that grows on demand in guarded `u64` words.
+/// Signed owned coefficient storage that grows on demand, in `u64` words.
 ///
-/// Small values occupy only the words they need, and zero may hold no heap allocation at all.
-/// Every nonzero magnitude lives in a single guarded heap block so that under the `zeroize` feature
-/// all initialized words — including unused reserve capacity — are wiped before being freed, on
-/// return and on unwinding.
+/// In this release a coefficient lies in one heap block of its own, which can be longer than it
+/// needs, and a zero in none. But a value that is changed in place, the sum of an iterator, and an
+/// operand that an operation takes and gives back can keep their block when they become zero.
+///
+/// An operation can also take the block of its result and free it again: where the result is zero
+/// or is refused, and where it moves into the block of an operand or into a shorter one. Beside
+/// these blocks an operation takes at most one block of working space at a time. It takes none
+/// while every number in it has at most 308 digits: the operands, also with the zeros that a change
+/// of scale adds, and each number that it computes, also one that it then refuses as too long. An
+/// integration with another crate can take more, such as two blocks for a long `NUMERIC` of
+/// PostgreSQL. None of this is part of the interface.
+///
+/// With the `zeroize` feature the words of a value, unused ones included, and the blocks of working
+/// space are wiped before they are freed, on return and on unwinding.
 ///
 /// `Growable` has no public constructor; construct values through
 /// [`DynamicDecimal<D, Growable>`](DynamicDecimal) methods such as `from_le_words`, `zero`, `one`,
