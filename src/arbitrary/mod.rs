@@ -1,5 +1,9 @@
-//! `arbitrary` support: [`Decimal`], [`Float`], [`RoundingMode`], [`FixedBytes`], and [`FixedHash`]
-//! from unstructured bytes, for fuzzing.
+//! `arbitrary` support: [`Decimal`], [`Scaled`](crate::Scaled),
+//! [`DynamicDecimal`](crate::DynamicDecimal) (including `GrowingDecimal`), [`Rounded`], [`Float`],
+//! [`RoundingMode`], [`Uint`](crate::Uint), [`Int`](crate::Int),
+//! [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt),
+//! [`FixedBits`](crate::FixedBits), [`FixedBytes`], [`FixedHash`], [`Wrapping`](crate::Wrapping),
+//! and [`Saturating`](crate::Saturating) from unstructured bytes, for fuzzing.
 //!
 //! Each choice of the generator reads the minimal number of bytes through
 //! `Unstructured::int_in_range` (zero bytes for one value, one byte for up to 256 values, two
@@ -7,7 +11,7 @@
 //! a choice among `n` values is exactly uniform only when `n` divides a power of 256. Which bytes
 //! give which value is not stable, as for `arbitrary` itself.
 
-use ::arbitrary::{Arbitrary, Error, Result, Unstructured};
+use ::arbitrary::{Arbitrary, Error, MaxRecursionReached, Result, Unstructured};
 
 use crate::{
   BytesRepr, Decimal, FitsBytes, FixedBytes, FixedHash, Float, FloatLayout, FloatRepr, Rounded,
@@ -17,17 +21,24 @@ use crate::{
   sample::{self, Source},
 };
 
-/// A source that reads one byte per choice from `data`, or two for a choice among more than 256
-/// values. It keeps the first error that reading reports, which the impls return instead of the
-/// value.
-struct Bytes<'u, 'a> {
+mod integer;
+
+/// A source that reads each choice from `data` in as few bytes as hold its range: one for up to 256
+/// values, two for up to 65,536. It keeps the first error that reading reports, which the impls
+/// return instead of the value.
+pub(super) struct Bytes<'u, 'a> {
   data: &'u mut Unstructured<'a>,
   error: Option<Error>,
 }
 
-impl Bytes<'_, '_> {
+impl<'u, 'a> Bytes<'u, 'a> {
+  /// Wraps `data` as a [`Source`].
+  pub(super) fn new(data: &'u mut Unstructured<'a>) -> Self {
+    Self { data, error: None }
+  }
+
   /// Returns `value`, or the first error that reading the bytes for it reported.
-  fn finish<T>(self, value: T) -> Result<T> {
+  pub(super) fn finish<T>(self, value: T) -> Result<T> {
     match self.error {
       Some(error) => Err(error),
       None => Ok(value),
@@ -107,7 +118,7 @@ impl<'a> Arbitrary<'a> for RoundingMode {
 }
 
 /// Minimal number of bytes that `Unstructured::int_in_range(0..=n - 1)` reads for `n >= 1`.
-const fn choice_bytes(n: u32) -> usize {
+pub(super) const fn choice_bytes(n: u32) -> usize {
   if n <= 1 {
     0
   } else {
@@ -115,9 +126,9 @@ const fn choice_bytes(n: u32) -> usize {
   }
 }
 
-/// Exact `(lower, upper)` byte consumption bounds for generating a `bits`-bit `FixedBytes` or
-/// `FixedHash`.
-const fn bytes_size_hint(bits: u32) -> (usize, Option<usize>) {
+/// Exact `(lower, upper)` byte consumption bounds for generating a `bits`-bit `FixedBytes`,
+/// `FixedHash`, or `FixedBits`.
+pub(super) const fn bytes_size_hint(bits: u32) -> (usize, Option<usize>) {
   if bits == 0 {
     return (0, Some(0));
   }
@@ -198,7 +209,12 @@ where
 
   #[inline]
   fn size_hint(depth: usize) -> (usize, Option<usize>) {
-    D::size_hint(depth)
+    Self::try_size_hint(depth).unwrap_or_default()
+  }
+
+  #[inline]
+  fn try_size_hint(depth: usize) -> Result<(usize, Option<usize>), MaxRecursionReached> {
+    D::try_size_hint(depth)
   }
 }
 
@@ -225,6 +241,8 @@ where
     (2, Some(float::sample::choices::<E, M, C, R>()))
   }
 }
+
+mod dynamic;
 
 #[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
 mod tests;
