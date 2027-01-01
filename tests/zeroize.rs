@@ -7,11 +7,13 @@ use ::zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use karat::{
   AtomicDecimal, AtomicI7, AtomicU48, B8, B32, B64, B128, B160, B256, B2048, Decimal, Down,
   FixedBits, FixedBytes, FixedHash, Float, H1, H32, H64, H128, H160, H256, H512, H2048, HalfEven,
-  Int, NonZeroI1, NonZeroI7, NonZeroI256, NonZeroI4096, NonZeroInt, NonZeroU1, NonZeroU7,
-  NonZeroU256, NonZeroU4096, NonZeroUint, Rounded, Saturating, Scaled, Uint, Up, Wrapping, X87,
+  Int, MontyParams, NonZeroI1, NonZeroI7, NonZeroI256, NonZeroI4096, NonZeroInt, NonZeroU1,
+  NonZeroU7, NonZeroU256, NonZeroU4096, NonZeroUint, Rounded, RoundingMode, Saturating, Scaled,
+  Uint, Up, Wrapping, X87,
   aliases::{f16, f128},
-  b0, b1, b8, b32, b64, b128, b256, b4096, bf16, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i0,
-  i1, i7, i256, i1024, i4096,
+  b0, b1, b8, b32, b64, b128, b256, b4096, bf16,
+  db::{CanonicalText, Coefficient, OrderedBytes},
+  f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i0, i1, i7, i256, i1024, i4096,
   traits::{BytesReprMut, IntReprMut, MutableStorage, UintReprMut},
   typenum::{
     U0, U1, U7, U8, U9, U10, U12, U15, U16, U18, U20, U24, U32, U60, U64, U100, U128, U197, U200,
@@ -63,6 +65,18 @@ fn wipe_wrapping<T: Zeroize>(value: &mut Wrapping<T>) {
 }
 
 fn wipe_saturating<T: Zeroize>(value: &mut Saturating<T>) {
+  value.zeroize();
+}
+
+fn wipe_ordered_bytes<T: Zeroize>(value: &mut OrderedBytes<T>) {
+  value.zeroize();
+}
+
+fn wipe_canonical_text<T: Zeroize>(value: &mut CanonicalText<T>) {
+  value.zeroize();
+}
+
+fn wipe_coefficient<T: Zeroize>(value: &mut Coefficient<T>) {
   value.zeroize();
 }
 
@@ -1084,4 +1098,38 @@ mod triomphe_negative {
     assert!(!implements_zeroize!(NonZeroUint<U256, TriompheArc<[u64; 4]>>));
     assert!(!implements_zeroize!(NonZeroInt<U256, TriompheArc<[u64; 4]>>));
   }
+}
+
+#[test]
+fn db_wrappers_and_excluded_types_zeroize() {
+  type Price = Decimal<U10, U8>;
+
+  let mut ordered = OrderedBytes(Price::parse("123.45").unwrap());
+  wipe_ordered_bytes(&mut ordered);
+  assert_eq!(ordered, OrderedBytes(Price::ZERO));
+
+  let mut text = CanonicalText(Price::parse("-98.76").unwrap());
+  wipe_canonical_text(&mut text);
+  assert_eq!(text, CanonicalText(Price::ZERO));
+
+  let mut coeff = Coefficient(Price::parse("42.5").unwrap());
+  wipe_coefficient(&mut coeff);
+  assert_eq!(coeff, Coefficient(Price::ZERO));
+
+  let mut ordered_u256 = OrderedBytes(u256::from(0xdead_beef_u64));
+  ordered_u256.zeroize();
+  assert_eq!(ordered_u256, OrderedBytes(u256::ZERO));
+
+  let wrapped_ordered = Zeroizing::new(OrderedBytes(Price::parse("1.25").unwrap()));
+  assert_zeroize_on_drop(&wrapped_ordered);
+  let wrapped_text = Zeroizing::new(CanonicalText(Price::parse("1.25").unwrap()));
+  assert_zeroize_on_drop(&wrapped_text);
+  let wrapped_coeff = Zeroizing::new(Coefficient(Price::parse("1.25").unwrap()));
+  assert_zeroize_on_drop(&wrapped_coeff);
+
+  // Inner types without `Zeroize` keep the wrappers excluded.
+  assert!(!implements_zeroize!(OrderedBytes<NonZeroU256>));
+  assert!(!implements_zeroize!(CanonicalText<NonZeroU256>));
+  assert!(!implements_zeroize!(MontyParams<u256>));
+  assert!(!implements_zeroize!(RoundingMode));
 }

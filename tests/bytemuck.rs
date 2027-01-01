@@ -12,15 +12,21 @@ use ::bytemuck::{
 #[cfg(target_has_atomic = "8")]
 use karat::AtomicU7;
 use karat::{
-  B8, B160, B256, Decimal, Down, FixedBits, FixedBytes, FixedBytesArray, FixedHash, Float, H8,
-  H160, H256, HalfEven, HashBytesArray, Int, NonZeroI7, NonZeroI256, NonZeroInt, NonZeroU7,
-  NonZeroU256, NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping, X87,
-  aliases, b0, b8, b256, bf16, dec, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i0, i7, i256,
-  typenum::{Prod, U0, U2, U8, U10, U12, U15, U16, U20, U24, U32, U33, U64, U128, U200, U256},
+  B8, B160, B256, Decimal, Down, DynamicDecimal, FixedBits, FixedBytes, FixedBytesArray, FixedHash,
+  Float, H8, H160, H256, HalfEven, HashBytesArray, Int, NonZeroI7, NonZeroI256, NonZeroInt,
+  NonZeroU7, NonZeroU256, NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping,
+  X87, aliases, b0, b8, b256, bf16, dec, f4e2m1, f6e2m3, f6e3m2, f8e4m3, f8e5m2, f80, i0, i7, i256,
+  traits::VariableScale,
+  typenum::{
+    Prod, U0, U2, U8, U9, U10, U12, U15, U16, U18, U20, U24, U28, U32, U33, U38, U64, U76, U96,
+    U128, U200, U256,
+  },
   u0, u7, u192, u256,
 };
 
 type Price = Decimal<U10, U8>;
+/// 28 digits and their scale in 16 bytes.
+type Compact = DynamicDecimal<U28, Int<U96, [u32; 3]>>;
 type BoxedUint = Uint<U256, Box<[u64; 4]>>;
 
 /// Bytes at an address at which every storage can be read. A cast checks the address, so it would
@@ -108,6 +114,15 @@ const _: () = {
   assert!(implements!(Decimal<U20, U20>: CheckedBitPattern));
   assert!(implements!(Decimal<U20, U20, u192>: CheckedBitPattern));
   assert!(implements!(Rounded<Price, Down>: CheckedBitPattern));
+  // Over 32 bits, and over limbs of 32 bits, a run-time decimal has no padding.
+  assert!(implements!(DynamicDecimal<U9, i32>: CheckedBitPattern));
+  assert!(implements!(DynamicDecimal<U2, u32>: CheckedBitPattern));
+  assert!(implements!(Compact: CheckedBitPattern));
+  assert!(implements!(DynamicDecimal<U76, Uint<U256, [u32; 8]>>: CheckedBitPattern));
+  assert!(implements!(DynamicDecimal<U9, i32>: NoUninit));
+  assert!(implements!(DynamicDecimal<U2, u32>: NoUninit));
+  assert!(implements!(Compact: NoUninit));
+  assert!(implements!(DynamicDecimal<U76, Uint<U256, [u32; 8]>>: NoUninit));
 
   // At every width.
   assert!(implements!(u7: Zeroable));
@@ -120,6 +135,11 @@ const _: () = {
   assert!(implements!(Price: NoUninit));
   assert!(implements!(Decimal<U20, U20>: NoUninit));
   assert!(implements!(Scaled<Price>: Zeroable));
+  assert!(implements!(Compact: Zeroable));
+  assert!(implements!(DynamicDecimal<U2, i8>: Zeroable));
+  assert!(implements!(aliases::D18: Zeroable));
+  assert!(implements!(aliases::D38: Zeroable));
+  assert!(implements!(aliases::D307: Zeroable));
   assert!(implements!(Rounded<Price, Down>: Zeroable));
   assert!(implements!(Rounded<Price, Down>: NoUninit));
   assert!(implements!(NonZeroU7: NoUninit));
@@ -180,6 +200,21 @@ const _: () = {
   assert!(!implements!(NonZeroUint<U0, [u64; 0]>: NoUninit));
   // A `Scaled` has padding.
   assert!(!implements!(Scaled<Price>: NoUninit));
+  // So has a run-time decimal: before its scale over 8 and 16 bits, and behind it over 64 and 128.
+  assert!(!implements!(DynamicDecimal<U2, i8>: NoUninit));
+  assert!(!implements!(DynamicDecimal<U2, i8>: CheckedBitPattern));
+  assert!(!implements!(DynamicDecimal<U2, u16>: NoUninit));
+  assert!(!implements!(DynamicDecimal<U2, u16>: CheckedBitPattern));
+  assert!(!implements!(aliases::D18: NoUninit));
+  assert!(!implements!(aliases::D18: CheckedBitPattern));
+  assert!(!implements!(DynamicDecimal<U18, u64>: NoUninit));
+  assert!(!implements!(aliases::D38: NoUninit));
+  assert!(!implements!(aliases::D38: CheckedBitPattern));
+  assert!(!implements!(aliases::D76: NoUninit));
+  assert!(!implements!(aliases::D76: CheckedBitPattern));
+  // Where it has none, its coefficient still has a range.
+  assert!(!implements!(DynamicDecimal<U9, i32>: AnyBitPattern));
+  assert!(!implements!(Compact: AnyBitPattern));
   // An atomic is a cell.
   #[cfg(target_has_atomic = "8")]
   assert!(!implements!(AtomicU7: NoUninit));
@@ -188,6 +223,12 @@ const _: () = {
   assert!(!implements!(BoxedUint: NoUninit));
   assert!(!implements!(FixedHash<U256, Box<[u64; 4]>>: Zeroable));
   assert!(!implements!(NonZeroUint<U256, Box<[u64; 4]>>: NoUninit));
+  assert!(!implements!(DynamicDecimal<U76, Int<U256, Box<[u32; 8]>>>: Zeroable));
+  assert!(!implements!(DynamicDecimal<U76, Int<U256, Box<[u32; 8]>>>: NoUninit));
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  assert!(!implements!(karat::GrowingDecimal: Zeroable));
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  assert!(!implements!(karat::GrowingDecimal: NoUninit));
   // An enum without a fixed representation.
   assert!(!implements!(RoundingMode: Zeroable));
   assert!(!implements!(RoundingMode: NoUninit));
@@ -218,6 +259,8 @@ have_a_fixed_representation!(
   Rounded<Decimal<U2, U0, i8>, Down>,
   Wrapping<u8>,
   Saturating<u8>,
+  DynamicDecimal<U9, i32>,
+  Compact,
 );
 
 // A `Scaled` has none. If the lint did not find that, the lines above would say nothing.
@@ -369,6 +412,38 @@ fn zero_bytes_are_zero() {
   let scaled = Scaled::<Price>::zeroed();
   assert_eq!(*scaled.value(), Price::ZERO);
   assert_eq!(scaled.scale(), 0);
+}
+
+#[test]
+fn zero_bytes_are_a_run_time_zero_at_the_scale_zero() {
+  // `==` looks through the scale, so the parts are compared.
+  macro_rules! check {
+    ($($type:ty),+ $(,)?) => {$(
+      let zero = <$type>::zeroed();
+      let (coefficient, scale) = zero.into_parts();
+      assert!(<$type>::from_parts(coefficient, scale).is_ok_and(|zero| zero.is_zero()));
+      assert_eq!((coefficient, scale), <$type>::ZERO.into_parts());
+      assert_eq!(scale, 0);
+    )+};
+  }
+
+  check!(
+    DynamicDecimal<U2, i8>,
+    DynamicDecimal<U2, u8>,
+    DynamicDecimal<U2, i16>,
+    DynamicDecimal<U2, u16>,
+    DynamicDecimal<U9, i32>,
+    DynamicDecimal<U9, u32>,
+    aliases::D18,
+    DynamicDecimal<U18, u64>,
+    aliases::D38,
+    DynamicDecimal<U38, u128>,
+    Compact,
+    DynamicDecimal<U28, Uint<U96, [u32; 3]>>,
+    aliases::D76,
+    DynamicDecimal<U76, Uint<U256, [u64; 4]>>,
+    aliases::D307,
+  );
 }
 
 #[test]
@@ -647,4 +722,144 @@ fn a_zeroed_table_of_atomics_loads_zero() {
   for cell in &cells {
     assert_eq!(cell.load(Ordering::Relaxed), u7::ZERO);
   }
+}
+
+#[test]
+fn a_run_time_decimal_is_its_coefficient_and_then_its_scale() {
+  type Nine = DynamicDecimal<U9, i32>;
+
+  let values = [
+    Nine::from_parts(-150, 2).unwrap(),
+    Nine::from_parts(0, i32::MIN).unwrap(),
+    Nine::from_parts(999_999_999, i32::MAX).unwrap(),
+  ];
+  let mut words = [-150, 2, 0, i32::MIN, 999_999_999, i32::MAX];
+  assert_eq!(cast_slice::<Nine, i32>(&values), words);
+  let read = checked::try_cast_slice::<i32, Nine>(&words).unwrap();
+  assert_eq!(read.as_ptr().cast::<i32>(), words.as_ptr());
+  for (read, value) in read.iter().zip(values) {
+    assert_eq!(read.into_parts(), value.into_parts());
+  }
+
+  // What is written through the slice is in the words.
+  let column = checked::try_cast_slice_mut::<i32, Nine>(&mut words).unwrap();
+  column[1] = Nine::from_parts(-7, -1).unwrap();
+  assert_eq!(words, [-150, 2, -7, -1, 999_999_999, i32::MAX]);
+
+  // `10^28 - 1`, the least significant limb first.
+  let largest = [0x0FFF_FFFF, 0x3E25_0261, 0x204F_CE5E];
+  let coefficient = Int::<U96, [u32; 3]>::from_limbs(largest);
+  let value = Compact::from_parts(coefficient, -4).unwrap();
+  let [low, middle, high] = largest;
+  let words = [low, middle, high, (-4_i32).cast_unsigned()];
+  assert_eq!(size_of::<Compact>(), 16);
+  assert_eq!(cast_slice::<Compact, u32>(&[value]), words);
+
+  // A copy asks for no alignment.
+  let mut shifted = [0; 17];
+  shifted[1..].copy_from_slice(cast_slice(&words));
+  let read = checked::try_pod_read_unaligned::<Compact>(&shifted[1..]).unwrap();
+  assert_eq!(read.into_parts(), value.into_parts());
+}
+
+/// Coefficients in limbs of 32 bits, the least significant first. In range are the largest one of
+/// `digits` digits, zero and, with a sign, the smallest one. Out of range are the integers next to
+/// them, and the largest and the smallest value of the storage.
+fn limits_in_words<const N: usize>(digits: u32, signed: bool) -> (Vec<[u32; N]>, Vec<[u32; N]>) {
+  let mut largest = [0_u32; N];
+  for _ in 0..digits {
+    let mut carry = 9_u64;
+    for limb in &mut largest {
+      let wide = u64::from(*limb) * 10 + carry;
+      *limb = wide as u32;
+      carry = wide >> 32;
+    }
+    assert_eq!(carry, 0);
+  }
+  let next_up = |mut limbs: [u32; N]| {
+    for limb in &mut limbs {
+      *limb = limb.wrapping_add(1);
+      if *limb != 0 {
+        break;
+      }
+    }
+    limbs
+  };
+  if !signed {
+    return (vec![largest, [0; N]], vec![next_up(largest), [u32::MAX; N]]);
+  }
+  // In two's complement `!x` is `-x - 1`.
+  let below = largest.map(|limb| !limb);
+  let mut min = [0; N];
+  min[N - 1] = 1 << 31;
+  let max = min.map(|limb: u32| !limb);
+  (
+    vec![largest, [0; N], next_up(below)],
+    vec![next_up(largest), below, max, min],
+  )
+}
+
+/// Reads coefficients of `N` limbs, each with a scale behind it, as values of `D`: those of
+/// `inside` are values at every scale, and those of `outside` are refused at every scale.
+fn check_dynamic_reads<D, const N: usize>((inside, outside): (Vec<[u32; N]>, Vec<[u32; N]>))
+where
+  D: CheckedBitPattern + NoUninit + VariableScale,
+  D::Repr: NoUninit,
+{
+  let name = core::any::type_name::<D>();
+  let refused = CheckedCastError::InvalidBitPattern;
+  for scale in [0, 2, -1, i32::MIN, i32::MAX] {
+    let memory = |coefficient: &[u32; N]| [&coefficient[..], &[scale.cast_unsigned()]].concat();
+
+    let words: Vec<u32> = inside.iter().flat_map(memory).collect();
+    let values = checked::try_cast_slice::<u32, D>(&words).expect(name);
+    assert_eq!(cast_slice::<D, u32>(values), words, "{name}");
+    for (value, coefficient) in values.iter().zip(&inside) {
+      let (read, its_scale) = (*value).into_parts();
+      let coefficient = cast_slice::<u32, u8>(coefficient);
+      assert_eq!((bytes_of(&read), its_scale), (coefficient, scale), "{name}");
+    }
+
+    for coefficient in &outside {
+      let words = memory(coefficient);
+      let read = checked::try_from_bytes::<D>(cast_slice(&words));
+      assert_eq!(read.err(), Some(refused), "{name}");
+      // Behind one that is a value, it refuses the slice.
+      let words = [memory(&inside[0]), words].concat();
+      let read = checked::try_cast_slice::<u32, D>(&words);
+      assert_eq!(read.err(), Some(refused), "{name}");
+    }
+  }
+}
+
+#[test]
+fn a_run_time_decimal_is_read_where_its_coefficient_is_in_range() {
+  use karat::typenum::{U47, U48, U57, U160, U192, U298, U307, U308, U992, U1024, Unsigned};
+
+  // At the most digits that the storage holds, and at two, whose limits are far from those of the
+  // storage.
+  macro_rules! check {
+    ($(
+      $limbs:literal: $signed:ty, $signed_widest:ident; $unsigned:ty, $unsigned_widest:ident
+    );+ $(;)?) => {$(
+      check!(@one $limbs, $signed, $signed_widest, true);
+      check!(@one $limbs, $unsigned, $unsigned_widest, false);
+    )+};
+    (@one $limbs:literal, $repr:ty, $widest:ident, $sign:literal) => {
+      let limits = limits_in_words::<$limbs>;
+      check_dynamic_reads::<DynamicDecimal<$widest, $repr>, $limbs>(limits($widest::U32, $sign));
+      check_dynamic_reads::<DynamicDecimal<U2, $repr>, $limbs>(limits(2, $sign));
+    };
+  }
+
+  check!(
+    1: i32, U9; u32, U9;
+    1: Int<U32, [u32; 1]>, U9; Uint<U32, [u32; 1]>, U9;
+    3: Int<U96, [u32; 3]>, U28; Uint<U96, [u32; 3]>, U28;
+    4: Int<U128, [u32; 4]>, U38; Uint<U128, [u32; 4]>, U38;
+    5: Int<U160, [u32; 5]>, U47; Uint<U160, [u32; 5]>, U48;
+    6: Int<U192, [u32; 6]>, U57; Uint<U192, [u32; 6]>, U57;
+    31: Int<U992, [u32; 31]>, U298; Uint<U992, [u32; 31]>, U298;
+    32: Int<U1024, [u32; 32]>, U307; Uint<U1024, [u32; 32]>, U308;
+  );
 }
