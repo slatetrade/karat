@@ -11,8 +11,6 @@ use super::{
   digits::{CHUNK, Digits, LONG_LIMBS, SHORT_EXPONENT, SHORT_LIMBS},
   format, parse, round, text,
 };
-#[cfg(any(feature = "std", feature = "alloc"))]
-use crate::int::work::WorkBuf;
 use crate::{DynamicDecimalError, RoundingMode, int::float::FloatParts, layout::Token};
 
 /// Upper bound on 19-digit chunks after the guard digit across all supported binary formats
@@ -219,84 +217,19 @@ const fn read_in_limbs(
   stream_into(&mut stream, parts.negative, n as usize, out)
 }
 
-/// Streams the retained digits of nonzero `parts` at `scale` into a guarded [`WorkBuf<u8>`],
-/// rejecting `first + 1 + scale > max_digits` before allocating digit storage.
+/// Returns how many digits [`read_binary_digits`] writes at most for nonzero `parts` at `scale`:
+/// zero where their bit length alone tells that it refuses them.
 #[cfg(any(feature = "std", feature = "alloc"))]
-fn read_in_limbs_alloc(
-  limbs: &mut [u64],
-  parts: FloatParts<u128>,
-  scale: i32,
-  max_digits: u32,
-  signed: bool,
-) -> Result<(BinaryDigits, WorkBuf<u8>), DynamicDecimalError> {
-  let mut stream = Digits::new(limbs, parts.significand, parts.exponent);
-  let n = i64::from(stream.first()) + 1 + i64::from(scale);
-  if n > i64::from(max_digits) {
-    return Err(if parts.negative && !signed {
-      DynamicDecimalError::Negative
-    } else {
-      DynamicDecimalError::OutOfRange
-    });
+pub(crate) fn binary_digits_room(parts: FloatParts<u128>, scale: i32, max_digits: u32) -> usize {
+  // The value is below `2^bits`, and 301_029_995 / 10^9 < log10(2) < 301_029_996 / 10^9.
+  let bits = i64::from(u128::BITS - parts.significand.leading_zeros()) + i64::from(parts.exponent);
+  let log = if bits < 0 { 301_029_995 } else { 301_029_996 };
+  let digits = (bits * log).div_euclid(1_000_000_000) + 1 + i64::from(scale);
+  // The value has as many digits as this, or one less.
+  if digits > i64::from(max_digits) + 1 {
+    return 0;
   }
-  if n < 0 {
-    return Ok((
-      BinaryDigits {
-        negative: parts.negative,
-        written: 0,
-        total_digits: 0,
-        lost: true,
-        half: Ordering::Less,
-      },
-      WorkBuf::default(),
-    ));
-  }
-  if n == 0 {
-    let half = stream.compare_half();
-    return Ok((
-      BinaryDigits {
-        negative: parts.negative,
-        written: 0,
-        total_digits: 0,
-        lost: true,
-        half,
-      },
-      WorkBuf::default(),
-    ));
-  }
-  let total_digits = usize::try_from(n).map_err(|_| DynamicDecimalError::OutOfRange)?;
-  let cap = total_digits.min(MAX_EMITTED_DIGITS);
-  let mut out = WorkBuf::new(std::vec![0_u8; cap]);
-  let bd = stream_into(&mut stream, parts.negative, total_digits, &mut out)?;
-  Ok((bd, out))
-}
-
-/// Separate stack frame holding the 2 KiB [`LONG_LIMBS`] buffer for growable binary float import.
-#[cfg(any(feature = "std", feature = "alloc"))]
-#[inline(never)]
-fn read_in_long_limbs_alloc(
-  parts: FloatParts<u128>,
-  scale: i32,
-  max_digits: u32,
-  signed: bool,
-) -> Result<(BinaryDigits, WorkBuf<u8>), DynamicDecimalError> {
-  read_in_limbs_alloc(&mut [0_u64; LONG_LIMBS], parts, scale, max_digits, signed)
-}
-
-/// Streams the exact decimal digits of nonzero finite `parts` scaled by `10^scale` into guarded
-/// bytes, checking `first + 1 + scale <= max_digits` before allocating digit storage.
-#[cfg(any(feature = "std", feature = "alloc"))]
-#[inline]
-pub(crate) fn read_binary_digits_alloc(
-  parts: FloatParts<u128>,
-  scale: i32,
-  max_digits: u32,
-  signed: bool,
-) -> Result<(BinaryDigits, WorkBuf<u8>), DynamicDecimalError> {
-  if parts.exponent.unsigned_abs() <= SHORT_EXPONENT {
-    read_in_limbs_alloc(&mut [0_u64; SHORT_LIMBS], parts, scale, max_digits, signed)
-  } else {
-    read_in_long_limbs_alloc(parts, scale, max_digits, signed)
-  }
+  digits.clamp(0, i64::from(max_digits).min(MAX_EMITTED_DIGITS as i64)) as usize
 }
 
 /// Separate stack frame holding the 2 KiB [`LONG_LIMBS`] buffer for extreme binary exponents.
@@ -321,6 +254,8 @@ const fn read_in_long_limbs(
 /// Streams the exact decimal digits of nonzero finite `parts` scaled by `10^scale` into `out`,
 /// selecting the 64-byte [`SHORT_LIMBS`] frame whenever `|exponent| <= SHORT_EXPONENT` and
 /// isolating the 2 KiB [`LONG_LIMBS`] frame otherwise.
+///
+/// A `usize` holds `max_digits`, also where it has 16 bits.
 #[inline]
 pub(crate) const fn read_binary_digits(
   parts: FloatParts<u128>,
