@@ -20,10 +20,10 @@ on:
       - 'ci/test-parts.sh'
       - 'ci/test-rustc.py'
       - '.github/workflows/databases.yml'
+  # A change of the rest of the library meets the drivers on `main`.
   pull_request:
     paths:
-      - 'src/**'
-      - '!src/stack.md'
+      - 'src/db/**'
       - 'tests/allocations.rs'
       - 'tests/postgres_types.rs'
       - 'Cargo.toml'

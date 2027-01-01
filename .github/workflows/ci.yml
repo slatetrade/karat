@@ -2,6 +2,9 @@
 # on AArch64, the atomics under loom, the atomics on 32-bit PowerPC, cross, JavaScript in Node,
 # sanitizer, valgrind and coverage. The checks on macOS are in `macos.yml`, those on Windows
 # in `windows.yml`, and Miri in `miri.yml`.
+#
+# They take hours of machine time, so a pull request runs `check.yml` instead, and these run on
+# `main`, where a push cancels the run of the push before it, or on any branch by hand.
 name: CI
 
 on:
@@ -14,16 +17,12 @@ on:
       - 'LICENSE-*'
       - '**.md'
       - '**.txt'
-  pull_request:
-    paths-ignore:
-      - 'README'
-      - 'COPYRIGHT'
-      - 'LICENSE-*'
-      - '**.md'
-      - '**.txt'
   workflow_dispatch:
-  schedule: 
+  schedule:
     - cron: "0 1 1 * *"
+
+permissions:
+  contents: read
 
 concurrency:
   # Only the newest commit is checked. A run started by hand has a group of its own.
