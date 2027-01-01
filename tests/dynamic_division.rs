@@ -838,6 +838,354 @@ fn div_exact_small_oracle_and_wide_exact_significant() {
   assert_eq!(u_sg.to_string(), "0.5000");
 }
 
+/// The exact quotient by long division, which asks neither for a common divisor nor for the
+/// factors of the divisor.
+fn reference_div_exact(
+  (a, a_scale): &(BigUint, i32),
+  (b, b_scale): &(BigUint, i32),
+  digits: u32,
+) -> Result<(BigUint, i32), DynamicDecimalError> {
+  if *b == BigUint::ZERO {
+    return Err(DynamicDecimalError::DivisionByZero);
+  }
+  // A quotient that ends has fewer decimal places than the divisor has bits.
+  let ten = BigUint::from(10_u32);
+  if a * ten.pow(b.bits() as u32) % b != BigUint::ZERO {
+    return Err(DynamicDecimalError::NonTerminating);
+  }
+  let mut places = 0_u32;
+  let mut rest = a % b;
+  while rest != BigUint::ZERO {
+    rest = rest * 10_u32 % b;
+    places += 1;
+  }
+  let scale = i64::from(*a_scale) - i64::from(*b_scale) + i64::from(places);
+  let scale = i32::try_from(scale).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
+  let quotient = a * ten.pow(places) / b;
+  if quotient >= ten.pow(digits) {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  Ok((quotient, scale))
+}
+
+/// Two magnitudes with their scales, and what [`reference_div_exact`] gives for them.
+struct ExactCase {
+  a: (BigUint, i32),
+  b: (BigUint, i32),
+  expected: Result<(BigUint, i32), DynamicDecimalError>,
+}
+
+impl ExactCase {
+  fn new(a: (BigUint, i32), b: (BigUint, i32), digits: u32) -> Self {
+    let expected = reference_div_exact(&a, &b, digits);
+    Self { a, b, expected }
+  }
+}
+
+/// Exact divisions of magnitudes below `10^digits` that share the highest power of five or of ten
+/// for which they fit, where one of them has `2^twos * 5^fives` more than the other.
+fn shared_power_cases(digits: u32) -> Vec<ExactCase> {
+  let limit = BigUint::from(10_u32).pow(digits);
+  let mut cases = Vec::new();
+  // `5^27` is the largest power of five in a `u64`.
+  for (twos, fives) in [
+    (0_u32, 0),
+    (1, 0),
+    (0, 1),
+    (0, 28),
+    (26, 27),
+    (26, 28),
+    (27, 54),
+    (27, 55),
+  ] {
+    let more = BigUint::from(5_u32).pow(fives) << twos;
+    if &more * 3_u32 >= limit {
+      continue;
+    }
+    for base in [5_u32, 10] {
+      let mut shared = BigUint::from(1_u32);
+      while &shared * base * &more * 3_u32 < limit {
+        shared *= base;
+      }
+      let longer = &shared * &more;
+      for (a, b) in [
+        (shared.clone(), longer.clone()),
+        (&shared * 3_u32, longer.clone()),
+        (shared.clone(), &longer * 3_u32),
+        (longer, shared),
+      ] {
+        cases.push(ExactCase::new((a, 0), (b, 0), digits));
+      }
+    }
+  }
+  cases
+}
+
+/// Exact divisions of magnitudes below `10^digits`: at the borders of a `u64` and of a `u128`, by
+/// `2^twos * 5^fives * rest` for all pairs of `exponents`, with a short and a long odd `rest`, and
+/// those of [`shared_power_cases`].
+fn exact_cases(digits: u32, exponents: &[u32]) -> Vec<ExactCase> {
+  // At the last two, some of the quotients leave the range of the scale.
+  const SCALES: [(i32, i32); 5] = [(0, 0), (3, 1), (-2, 5), (i32::MAX, 0), (i32::MIN, 1)];
+
+  let limit = BigUint::from(10_u32).pow(digits);
+  let power = |twos: u32, fives: u32| BigUint::from(5_u32).pow(fives) << twos;
+  let prime_to_ten = |value: &BigUint| value.bit(0) && value % 5_u32 != BigUint::ZERO;
+  let mut cases = Vec::new();
+  let mut push = |a: BigUint, b: &BigUint| {
+    if a < limit {
+      let (a_scale, b_scale) = SCALES[cases.len() % SCALES.len()];
+      let (a, b) = ((a, a_scale), (b.clone(), b_scale));
+      cases.push(ExactCase::new(a, b, digits));
+    }
+  };
+
+  let mut edges = vec![BigUint::ZERO, BigUint::from(1_u32), &limit - 1_u32];
+  for bits in [64_u32, 128] {
+    let border = BigUint::from(1_u32) << bits;
+    edges.extend([&border - 1_u32, &border + 1_u32, border]);
+  }
+  edges.retain(|edge| *edge < limit);
+  for a in &edges {
+    for b in &edges {
+      push(a.clone(), b);
+    }
+  }
+
+  let rests = [
+    BigUint::from(1_u32),
+    BigUint::from(3_u32),
+    BigUint::from(7_u32),
+    BigUint::from(3_u32).pow(digits),
+    BigUint::from(7_u32).pow(digits),
+  ];
+  for &twos in exponents {
+    for &fives in exponents {
+      for rest in &rests {
+        let b = power(twos, fives) * rest;
+        if b >= limit {
+          continue;
+        }
+        // Dividends with none, a part, all and more of the twos and fives of the divisor: the
+        // longest, the one below it, which `rest` does not divide unless it is 1, and the shortest.
+        for (twos, fives) in [
+          (0, 0),
+          (twos / 2, fives / 2),
+          (twos, fives),
+          (twos + 1, fives / 2),
+          (twos / 2, fives + 1),
+          (twos + 28, fives + 28),
+        ] {
+          let shortest = power(twos, fives) * rest;
+          if shortest < limit {
+            let longest = (&limit - 1_u32) / &shortest * &shortest;
+            push(&longest - 1_u32, &b);
+            push(longest, &b);
+            push(shortest, &b);
+          }
+        }
+        push(rest - 1_u32, &b);
+        // The longest quotient that fits and the next one, which does not, where the divisor keeps
+        // all of its twos and fives.
+        let places = twos.max(fives);
+        let factor = power(places - twos, places - fives);
+        if factor < limit {
+          let mut fits = (&limit - 1_u32) / &factor;
+          while !prime_to_ten(&fits) {
+            fits -= 1_u32;
+          }
+          let mut exceeds = &fits + 1_u32;
+          while !prime_to_ten(&exceeds) {
+            exceeds += 1_u32;
+          }
+          push(fits * rest, &b);
+          push(exceeds * rest, &b);
+        }
+      }
+    }
+  }
+  cases.extend(shared_power_cases(digits));
+  cases
+}
+
+/// Divides the operands of `cases` in `T`, with each pair of signs in turn.
+fn check_exact_cases<T: VariableScale>(cases: &[ExactCase]) {
+  for (index, ExactCase { a, b, expected }) in cases.iter().enumerate() {
+    let (a_negative, b_negative) = (T::SIGNED && index & 1 != 0, T::SIGNED && index & 2 != 0);
+    let value = |(magnitude, scale): &(BigUint, i32), negative: bool| {
+      T::from_le_words(&magnitude.to_u64_digits(), negative, *scale).unwrap()
+    };
+    let quotient = value(a, a_negative).div_exact(&value(b, b_negative));
+    let quotient = quotient.map(|quotient| {
+      let mut words = [0; 16];
+      let used = quotient.copy_magnitude_to(&mut words).unwrap();
+      (
+        quotient.is_negative(),
+        words[..used].to_vec(),
+        quotient.scale(),
+      )
+    });
+    let expected = expected.clone().map(|(magnitude, scale)| {
+      let negative = a_negative != b_negative && magnitude != BigUint::ZERO;
+      (negative, magnitude.to_u64_digits(), scale)
+    });
+    assert_eq!(
+      quotient,
+      expected,
+      "{a:?} / {b:?} in {}",
+      core::any::type_name::<T::Repr>()
+    );
+  }
+}
+
+/// Builds the cases of a number of digits once and divides them in each storage.
+macro_rules! check_exact {
+  ($digits:literal, $exponents:expr; $($decimal:ty),+) => {{
+    let cases = exact_cases($digits, $exponents);
+    $(check_exact_cases::<$decimal>(&cases);)+
+  }};
+}
+
+#[test]
+fn exact_quotients_in_a_u128() {
+  use karat::typenum::{U4, U9, U19, U28, U96, U128};
+
+  let exponents: &[u32] = if cfg!(miri) {
+    &[0, 28]
+  } else {
+    &[
+      0, 1, 2, 3, 7, 12, 13, 14, 15, 26, 27, 28, 31, 32, 54, 55, 63, 64, 65,
+    ]
+  };
+  check_exact!(2, exponents; DynamicDecimal<U2, i8>, DynamicDecimal<U2, u8>);
+  check_exact!(4, exponents; DynamicDecimal<U4, i16>, DynamicDecimal<U4, u16>);
+  check_exact!(9, exponents; DynamicDecimal<U9, i32>, DynamicDecimal<U9, u32>);
+  check_exact!(18, exponents; D18);
+  check_exact!(19, exponents; DynamicDecimal<U19, u64>);
+  check_exact!(28, exponents; D28, DynamicDecimal<U28, Int<U96, [u32; 3]>>);
+  check_exact!(
+    38, exponents;
+    D38,
+    DynamicDecimal<U38, u128>,
+    DynamicDecimal<U38, Uint<U128, [u32; 4]>>,
+    DynamicDecimal<U38, Uint<U128, [u64; 2]>>
+  );
+}
+
+#[test]
+fn exact_quotients_in_the_widest_limbs() {
+  use karat::typenum::U307;
+
+  let exponents: &[u32] = if cfg!(miri) {
+    &[0, 28]
+  } else {
+    &[0, 1, 26, 27, 28, 54, 63, 64, 65]
+  };
+  check_exact!(
+    307, exponents;
+    D307,
+    DynamicDecimal<U307, u1024>,
+    DynamicDecimal<U307, Int<U1024, [u32; 32]>>,
+    DynamicDecimal<U307, Uint<U1024, [u32; 32]>>
+  );
+}
+
+/// Each width of 32-bit limbs above a `u128`, beside the 64-bit limbs that hold as much.
+#[test]
+fn exact_quotients_at_every_width() {
+  use karat::typenum::{
+    U48, U57, U67, U77, U86, U96, U105, U115, U125, U134, U144, U154, U163, U173, U183, U192, U202,
+    U211, U221, U224, U231, U240, U250, U256, U260, U269, U279, U288, U298, U320, U352, U384, U416,
+    U448, U480, U512, U544, U576, U608, U640, U672, U704, U736, U768, U800, U832, U864, U896, U928,
+    U960, U992,
+  };
+
+  macro_rules! check_widths {
+    ($($digits:ident, $bits:ident, $limbs:literal, $wide_bits:ident, $wide_limbs:literal;)+) => {$({
+      type Narrow = DynamicDecimal<$digits, Uint<$bits, [u32; $limbs]>>;
+      type Wide = DynamicDecimal<$digits, Uint<$wide_bits, [u64; $wide_limbs]>>;
+      let cases = exact_cases(Narrow::DIGITS, &[0, 28, 65]);
+      check_exact_cases::<Narrow>(&cases);
+      check_exact_cases::<Wide>(&cases);
+    })+};
+  }
+
+  check_widths! {
+    U48, U160, 5, U192, 3;
+  }
+  if !cfg!(miri) {
+    check_widths! {
+      U57, U192, 6, U192, 3;
+      U67, U224, 7, U256, 4;
+      U77, U256, 8, U256, 4;
+      U86, U288, 9, U320, 5;
+      U96, U320, 10, U320, 5;
+      U105, U352, 11, U384, 6;
+      U115, U384, 12, U384, 6;
+      U125, U416, 13, U448, 7;
+      U134, U448, 14, U448, 7;
+      U144, U480, 15, U512, 8;
+      U154, U512, 16, U512, 8;
+      U163, U544, 17, U576, 9;
+      U173, U576, 18, U576, 9;
+      U183, U608, 19, U640, 10;
+      U192, U640, 20, U640, 10;
+      U202, U672, 21, U704, 11;
+      U211, U704, 22, U704, 11;
+      U221, U736, 23, U768, 12;
+      U231, U768, 24, U768, 12;
+      U240, U800, 25, U832, 13;
+      U250, U832, 26, U832, 13;
+      U260, U864, 27, U896, 14;
+      U269, U896, 28, U896, 14;
+      U279, U928, 29, U960, 15;
+      U288, U960, 30, U960, 15;
+      U298, U992, 31, U1024, 16;
+      U308, U1024, 32, U1024, 16;
+    }
+  }
+}
+
+/// `n` sevens are `7 * (10^n - 1) / 9` and `875` is `7 * 1000 / 8`, so the quotient is `n` eights
+/// at scale 3.
+#[test]
+fn exact_quotients_are_const_in_every_form() {
+  use karat::typenum::U47;
+
+  macro_rules! check {
+    ($decimal:ty, $sevens:literal, $eights:literal) => {{
+      const QUOTIENT: $decimal = match <$decimal>::parse($sevens) {
+        Ok(a) => match <$decimal>::parse("875") {
+          Ok(b) => match a.div_exact(&b) {
+            Ok(quotient) => quotient,
+            Err(_) => panic!("exact"),
+          },
+          Err(_) => panic!("valid"),
+        },
+        Err(_) => panic!("valid"),
+      };
+      assert_eq!(QUOTIENT.scale(), 3);
+      assert_eq!(QUOTIENT.to_string(), $eights);
+    }};
+  }
+
+  check!(
+    D38,
+    "77777777777777777777777777777777777777",
+    "88888888888888888888888888888888888.888"
+  );
+  check!(
+    DynamicDecimal<U47, Int<U160, [u32; 5]>>,
+    "77777777777777777777777777777777777777777777777",
+    "88888888888888888888888888888888888888888888.888"
+  );
+  check!(
+    D76,
+    "7777777777777777777777777777777777777777777777777777777777777777777777777777",
+    "8888888888888888888888888888888888888888888888888888888888888888888888888.888"
+  );
+}
+
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
 fn heap_exact_and_significant_division() {

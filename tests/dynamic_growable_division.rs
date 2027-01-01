@@ -526,3 +526,39 @@ fn exact_terminating_and_significant_division_across_widths() {
     fa76.div_exact(&fb76).map(|v| (v.to_string(), v.scale())),
   );
 }
+
+/// A long product divided by one of its factors is the other factor, without a decimal place more.
+#[test]
+fn long_products_divide_exactly_by_their_factors() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let mut state = 1_u64;
+  let mut number = |len: usize| -> Vec<u64> {
+    let words = (0..len).map(|_| {
+      state = state
+        .wrapping_mul(0x5851_f42d_4c95_7f2d)
+        .wrapping_add(0x1405_7b7e_f767_814f);
+      state
+    });
+    words.collect()
+  };
+
+  // Products of up to 212 words, which 4096 digits just hold.
+  let lengths: &[usize] = if cfg!(miri) {
+    &[1, 4]
+  } else {
+    &[1, 2, 16, 17, 40, 106]
+  };
+  for &a_len in lengths {
+    for &b_len in lengths {
+      let (a, b) = (number(a_len), number(b_len));
+      let product = biguint_from_words(&a) * biguint_from_words(&b);
+      let dividend = G4096::from_le_words(&product.to_u64_digits(), true, 7).unwrap();
+      let divisor = G4096::from_le_words(&b, false, 9).unwrap();
+      let quotient = dividend.div_exact(&divisor).unwrap();
+      assert!(quotient.is_negative());
+      assert_eq!(quotient.scale(), -2);
+      assert_eq!(words_of(&quotient), a);
+    }
+  }
+}
