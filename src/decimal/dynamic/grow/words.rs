@@ -76,27 +76,6 @@ pub(crate) fn trim_slice(words: &[u64]) -> &[u64] {
   &words[..trimmed_len(words)]
 }
 
-/// Returns the number of `u64` words guaranteed to hold any `k`-digit unsigned decimal integer:
-/// `ceil(3322 * k / 64000)`, because `10^1000 < 2^3322`.
-#[inline]
-pub(crate) fn room_u64(k: u64) -> Result<usize, DynamicDecimalError> {
-  if k == 0 {
-    return Ok(0);
-  }
-  let num = k
-    .checked_mul(3322)
-    .and_then(|v| v.checked_add(63_999))
-    .ok_or(DynamicDecimalError::OutOfRange)?;
-  let words = num / 64_000;
-  usize::try_from(words).map_err(|_| DynamicDecimalError::OutOfRange)
-}
-
-/// Returns [`room_u64`] for a `u32` digit count (`54_428` at `1_048_576`).
-#[inline]
-pub(crate) fn room(k: u32) -> Result<usize, DynamicDecimalError> {
-  room_u64(u64::from(k))
-}
-
 /// Allocates `n` zeroed `u64` words immediately wrapped in [`WorkBuf`], for a block that becomes a
 /// value. [`with_space`] lends working space.
 ///
@@ -118,6 +97,7 @@ pub(crate) fn space(n: usize) -> Result<WorkBuf<u64>, DynamicDecimalError> {
 
 /// Ensures `buf` holds at least `need` words by allocating a guarded replacement, copying
 /// `buf[..used]`, and swapping so the previous guarded block is wiped on drop.
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec"))]
 pub(crate) fn ensure(
   buf: &mut WorkBuf<u64>,
   used: usize,
@@ -179,30 +159,6 @@ pub(crate) fn cmp_mag(a: &[u64], b: &[u64]) -> Ordering {
     }
     ord => ord,
   }
-}
-
-/// Multiplies `buf[..*used]` in place by `10^exp` in chunks of up to 19 decimal digits, growing
-/// through guarded replacement if a carry exceeds `buf.len()`.
-pub(crate) fn mul_pow10_assign(
-  buf: &mut WorkBuf<u64>,
-  used: &mut usize,
-  mut exp: u32,
-) -> Result<(), DynamicDecimalError> {
-  if *used == 0 || exp == 0 {
-    return Ok(());
-  }
-  while exp > 0 {
-    let step = exp.min(19);
-    let carry = b64::scale_assign(&mut buf[..*used], POW10_U64[step as usize]);
-    if carry != 0 {
-      let next_used = used.checked_add(1).ok_or(DynamicDecimalError::OutOfRange)?;
-      ensure(buf, *used, next_used)?;
-      buf[*used] = carry;
-      *used = next_used;
-    }
-    exp -= step;
-  }
-  Ok(())
 }
 
 /// Multiplies `words[..used]` in place by `10^exp` and returns the number of words of the product.

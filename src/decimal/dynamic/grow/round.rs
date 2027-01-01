@@ -10,41 +10,11 @@ use super::{
   order::{count_digits, digits_exceed, divisible_by_5_slice},
   text::take19,
   words::{
-    POW10_U64, cmp_pow10, ensure, fits_decimal, scale_up, scaled_bits, space, trailing_zero_bits,
+    POW10_U64, cmp_pow10, fits_decimal, scale_up, scaled_bits, space, trailing_zero_bits,
     trim_slice, trimmed_len, with_space,
   },
 };
-use crate::{
-  DynamicDecimal, DynamicDecimalError, RoundingMode, int::work::WorkBuf, rounding, width::Canonical,
-};
-
-/// Adds `1` to `buf[..*used]` in place with carry across all live words, growing through guarded
-/// replacement if the carry extends past `buf.len()`.
-pub(crate) fn add_one_in_place(
-  buf: &mut WorkBuf<u64>,
-  used: &mut usize,
-) -> Result<(), DynamicDecimalError> {
-  if *used == 0 {
-    ensure(buf, 0, 1)?;
-    buf[0] = 1;
-    *used = 1;
-    return Ok(());
-  }
-  let mut carry = 1_u64;
-  for slot in &mut buf[..*used] {
-    let (next, overflow) = slot.overflowing_add(carry);
-    *slot = next;
-    if !overflow {
-      return Ok(());
-    }
-    carry = 1;
-  }
-  let next_used = used.checked_add(1).ok_or(DynamicDecimalError::OutOfRange)?;
-  ensure(buf, *used, next_used)?;
-  buf[*used] = 1;
-  *used = next_used;
-  Ok(())
-}
+use crate::{DynamicDecimal, DynamicDecimalError, RoundingMode, rounding, width::Canonical};
 
 /// Returns the magnitude to which `mode` rounds a value between zero and one unit: zero or one.
 /// `half` compares the value with half a unit.
