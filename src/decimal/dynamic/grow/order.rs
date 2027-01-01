@@ -72,6 +72,17 @@ fn count_digits_u128(v: u128) -> u32 {
   lo
 }
 
+/// Returns a lower and an upper bound of the number of decimal digits of the trimmed nonzero
+/// `words`, from their bit length alone. The bounds are equal or one apart.
+pub(crate) fn digit_bounds(words: &[u64]) -> (u32, u32) {
+  // 301_029_995 / 10^9 < log10(2) < 301_029_996 / 10^9.
+  let bits = bit_length(words);
+  let least = (bits - 1) * 301_029_995 / 1_000_000_000 + 1;
+  let most = bits * 301_029_996 / 1_000_000_000 + 1;
+  debug_assert!(most - least <= 1);
+  (least as u32, most as u32)
+}
+
 /// Returns the exact decimal digit count of `words` (`1` for zero), without floating-point logs.
 pub(crate) fn count_digits(words: &[u64]) -> Result<u32, DynamicDecimalError> {
   let words = trim_slice(words);
@@ -80,16 +91,11 @@ pub(crate) fn count_digits(words: &[u64]) -> Result<u32, DynamicDecimalError> {
     1 => Ok(count_digits_u64(words[0])),
     2 => Ok(count_digits_u128(join_u128(words))),
     _ => {
-      let bits = bit_length(words);
-      // 301_029_995 / 10^9 < log10(2) < 301_029_996 / 10^9, giving a bracket of width at most 1
-      // across the full growable domain.
-      let lo = ((u128::from(bits - 1) * 301_029_995) / 1_000_000_000) as u32 + 1;
-      let hi = ((u128::from(bits) * 301_029_996) / 1_000_000_000) as u32 + 1;
-      debug_assert!(hi - lo <= 1);
-      if lo == hi || fits_decimal(words, lo)? {
-        Ok(lo)
+      let (least, most) = digit_bounds(words);
+      if least == most || fits_decimal(words, least)? {
+        Ok(least)
       } else {
-        Ok(hi)
+        Ok(most)
       }
     }
   }

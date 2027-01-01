@@ -11,8 +11,8 @@ use super::{
   order::{count_digits, divisible_by_5_slice},
   text::take19,
   words::{
-    bit_length, cmp_mag, ensure, fits_decimal, mul_pow10_assign, room, space, trim_slice,
-    trimmed_len,
+    bit_length, cmp_mag, ensure, fits_decimal, mul_pow10_assign, room, space, trailing_zero_bits,
+    trim_slice, trimmed_len,
   },
 };
 use crate::{
@@ -23,17 +23,6 @@ use crate::{
 
 /// `5^27`, the largest power of five fitting in one `u64` limb.
 const FIVE_CHUNK_U64: u64 = 7_450_580_596_923_828_125;
-
-/// Counts trailing zero bits in a trimmed nonzero little-endian `u64` slice.
-#[inline]
-fn trailing_zero_bits(words: &[u64]) -> u64 {
-  for (i, &w) in words.iter().enumerate() {
-    if w != 0 {
-      return (i as u64) * 64 + u64::from(w.trailing_zeros());
-    }
-  }
-  (words.len() as u64) * 64
-}
 
 /// Right-shifts `buf[..*used]` in place by `bits`, moving whole words first and never shifting a
 /// `u64` by 64.
