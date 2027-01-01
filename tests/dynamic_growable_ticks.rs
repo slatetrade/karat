@@ -211,3 +211,172 @@ fn tick_quantization_and_multiples_across_modes_and_widths() {
     );
   }
 }
+
+/// Returns a pseudo-random number of `len` words, and moves `state` on.
+fn pseudo_random(state: &mut u64, len: usize) -> BigUint {
+  (0..len).fold(BigUint::ZERO, |number, _| {
+    *state = state
+      .wrapping_mul(0x5851_f42d_4c95_7f2d)
+      .wrapping_add(0x1405_7b7e_f767_814f);
+    (number << 64_u32) + *state
+  })
+}
+
+fn parts_of(value: &DynamicDecimal<U4096, Growable>) -> (bool, BigUint, i32) {
+  let mut words = vec![0_u64; value.magnitude_len()];
+  value.copy_magnitude_to(&mut words).unwrap();
+  let magnitude = words
+    .iter()
+    .rev()
+    .fold(BigUint::ZERO, |number, &word| (number << 64_u32) + word);
+  (value.is_negative(), magnitude, value.scale())
+}
+
+/// Checks the remainder of `a` at `a_scale` by `b` at `b_scale` with all signs, and whether the
+/// first is a multiple of the second.
+#[inline(never)]
+fn check_remainder(a: &BigUint, a_scale: i32, b: &BigUint, b_scale: i32) {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let (ten, gap) = (BigUint::from(10_u32), a_scale.abs_diff(b_scale));
+  let magnitude = if a_scale < b_scale {
+    a * ten.modpow(&BigUint::from(gap), b) % b
+  } else if gap > G4096::DIGITS {
+    // The divisor is longer than every dividend.
+    a.clone()
+  } else {
+    a % (b * ten.pow(gap))
+  };
+  let (exact, scale) = (magnitude.bits() == 0, a_scale.max(b_scale));
+  let (a_words, b_words) = (a.to_u64_digits(), b.to_u64_digits());
+  for (a_negative, b_negative) in [(false, false), (false, true), (true, false), (true, true)] {
+    let x = G4096::from_le_words(&a_words, a_negative, a_scale).unwrap();
+    let y = G4096::from_le_words(&b_words, b_negative, b_scale).unwrap();
+    let expected = (a_negative && !exact, magnitude.clone(), scale);
+    let rem = x.try_rem(&y).unwrap();
+    assert_eq!(parts_of(&rem), expected, "{x:?} % {y:?}");
+    let mut assigned = x.clone();
+    assigned %= &y;
+    assert_eq!(parts_of(&assigned), expected, "{x:?} %= {y:?}");
+    let multiple = exact && !b_negative;
+    assert_eq!(x.is_multiple_of(&y), multiple, "{x:?} and {y:?}");
+  }
+}
+
+/// Divisors of one word, and longer ones whose top word has 63 zeros at its start, and none.
+fn divisors() -> Vec<BigUint> {
+  let lens: &[usize] = if cfg!(miri) { &[2] } else { &[2, 16, 17, 18] };
+  let mut divisors = Vec::from([1, 2, 5, 7, 10, 10_u64.pow(19), u64::MAX].map(BigUint::from));
+  let mut state = 1_u64;
+  for &len in lens {
+    for top in [1_u64, 1 << 63] {
+      let low = pseudo_random(&mut state, len - 1);
+      divisors.push(low + (BigUint::from(top) << (64 * (len - 1))));
+    }
+  }
+  divisors
+}
+
+const GAPS: &[u32] = if cfg!(miri) {
+  &[0, 20]
+} else {
+  &[0, 1, 19, 20, 57, 58, 1000]
+};
+
+/// The dividend has the scale of the divisor, a finer one or a coarser one.
+#[test]
+fn remainders_of_every_length_agree_with_exact_integers() {
+  let lens: &[usize] = if cfg!(miri) {
+    &[1, 18]
+  } else {
+    &[1, 2, 17, 18, 80]
+  };
+  let mut state = 2_u64;
+  for divisor in divisors() {
+    let multiple = &divisor * pseudo_random(&mut state, 3);
+    let mut dividends = vec![BigUint::ZERO, &multiple + 1_u32, multiple];
+    dividends.extend(lens.iter().map(|&len| pseudo_random(&mut state, len)));
+    for dividend in &dividends {
+      for &gap in GAPS {
+        check_remainder(dividend, 3 + gap as i32, &divisor, 3);
+        check_remainder(dividend, 3, &divisor, 3 + gap as i32);
+      }
+      // `2^32 - 1` places apart.
+      check_remainder(dividend, i32::MAX, &divisor, i32::MIN);
+      check_remainder(dividend, i32::MIN, &divisor, i32::MAX);
+    }
+  }
+}
+
+/// A dividend of fewer bits than the aligned divisor is the remainder itself. Here it has as many,
+/// or up to two more or fewer.
+#[test]
+fn remainders_by_a_divisor_of_about_the_same_length() {
+  let one = BigUint::from(1_u32);
+  for divisor in divisors() {
+    for &gap in GAPS {
+      let aligned = &divisor * BigUint::from(10_u32).pow(gap);
+      let mut dividends = vec![&aligned - 1_u32, &aligned + 1_u32, &aligned * 3_u32];
+      let bits = aligned.bits();
+      for bits in bits.saturating_sub(2).max(1)..=bits + 2 {
+        dividends.push(&one << (bits - 1));
+        dividends.push((&one << bits) - 1_u32);
+      }
+      dividends.push(aligned);
+      for dividend in &dividends {
+        check_remainder(dividend, 3 + gap as i32, &divisor, 3);
+      }
+    }
+  }
+}
+
+/// A coarser dividend gets its zeros where these take no more space than the power of ten modulo
+/// the divisor does. The gaps here are on both sides of the widest one where it gets them.
+#[test]
+fn remainders_of_coarser_dividends_agree_on_both_ways() {
+  let lens: &[(usize, usize)] = if cfg!(miri) {
+    &[(1, 1), (17, 2)]
+  } else {
+    &[
+      (1, 1),
+      (2, 1),
+      (9, 1),
+      (1, 2),
+      (17, 2),
+      (16, 17),
+      (18, 17),
+      (50, 17),
+      (1, 18),
+      (18, 18),
+    ]
+  };
+  let mut state = 3_u64;
+  for &(a_len, b_len) in lens {
+    let a = pseudo_random(&mut state, a_len);
+    let b = pseudo_random(&mut state, b_len);
+    let multiple = &a / &b * &b;
+    let longest = a_len.max(2 * b_len + 1) + 2 * b_len - 1;
+    for len in longest - 1..=longest + 1 {
+      // With its zeros `a` has about `len` words: `10^1233` is just below `2^4096`.
+      let gap = (64 * len as u64 - a.bits()) * 1233 / 4096;
+      for gap in [gap as i32, gap as i32 + 1] {
+        check_remainder(&a, 3, &b, 3 + gap);
+        check_remainder(&multiple, 3, &b, 3 + gap);
+      }
+    }
+  }
+}
+
+/// The dividend is a multiple of the divisor, or a power of ten is one on the way to its zeros.
+#[test]
+fn remainders_of_zero_agree_with_exact_integers() {
+  let (one, ten) = (BigUint::from(1_u32), BigUint::from(10_u32));
+  let odd = ten.pow(99) + 7_u32;
+  for divisor in [odd.clone(), ten.pow(50), one << 200_u32] {
+    // On the way to `10^300` are `10^75`, which `10^50` divides, and `10^150`, which `2^200` does
+    // not.
+    for scale in [i32::MIN + 300, i32::MAX] {
+      check_remainder(&odd, i32::MIN, &divisor, scale);
+    }
+  }
+}
