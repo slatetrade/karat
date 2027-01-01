@@ -11,12 +11,12 @@ use rkyv::{
   rancor::Failure,
   ser::{allocator::SubAllocator, writer::Buffer},
 };
-use typenum::{U0, U1, U2, U7, U9, U12, U16, U64, U101, U256};
+use typenum::{U0, U1, U2, U7, U9, U12, U16, U18, U19, U28, U38, U64, U76, U96, U101, U256};
 
 use super::{ArchiveError, ArchiveValue, ArchivedValue};
 use crate::{
-  Decimal, FixedBits, FixedBytes, FixedHash, HalfEven, Int, NonZeroInt, NonZeroUint, Rounded,
-  RoundingMode, Saturating, Scaled, Uint, Wrapping,
+  Decimal, DynamicDecimal, FixedBits, FixedBytes, FixedHash, HalfEven, Int, NonZeroInt,
+  NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint, VariableScale, Wrapping,
   bigint::{MODES, tier},
 };
 
@@ -88,6 +88,28 @@ fn golden_bytes() {
   round_trip(price, &[0x85, 0xff]);
   let scaled = Scaled::new(price, 513);
   round_trip(Rounded::<_, HalfEven>::new(scaled), &[0x85, 0xff, 1, 2]);
+  let dyn_val = DynamicDecimal::<U9, i32>::from_parts(-12_345, 2).unwrap();
+  let dyn_expected = [0xc7, 0xcf, 0xff, 0xff, 0x02, 0x00, 0x00, 0x00];
+  round_trip(dyn_val, &dyn_expected);
+  let dyn_checked = access::<DynamicDecimal<U9, i32>>(&dyn_expected)
+    .checked()
+    .unwrap();
+  assert_eq!(dyn_checked.scale(), 2);
+  assert_eq!(
+    dyn_checked.try_to_native().unwrap().into_parts(),
+    (-12_345, 2)
+  );
+  let dyn_zero = DynamicDecimal::<U9, i32>::from_parts(0, -3).unwrap();
+  let dyn_zero_expected = [0x00, 0x00, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff];
+  round_trip(dyn_zero, &dyn_zero_expected);
+  let dyn_zero_checked = access::<DynamicDecimal<U9, i32>>(&dyn_zero_expected)
+    .checked()
+    .unwrap();
+  assert_eq!(dyn_zero_checked.scale(), -3);
+  assert_eq!(
+    dyn_zero_checked.try_to_native().unwrap().into_parts(),
+    (0, -3)
+  );
   for (tag, value) in MODES.into_iter().enumerate() {
     round_trip(value, &[tag as u8]);
   }
@@ -123,6 +145,7 @@ fn error_kinds_and_lengths() {
   wrong::<FixedBytes<U12>>();
   wrong::<Price>();
   wrong::<Scaled<Price>>();
+  wrong::<DynamicDecimal<U9, i32>>();
   wrong::<crate::bf16>();
   wrong::<RoundingMode>();
 }
@@ -190,6 +213,42 @@ fn native_hash_and_format() {
   let y = access::<Scaled<Price>>(&b).checked().unwrap();
   assert_eq!(x, y);
   assert_eq!(trace(&x), trace(&y));
+
+  // `DynamicDecimal`: archive equality, ordering, hash, display, debug, and `scale()`.
+  same(DynamicDecimal::<U9, i32>::from_parts(-12_345, 2).unwrap());
+  same(DynamicDecimal::<U18, i64>::parse("12e3").unwrap());
+  same(DynamicDecimal::<U28, Int<U96, [u32; 3]>>::parse("-99999999999999999999.0001").unwrap());
+  same(DynamicDecimal::<U76, Int<U256, [u64; 4]>>::parse("1.2345678901234567890").unwrap());
+  same(DynamicDecimal::<U19, u64>::from_parts(12_345, -3).unwrap());
+  let d15 = DynamicDecimal::<U9, i32>::from_parts(15, 1).unwrap();
+  let d150 = DynamicDecimal::<U9, i32>::from_parts(150, 2).unwrap();
+  let b15 = encode(&d15);
+  let b150 = encode(&d150);
+  assert_ne!(b15, b150);
+  let c15 = access::<DynamicDecimal<U9, i32>>(&b15).checked().unwrap();
+  let c150 = access::<DynamicDecimal<U9, i32>>(&b150).checked().unwrap();
+  assert_eq!(c15, c150);
+  assert_eq!(c15.cmp(&c150), core::cmp::Ordering::Equal);
+  assert_eq!(c15.scale(), 1);
+  assert_eq!(c150.scale(), 2);
+  assert_eq!(trace(&c15), trace(&c150));
+  assert_eq!(trace(&c15), trace(&d15));
+  assert_eq!(trace(&c150), trace(&d150));
+  assert_eq!(c15.try_to_native().unwrap().into_parts(), (15, 1));
+  assert_eq!(c150.try_to_native().unwrap().into_parts(), (150, 2));
+
+  // Zero at distinct scales compares equal and hashes identically while preserving scale.
+  let z0 = encode(&DynamicDecimal::<U9, i32>::from_parts(0, 0).unwrap());
+  let z5 = encode(&DynamicDecimal::<U9, i32>::from_parts(0, 5).unwrap());
+  let zm = encode(&DynamicDecimal::<U9, i32>::from_parts(0, i32::MIN).unwrap());
+  let cz0 = access::<DynamicDecimal<U9, i32>>(&z0).checked().unwrap();
+  let cz5 = access::<DynamicDecimal<U9, i32>>(&z5).checked().unwrap();
+  let czm = access::<DynamicDecimal<U9, i32>>(&zm).checked().unwrap();
+  assert_eq!(cz0, cz5);
+  assert_eq!(cz5, czm);
+  assert_eq!(trace(&cz0), trace(&cz5));
+  assert_eq!(trace(&cz5), trace(&czm));
+  assert_eq!(czm.scale(), i32::MIN);
 }
 
 #[test]
@@ -226,6 +285,18 @@ fn order_across_byte_boundaries() {
     FixedBytes::<U16>::from_be_bytes([0, 255]),
     FixedBytes::<U16>::from_be_bytes([1, 0]),
   ]);
+  pairs(&[
+    DynamicDecimal::<U9, i32>::from_parts(-999_999_999, i32::MIN).unwrap(),
+    DynamicDecimal::<U9, i32>::parse("-10.00").unwrap(),
+    DynamicDecimal::<U9, i32>::parse("-1.5").unwrap(),
+    DynamicDecimal::<U9, i32>::parse("-1.50").unwrap(),
+    DynamicDecimal::<U9, i32>::from_parts(0, -3).unwrap(),
+    DynamicDecimal::<U9, i32>::from_parts(0, 5).unwrap(),
+    DynamicDecimal::<U9, i32>::parse("1.5").unwrap(),
+    DynamicDecimal::<U9, i32>::parse("1.50").unwrap(),
+    DynamicDecimal::<U9, i32>::parse("12e3").unwrap(),
+    DynamicDecimal::<U9, i32>::from_parts(999_999_999, i32::MAX).unwrap(),
+  ]);
 }
 
 #[cfg(feature = "borsh")]
@@ -258,6 +329,12 @@ fn borsh_and_scale_bytes() {
     Rounded::<_, HalfEven>::new(Price::ZERO),
     Wrapping(Uint::<U7>::MAX),
     Saturating(Int::<U9>::MIN),
+    DynamicDecimal::<U9, i32>::from_parts(-12_345, 2).unwrap(),
+    DynamicDecimal::<U18, i64>::from_parts(0, i32::MIN).unwrap(),
+    DynamicDecimal::<U38, i128>::parse("12345678901234567890.001").unwrap(),
+    DynamicDecimal::<U28, Int<U96, [u32; 3]>>::parse("-123.450").unwrap(),
+    DynamicDecimal::<U76, Int<U256, [u64; 4]>>::parse("9876543210.123").unwrap(),
+    DynamicDecimal::<U19, u64>::from_parts(12_345, -3).unwrap(),
   );
   for value in MODES {
     compare!(value);
@@ -266,9 +343,11 @@ fn borsh_and_scale_bytes() {
   {
     type Wide = Int<U101, std::boxed::Box<[u16; 7]>>;
     type Shared = Decimal<U2, U2, Int<U256, std::rc::Rc<[u64; 4]>>>;
+    type DynBox = DynamicDecimal<U76, Int<U256, std::boxed::Box<[u64; 4]>>>;
     compare!(
       low::from_bytes::<Wide, Failure>(&[0xff; 13]).unwrap(),
       low::from_bytes::<Shared, Failure>(&[0xff; 32]).unwrap(),
+      DynBox::parse("-42.50").unwrap(),
     );
   }
 }
