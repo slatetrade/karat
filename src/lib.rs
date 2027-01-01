@@ -1419,9 +1419,17 @@
 //! [`FixedBytes`], [`FixedHash`], [`Decimal`], [`Wrapping`], [`Saturating`], and [`Rounded`]: each
 //! value of the type has the same probability, for a decimal each one from `MIN` to `MAX`. The
 //! samplers of the module `karat::rand` (`UniformUint`, `UniformInt`, `UniformDecimal`,
-//! `UniformWrapping`, `UniformSaturating`, and `UniformRounded`) sample a range of the integers,
-//! the decimals and their wrappers, also without a bias, for `Uniform` and `random_range`. An empty
-//! range is an error of `Uniform` and a panic of `random_range`, as for the native integers.
+//! `UniformDynamicDecimal`, `UniformWrapping`, `UniformSaturating`, and `UniformRounded`) sample a
+//! range of the integers, the decimals (including [`DynamicDecimal`] and `GrowableDecimal`) and
+//! their wrappers, also without a bias, for `Uniform` and `random_range`. An empty range is an
+//! error of `Uniform` and a panic of `random_range`, as for the native integers.
+//!
+//! For [`DynamicDecimal`] and `GrowableDecimal`, a range brings both bounds to `max(low.scale(),
+//! high.scale())` exactly, samples every multiple of that unit uniformly without a bias, and
+//! returns the result at that scale; a bound that has more than `D` digits at that scale gives
+//! `Error::NonFinite`. `StandardUniform` is intentionally omitted for [`DynamicDecimal`] and
+//! `GrowableDecimal` because a run-time `i32` scale has no useful distribution over every value —
+//! use explicit ranges instead.
 //!
 //! A [`Float`] is sampled as `rand` samples an `f32`, in every format and storage.
 //! `StandardUniform` gives one of the multiples of `2^-n` from 0 to `1 - 2^-n`, each with the same
@@ -1568,13 +1576,22 @@
 //! available. The feature uses zerocopy derives internally. It enables neither the native
 //! `zerocopy` integration nor a particular archive format setting.
 //!
-//! Every field has alignment one. Integers, fixed bytes, hashes, bits, decimals, scales and
-//! rounding modes have the same bytes as Borsh and SCALE. Integers and [`FixedBits`] use
-//! `ceil(BITS / 8)` little-endian bytes. High bits are zero or copies of the sign. The
+//! Every field has alignment one. Integers, fixed bytes, hashes, bits, fixed-storage decimals,
+//! scales and rounding modes have the same bytes as Borsh and SCALE. Integers and [`FixedBits`]
+//! use `ceil(BITS / 8)` little-endian bytes. High bits are zero or copies of the sign. The
 //! nonzero types also reject zero. [`FixedBytes`] and [`FixedHash`] use that many big-endian
 //! bytes. Zero bits take no bytes. [`Decimal`] uses its full inline coefficient width,
 //! little-endian, and checks the digit bound. [`Scaled<Decimal>`](Scaled) adds a little-endian
-//! `u16`. [`RoundingMode`] takes one byte, 0 through 7 in declaration order.
+//! `u16`. Fixed-width [`DynamicDecimal`] writes its full-width little-endian coefficient, in two's
+//! complement if its storage is signed, followed by `scale: i32` little-endian, checks the digit
+//! bound on validation, exposes `CheckedValue::scale()`, and compares and hashes by numeric value
+//! in agreement with the native `Ord` and `Hash` (so `1.5` and `1.50` compare equal and hash
+//! identically). One `(coefficient, scale)` pair has one encoding, whereas equal numeric values can
+//! have different bytes (`1.5` and `1.50`): call
+//! [`normalize()`](traits::VariableScale::normalize) before bytes are hashed, signed, or compared.
+//! `GrowableDecimal` is intentionally omitted because an `ArchivedValue` has a fixed width and
+//! holds no pointer; archive its text or its `borsh` bytes instead. [`RoundingMode`] takes one
+//! byte, 0 through 7 in declaration order.
 //!
 //! [`Float`] preserves the exact encoding, including NaN payloads and all x87 encodings,
 //! in `ceil(BITS / 8)` little-endian bytes with zero high bits. Borsh rejects NaNs and normalizes
@@ -1583,7 +1600,8 @@
 //!
 //! [`Rounded`], [`Wrapping`] and [`Saturating`] take exactly the bytes of an archivable karat
 //! value inside them.
-//! Limb size, excess capacity and heap ownership change no bytes. Changing a decimal's
+//! Among fixed storages, limb size, excess capacity and heap ownership change no bytes (the
+//! variable-length encoding of `Growable` is not that of a fixed storage). Changing a decimal's
 //! coefficient width changes its layout. A shared pointer is read back as a fresh value.
 //! Serializing a wide field can use stack space proportional to its archived width.
 //!
@@ -1595,14 +1613,26 @@
 //!
 //! # Optional `parity-scale-codec` integration
 //!
-//! SCALE (`parity-scale-codec` 3, `no_std` with `alloc`) uses the fixed Borsh layout below.
-//! Integers of 8, 16, 32, 64 and 128 bits match the native SCALE integers. [`FixedBits`] is
-//! little-endian, [`FixedBytes`] and [`FixedHash`] big-endian. A [`Scaled`] decimal appends its
-//! two-byte little-endian scale. [`Float`] is excluded because `Encode` cannot reject a NaN.
+//! For every fixed storage, SCALE (`parity-scale-codec` 3, `no_std` with `alloc`) uses the Borsh
+//! layout below. Integers of 8, 16, 32, 64 and 128 bits match the native SCALE integers.
+//! [`FixedBits`] is little-endian, [`FixedBytes`] and [`FixedHash`] big-endian. A [`Scaled`]
+//! decimal appends its two-byte little-endian scale, and fixed-width [`DynamicDecimal`] appends
+//! its four-byte little-endian `i32` scale. `GrowableDecimal` uses SCALE's encoding of
+//! `(bool, Vec<u8>, i32)` (`sign: u8`, magnitude byte length as `Compact<u32>`, minimal
+//! little-endian magnitude bytes with a non-zero last byte, and `scale: i32` little-endian),
+//! differing from Borsh in the length prefix alone; decoding checks the sign, digit capacity, and
+//! `input.remaining_len()` before allocating. When the input length is unknown, a false length
+//! takes at most 4 KiB, or three times the bytes that have arrived if that is more. For
+//! [`DynamicDecimal`] (fixed and `Growable`), one `(coefficient, scale)` pair has one encoding,
+//! whereas equal numeric values can have different bytes (`1.5` and `1.50`): call
+//! [`normalize()`](traits::VariableScale::normalize) before bytes are hashed, signed, or compared.
+//! [`Float`] is excluded because `Encode` cannot reject a NaN.
 //! There is no `Compact` implementation. Convert an unsigned value of at most 128 bits to a
 //! native unsigned integer first for compact encoding.
 //!
-//! Every storage supports `Encode`, `Decode`, `DecodeWithMemTracking` and `MaxEncodedLen`.
+//! Every fixed storage supports `Encode`, `Decode`, `DecodeWithMemTracking` and `MaxEncodedLen`;
+//! `GrowableDecimal` implements `Encode`, `Decode` and `DecodeWithMemTracking` without
+//! `MaxEncodedLen`.
 //! Karat implements `EncodeLike<Self>` only, even when two storages give identical bytes.
 //! The reader checks padding, sign extension, nonzero values and decimal bounds before
 //! allocating the result. A boxed value counts toward the depth limit even if the box holds
@@ -1624,9 +1654,9 @@
 //!
 //! `ndarray` 0.17 links `alloc` in `no_std`. The feature does nothing without atomic pointers.
 //! Arrays can hold any `Clone` element. `ScalarOperand` lets [`Uint`], [`Int`], [`Decimal`],
-//! [`Scaled`], [`Rounded`], [`Wrapping`], [`Saturating`] and [`Float`] appear on the right of
-//! an elementwise operator. The element must support that operator. For decimal multiplication
-//! choose a rounding policy with [`Rounded`].
+//! [`Scaled`], [`DynamicDecimal`] (including `GrowableDecimal`), [`Rounded`], [`Wrapping`],
+//! [`Saturating`] and [`Float`] appear on the right of an elementwise operator. The element must
+//! support that operator. For decimal multiplication choose a rounding policy with [`Rounded`].
 //!
 //! ```
 //! # #[cfg(all(feature = "ndarray", target_has_atomic = "ptr"))]
@@ -1663,10 +1693,11 @@
 //! that holds the type, from 8 to 128 bits. The host can apply hints such as `{:#x}`.
 //! [`Wrapping`] and [`Saturating`] pass the formatter to the inner value.
 //!
-//! Wider integers, [`Decimal`], [`Scaled`], [`Rounded`], [`FixedBytes`], [`FixedHash`],
-//! [`FixedBits`], [`Float`], [`RoundingMode`] and the errors available without other features
-//! send their `Display` text through `Display2Format`. These values are formatted on the device,
-//! so host hints have no effect. Hashes retain the full `0x`-prefixed text.
+//! Wider integers, [`Decimal`], [`Scaled`], [`DynamicDecimal`] (including `GrowableDecimal`),
+//! [`Rounded`], [`FixedBytes`], [`FixedHash`], [`FixedBits`], [`Float`], [`RoundingMode`] and the
+//! errors available without other features (including [`DynamicDecimalError`]) send their
+//! `Display` text through `Display2Format`. These values are formatted on the device, so host
+//! hints have no effect. Hashes retain the full `0x`-prefixed text.
 //!
 //! ```text
 //! use defmt::{Format, Formatter};
@@ -1685,7 +1716,8 @@
 //! implementations are enabled only on `cfg(target_has_atomic = "ptr")`.
 //!
 //! - `borsh` implements `BorshSerialize` and `BorshDeserialize` across all inline and heap
-//!   storages with fixed-size, length-prefix-free encodings:
+//!   storages (fixed-size and length-prefix-free for every fixed storage; canonical and
+//!   length-prefixed for `GrowableDecimal`):
 //!   - [`FixedBytes`] and [`FixedHash`] encode as exact `BYTES` big-endian wire bytes (`0` bytes
 //!     at zero bits), matching `[u8; 20]` and `[u8; 32]` byte-for-byte, and reject non-zero unused
 //!     high bits on decode.
@@ -1694,15 +1726,29 @@
 //!     rejecting zero on non-zero types.
 //!   - [`Decimal`] encodes as the canonical little-endian coefficient of `R::Inline` and validates
 //!     `|c| <= 10^(Integral + Fraction) - 1`; [`Scaled`] appends `scale: u16` in little-endian.
+//!   - Fixed-width [`DynamicDecimal`] encodes as the full-width little-endian coefficient, in two's
+//!     complement if its storage is signed, followed by `scale: i32` little-endian (constant size)
+//!     and validates `|c| <= 10^DIGITS - 1`. `GrowableDecimal` encodes canonically as Borsh's
+//!     `(bool, Vec<u8>, i32)`: `sign: u8` (`0` or `1`), `len: u32` little-endian byte length of
+//!     the minimal little-endian magnitude (with a non-zero last byte, and zero encoded as
+//!     `sign = 0, len = 0`), the magnitude bytes, and `scale: i32` little-endian; decoding refuses
+//!     invalid signs, sign `1` on zero, trailing zero bytes, lengths above what `DIGITS` requires
+//!     before allocating, and out-of-range magnitudes as `InvalidData`, and a false length takes at
+//!     most 4 KiB, or three times the bytes that have arrived if that is more. One
+//!     `(coefficient, scale)` pair has one encoding, whereas equal numeric values can have
+//!     different bytes (`1.5` and `1.50`): call
+//!     [`normalize()`](traits::VariableScale::normalize) before bytes are hashed, signed, or
+//!     compared.
 //!   - [`Float`] encodes as the `ceil(BITS / 8)` little-endian bytes of its encoding, as `borsh`
 //!     writes an `f32`. A NaN is refused in both directions, as that of an `f32` is, so a value has
 //!     one encoding: a pseudo-denormal of [`f80`] is written as the normal number of its value, and
 //!     does not read. Only `+0` and `-0`, which are equal, have one each.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently to their inner values,
 //!     and [`RoundingMode`] encodes as a deterministic single-byte tag (`0..=7`).
-//!   - Only the storage of a value takes a heap block, once its bytes have passed every check. A
-//!     collection of values of zero bits, which write no bytes, is refused, as `borsh` refuses one
-//!     of `()`.
+//!   - For fixed storages, only the storage of a value takes a heap block, once its bytes have
+//!     passed every check; the storage of a `GrowableDecimal` grows as its bytes arrive, and is
+//!     freed if a later check fails. A collection of values of zero bits, which write no bytes, is
+//!     refused, as `borsh` refuses one of `()`.
 //! - `schemars` implements `JsonSchema` aligned with karat's canonical `serde` serialization
 //!   output regardless of `generator.contract()`:
 //!   - [`Decimal`] and [`Scaled`] emit `"type": "string"` with exact decimal patterns, in which a
@@ -1710,6 +1756,17 @@
 //!     `"x-karat-digits"`, and distinct signed/unsigned schema names and IDs. The pattern of a
 //!     `Scaled` does not count the zeros at the end: a text of more than 65535 fraction digits
 //!     passes it and does not read.
+//!   - [`DynamicDecimal`] and `GrowableDecimal` emit `"type": "string"` with a description, a
+//!     pattern matching every canonical `serde` (`Display`) string including exponent notation,
+//!     `"maxLength"` equal to the longest `Display` text (`max(41, DIGITS + 13)` for signed rows,
+//!     one less for unsigned rows), `"x-rust-type": "karat::DynamicDecimal"`, `"x-karat-digits"`,
+//!     and distinct signed/unsigned schema names (`DynamicDecimal_{D}`,
+//!     `UnsignedDynamicDecimal_{D}`) and IDs; `GrowableDecimal<D>` shares the name, ID,
+//!     description, `"x-rust-type"`, and schema of signed `DynamicDecimal<D, _>`. Up to 1000
+//!     digits the pattern bounds them on each side of the point, and above that not at all. The
+//!     only texts that pass it and do not read have more than `DIGITS` digits on the two sides
+//!     together, an exponent of ten digits whose scale is no `i32`, or, above 1000 digits, more
+//!     than `DIGITS` of them.
 //!   - [`FixedBits`], [`FixedBytes`], and [`FixedHash`] emit `"type": "string"` matching `"^0x$"`
 //!     at zero bits or `"^0x[0-9a-fA-F]*$"`, with the first digits bounded for a width that is no
 //!     multiple of 8, and exact `minLength` / `maxLength`.
@@ -1730,12 +1787,12 @@
 //! # Optional `postgres-types` integration
 //!
 //! With the `postgres-types` (`0.2`) feature, the crates `postgres` and `tokio-postgres` write and
-//! read the types of this crate in every storage: fixed [`Decimal`], [`Scaled`], [`Rounded`], and
-//! fixed-width [`DynamicDecimal`] values as `NUMERIC`, integers as `SMALLINT`, `INTEGER`, `BIGINT`
-//! or `NUMERIC`, floats of at most 16 bits as `REAL` or `DOUBLE PRECISION`, bytes, hashes and bits
-//! as `BYTEA`, arrays of each, and the forms of the module [`db`]. Its docs say
-//! [what each type writes and reads](db#postgresql), what the server does with the columns, and
-//! how to declare them.
+//! read the types of this crate in every storage: fixed [`Decimal`], [`Scaled`], [`Rounded`],
+//! [`DynamicDecimal`], and `GrowableDecimal` values as `NUMERIC`, integers as `SMALLINT`,
+//! `INTEGER`, `BIGINT` or `NUMERIC`, floats of at most 16 bits as `REAL` or `DOUBLE PRECISION`,
+//! bytes, hashes and bits as `BYTEA`, arrays of each, and the forms of the module [`db`]. Its
+//! docs say [what each type writes and reads](db#postgresql), what the server does with the
+//! columns, and how to declare them.
 //!
 //! For [`DynamicDecimal`], an unconstrained `NUMERIC` column preserves `(coefficient, scale)`
 //! verbatim for scales `0..=16383` (while a column declared with a scale, such as `NUMERIC(10, 2)`,
@@ -1773,8 +1830,9 @@
 //!
 //! `postgres-types` links the standard library, and the feature turns on neither `std` nor `alloc`
 //! of this crate. An integer magnitude of more than 4119 bits written as a `NUMERIC` takes one
-//! heap block for its groups. Text conversions follow the [working-space limits](#working-space).
-//! The driver owns its buffer and boxes errors.
+//! heap block for its groups, and a `GrowableDecimal` of more than 1024 bits two blocks of working
+//! space. Text conversions follow the [working-space limits](#working-space). The driver owns its
+//! buffer and boxes errors.
 //!
 //! # Optional `sqlx` integration
 //!
@@ -1807,6 +1865,7 @@
 //! SQLite without it, so that of the system is linked, or the one that the feature `bundled` of
 //! `libsqlite3-sys` builds. Beside the storage of a value and the buffer of `diesel`, bytes take
 //! one heap block, and so do a text on SQLite and an integer of more than 4119 bits in a `Numeric`.
+//! A `GrowableDecimal` of more than 1024 bits takes two in a `Numeric` of PostgreSQL.
 //!
 //! # Optional `zeroize` integration
 //!
@@ -1838,12 +1897,13 @@
 //!   be written only by its sole owner, and `RoundingMode` holds no secret data.
 //! - A heap block that karat allocates for itself is zeroed before it is freed, on return and on
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
-//!   the heap (see [Working space](#working-space)), temporary integer byte buffers in serde,
-//!   the digits held by `to_base_be`, the private heap copy held by `to_base_le`, the groups of a
-//!   long integer that is written as a `NUMERIC`, and the bytes of a value that `diesel` copies
-//!   into its buffer. This also covers karat's temporary buffers for Python conversions, excluding
-//!   Python's own objects. On SQLite `diesel` takes that block, or that of a text, as it is, and
-//!   does not zero it. A buffer that an operation returns is the caller's.
+//!   the heap (see [Working space](#working-space)), that of a `GrowableDecimal`, temporary integer
+//!   byte buffers in serde, the digits held by `to_base_be`, the private heap copy held by
+//!   `to_base_le`, the groups of a long integer that is written as a `NUMERIC`, and the bytes of a
+//!   value that `diesel` copies into its buffer. This also covers karat's temporary buffers for
+//!   Python conversions, excluding Python's own objects. On SQLite `diesel` takes that block, or
+//!   that of a text, as it is, and does not zero it. A buffer that an operation returns is the
+//!   caller's.
 //! - **Nothing on the stack is zeroed:** not the working space that stays there, which is all of it
 //!   up to [`WORK_STACK`], and at every width in a `const fn` and in an inline storage without
 //!   `small-stack`; not the copies of operands or results staged on the stack, including a small
@@ -1914,8 +1974,9 @@
 //! - **A [`DynamicDecimal`] is its coefficient and then its scale, an `i32`.** Over `i32`, `u32` and
 //!   `[u32; N]` the two fill its memory, so a slice of them is cast in place, 16 bytes for each
 //!   value of 28 digits over `[u32; 3]`. Over the other storages it has padding, whose bytes cannot
-//!   be lent: write its text, or the two parts that
-//!   [`into_parts`](traits::VariableScale::into_parts) returns.
+//!   be lent: write its text or the two parts that
+//!   [`into_parts`](traits::VariableScale::into_parts) returns, or use the `borsh` or the `rkyv`
+//!   feature.
 //! - **Read the other types through their storage.** Some bytes are no value of theirs: the byte
 //!   `0x80` is no [`u7`]. Cast the bytes to the storage and check each value: with
 //!   [`Uint::try_new`] or [`Uint::checked_from_limbs`] at a width below that of the storage, with
@@ -2067,6 +2128,9 @@
 //!   - [`Decimal`] (`Decimal_{I}_{F}` / `UnsignedDecimal_{I}_{F}`) and [`Scaled`]
 //!     (`ScaledDecimal_{I}_{F}` / `UnsignedScaledDecimal_{I}_{F}`): accept exact `Value::String`
 //!     and exact integer `Value::Number` (rejecting floats) and always emit exact `Value::String`.
+//!   - [`DynamicDecimal`] (including `GrowableDecimal`; `DynamicDecimal_{D}` /
+//!     `UnsignedDynamicDecimal_{D}`): accept `Value::String` only (rejecting all
+//!     `Value::Number`) and always emit exact `Value::String`.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`]: delegate transparently to their inner type,
 //!     with its name and its `Description`.
 //!
@@ -2112,6 +2176,10 @@
 //! the exact signed coefficient and decimal scale without rounding or normalizing. See the
 //! `TryFrom` implementations on [`DynamicDecimal`] for full error conditions and explicit
 //! rescaling before export.
+//!
+//! Convert values through `TryFrom`, never raw bytes: the wire representations are unrelated, and
+//! the 16 bytes of a `rust_decimal::Decimal` read as a 16-byte [`DynamicDecimal`] are another
+//! number, without an error.
 //!
 //! - `rust-decimal` (`1`, `default-features = false`, pure `no_std`): exchanges 96-bit
 //!   coefficients and scales `0..=28` with `rust_decimal::Decimal` without allocating temporary
@@ -2203,11 +2271,12 @@
 //! write a value with `value.to_js()`. A `Result<JsValue, karat::wasm::WasmError>` throws
 //! a JavaScript `Error` on failure without exposing the value.
 //!
-//! Integers use bigints even for one bit. Decimals use strings, and [`Scaled`] treats its
-//! scale as a minimum. Reading a [`Rounded`] is exact too. Byte and bit arrays use `Uint8Array`,
-//! and hashes use prefixed hex of either case without checking EIP-55. With `eip55`, use
-//! `H160::from_js_eip55` or `H160::from_js_eip55_lenient` to check an address. Small floats
-//! use numbers that fit exactly, [`f80`] and [`aliases::f128`] their big-endian bytes.
+//! Integers use bigints even for one bit. Decimals use strings, [`Scaled`] treats its scale as
+//! a minimum, and a [`DynamicDecimal`] keeps its own. Reading a [`Rounded`] is exact too. Byte
+//! and bit arrays use `Uint8Array`, and hashes use prefixed hex of either case without checking
+//! EIP-55. With `eip55`, use `H160::from_js_eip55` or `H160::from_js_eip55_lenient` to check an
+//! address. Small floats use numbers that fit exactly, [`f80`] and [`aliases::f128`] their
+//! big-endian bytes.
 //! With `bs58`, [`FixedBytes`] and [`FixedHash`] read and write plain Base58 strings through
 //! `from_js_base58` and `to_js_base58`.
 //! The `karat::wasm` module describes the limits and raw float encodings. The bindings link
