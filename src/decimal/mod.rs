@@ -42,6 +42,8 @@ pub use dynamic::{
 pub use dynamic::{Growable, GrowableDecimal};
 #[cfg(feature = "zeroize")]
 pub(crate) use dynamic::{RowDigits, dynamic_array_shapes, dynamic_rows};
+#[cfg(any(feature = "std", feature = "alloc"))]
+pub(crate) use dynamic::{scaled_bits, with_scaled};
 #[cfg(feature = "maths")]
 #[cfg_attr(docsrs, doc(cfg(feature = "maths")))]
 pub use error::MathsError;

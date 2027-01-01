@@ -15,6 +15,7 @@ use crate::{
 };
 #[cfg(any(feature = "std", feature = "alloc"))]
 use crate::{
+  decimal::{scaled_bits, with_scaled},
   int::work::WorkBuf,
   width::{ArrayLimb, ArrayRepr, FillsRepr},
 };
@@ -206,8 +207,8 @@ fn expand_into_inline<T: CheckedTarget, M: UintCore>(
   .ok_or(DynamicDecimalError::OutOfRange)
 }
 
-/// Expands a nonzero fixed magnitude `mag * 10^k` (`k >= 1`) into a guarded [`WorkBuf`] word
-/// accumulator for heap integer targets, avoiding width-sized stack copies.
+/// Builds `T` from `mag * 10^k`, for a trimmed nonzero magnitude and `k >= 1`, in working space
+/// that the length of the product sizes and not the width of `T`.
 #[cfg(any(feature = "std", feature = "alloc"))]
 fn expand_into_heap<T: CheckedTarget>(
   negative: bool,
@@ -221,33 +222,17 @@ fn expand_into_heap<T: CheckedTarget>(
   let bits = <T as CheckedTarget>::BITS;
   // Since `k >= 1`, `mag * 10^k` is divisible by 5 and can never equal `2^(bits - 1)`.
   let limit_bits = if signed { bits.saturating_sub(1) } else { bits };
-  if limit_bits == 0 || k.saturating_mul(3) >= u64::from(limit_bits) {
+  let k = u32::try_from(k).map_err(|_| DynamicDecimalError::OutOfRange)?;
+  // The product has as many bits as this, or one less.
+  if scaled_bits(mag, k) - 1 > u64::from(limit_bits) {
     return Err(DynamicDecimalError::OutOfRange);
   }
-  let used = trimmed_len(mag);
-  if !fits_bits_mag(false, &mag[..used], limit_bits, false) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  let nwords = limit_bits.div_ceil(64) as usize;
-  let bytes = nwords
-    .checked_mul(size_of::<u64>())
-    .ok_or(DynamicDecimalError::OutOfRange)?;
-  if bytes > isize::MAX as usize {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  let mut acc = WorkBuf::new(std::vec![0_u64; nwords]);
-  acc[..used].copy_from_slice(&mag[..used]);
-  let tail = limit_bits % 64;
-  let mut rem_k = k;
-  while rem_k > 0 {
-    let chunk = if rem_k > 19 { 19 } else { rem_k as u32 };
-    let carry = int::unsigned::b64::scale_assign(&mut acc, int::u64::pow10(chunk));
-    if carry != 0 || (tail != 0 && (acc[nwords - 1] >> tail) != 0) {
+  with_scaled(mag, k, |scaled| {
+    if !fits_bits_mag(false, scaled, limit_bits, false) {
       return Err(DynamicDecimalError::OutOfRange);
     }
-    rem_k -= u64::from(chunk);
-  }
-  build_from_validated_words(negative, &acc)
+    build_from_validated_words(negative, scaled)
+  })?
 }
 
 /// Reads `(negative, magnitude_words_16, used_len)` from any [`CastSource`], rejecting negative

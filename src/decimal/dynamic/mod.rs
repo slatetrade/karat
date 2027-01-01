@@ -11,6 +11,8 @@ pub(crate) use format::longest_text;
 ))]
 pub(crate) use format::text_room;
 #[cfg(any(feature = "std", feature = "alloc"))]
+pub(crate) use grow::words::{scaled_bits, with_scaled};
+#[cfg(any(feature = "std", feature = "alloc"))]
 pub use grow::{Growable, GrowableDecimal};
 pub use parse::DecimalLimits;
 #[cfg(feature = "async-graphql")]
