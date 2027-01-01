@@ -12,7 +12,7 @@ use super::{
   Growable,
   text::take19,
   words::{
-    FAST_BITS, POW10_U64, bit_length, cmp_mag, fits_decimal, join_u128, scaled_bits, space,
+    POW10_U64, SPACE_BITS, bit_length, cmp_mag, fits_decimal, join_u128, scaled_bits, space,
     trim_slice, with_scaled,
   },
 };
@@ -166,7 +166,7 @@ pub(crate) fn count_trailing_zeros_up_to(
 
 /// Compares two nonzero trimmed magnitudes `a` (at `a_scale`) and `b` (at `b_scale`), knowing both
 /// have at most `max_digits` decimal digits, by their lengths or on the stack. Returns `None` for
-/// two of more than sixteen words that nearly agree.
+/// two that nearly agree and are too long for the stack.
 fn cmp_mag_in_place(
   a: &[u64],
   a_scale: i32,
@@ -193,7 +193,7 @@ fn cmp_mag_in_place(
     Some(Ordering::Less)
   } else if most <= 128 {
     Some((join_u128(a) * int::u128::pow10(gap)).cmp(&join_u128(b)))
-  } else if most <= FAST_BITS {
+  } else if most <= SPACE_BITS {
     Some(cmp_scaled(a, gap, b))
   } else {
     None
@@ -289,8 +289,8 @@ where
     }
   }
 
-  /// Compares without allocating, or returns `None` if two values of more than sixteen words nearly
-  /// agree, so that only their digits at one scale tell.
+  /// Compares without allocating, or returns `None` if two values that are too long for the stack
+  /// nearly agree, so that only their digits at one scale tell.
   pub(crate) fn compare_in_place(&self, rhs: &Self) -> Option<Ordering> {
     let sign = |value: &Self| match (value.is_zero(), value.is_negative()) {
       (true, _) => 0_i8,

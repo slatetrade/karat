@@ -4,7 +4,10 @@
 use core::cmp::Ordering;
 
 use super::super::DynamicDecimalError;
-use crate::int::{self, work::WorkBuf};
+use crate::int::{
+  self,
+  work::{WorkBuf, with_scratch},
+};
 
 /// Powers of ten `10^0` through `10^19`, each fitting in one `u64` limb.
 pub(crate) const POW10_U64: [u64; 20] = [
@@ -30,12 +33,19 @@ pub(crate) const POW10_U64: [u64; 20] = [
   10_000_000_000_000_000_000,
 ];
 
-/// The words that an operation takes on the stack before it takes a block: sixteen, and one for a
-/// carry.
+/// The words of a result that an operator computes on the stack, before they go into the block of a
+/// value: sixteen, and one for a carry.
 pub(super) const FAST_WORDS: usize = 17;
 
 /// The bits of [`FAST_WORDS`] words.
 pub(super) const FAST_BITS: u64 = 64 * FAST_WORDS as u64;
+
+/// The words of working space that an operation takes on the stack before it takes a block: for a
+/// division of two numbers of 1,024 bits, with the words for their shift and for a carry.
+const SPACE_WORDS: usize = 36;
+
+/// The bits of [`SPACE_WORDS`] words.
+pub(super) const SPACE_BITS: u64 = 64 * SPACE_WORDS as u64;
 
 /// Wipes words on the stack when `zeroize` is enabled.
 #[inline]
@@ -83,7 +93,8 @@ pub(crate) fn room(k: u32) -> Result<usize, DynamicDecimalError> {
   room_u64(u64::from(k))
 }
 
-/// Allocates `n` zeroed `u64` words immediately wrapped in [`WorkBuf`].
+/// Allocates `n` zeroed `u64` words immediately wrapped in [`WorkBuf`], for a block that becomes a
+/// value. [`with_space`] lends working space.
 ///
 /// Checks both element and byte counts against `usize` and `isize` before allocating so no secret
 /// ever lives in an unguarded `Vec`.
@@ -213,37 +224,52 @@ pub(crate) fn scaled_bits(words: &[u64], gap: u32) -> u64 {
   bit_length(words) + pow10_bits(gap)
 }
 
+/// Returns the number of words that hold `bits` bits. It refuses what no block holds, so that the
+/// lengths of a few numbers add up without overflow.
+#[inline]
+pub(crate) fn words_for(bits: u64) -> Result<usize, DynamicDecimalError> {
+  const MOST: usize = isize::MAX as usize / size_of::<u64>();
+  match usize::try_from(bits.div_ceil(64)) {
+    Ok(len) if len <= MOST => Ok(len),
+    _ => Err(DynamicDecimalError::OutOfRange),
+  }
+}
+
 /// Returns `words * 10^gap` and its length in a block of `bits` bits, which has room for it.
 pub(crate) fn scale_up(
   words: &[u64],
   gap: u32,
   bits: u64,
 ) -> Result<(WorkBuf<u64>, usize), DynamicDecimalError> {
-  let len = usize::try_from(bits.div_ceil(64)).map_err(|_| DynamicDecimalError::OutOfRange)?;
-  let mut scaled = space(len)?;
+  let mut scaled = space(words_for(bits)?)?;
   scaled[..words.len()].copy_from_slice(words);
   let used = mul_pow10_in_place(&mut scaled, words.len(), gap);
   Ok((scaled, used))
 }
 
-/// Calls `f` with the words of `words * 10^gap`, for a trimmed nonzero magnitude. A product of at
-/// most sixteen words takes no block.
+/// Calls `f` with `len` zeroed words of working space: on the stack up to [`SPACE_WORDS`], and in
+/// one block above that, wiped at the end when `zeroize` is enabled.
+///
+/// An operation holds one such space at a time. So `f` calls nothing that asks for working space,
+/// but it can fill a block that becomes a value.
+pub(crate) fn with_space<T>(
+  len: usize,
+  f: impl FnOnce(&mut [u64]) -> Result<T, DynamicDecimalError>,
+) -> Result<T, DynamicDecimalError> {
+  with_scratch::<u64, SPACE_WORDS, _>(len, f).unwrap_or(Err(DynamicDecimalError::OutOfRange))
+}
+
+/// Calls `f` with the words of `words * 10^gap` in working space, for a trimmed nonzero magnitude.
 pub(crate) fn with_scaled<T>(
   words: &[u64],
   gap: u32,
   f: impl FnOnce(&[u64]) -> T,
 ) -> Result<T, DynamicDecimalError> {
-  let bits = scaled_bits(words, gap);
-  if bits <= FAST_BITS {
-    let mut scaled = [0; FAST_WORDS];
+  with_space(words_for(scaled_bits(words, gap))?, |scaled| {
     scaled[..words.len()].copy_from_slice(words);
-    let used = mul_pow10_in_place(&mut scaled, words.len(), gap);
-    let result = f(&scaled[..used]);
-    wipe_stack(&mut scaled);
-    return Ok(result);
-  }
-  let (scaled, used) = scale_up(words, gap, bits)?;
-  Ok(f(&scaled[..used]))
+    let used = mul_pow10_in_place(scaled, words.len(), gap);
+    Ok(f(&scaled[..used]))
+  })
 }
 
 /// Builds the exact value `10^exp` in guarded `u64` words and returns `(buf, used)`.

@@ -73,8 +73,7 @@ pub(super) fn commit_staged<D>(
     StagedResult::Words(head) => {
       dst
         .coefficient
-        .store_live(head.negative, &words[..head.used])
-        .expect("validated growable coefficient fits allocation limits");
+        .store_live(head.negative, &words[..head.used]);
       dst.scale = head.scale;
       wipe_stack(words);
     }

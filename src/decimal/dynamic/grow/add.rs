@@ -114,14 +114,8 @@ where
   ///
   /// Never fails for signed [`Growable`] storage.
   pub fn try_neg(&self) -> Result<Self, DynamicDecimalError> {
-    let live = self.coefficient.live();
-    if live.is_empty() {
-      return Ok(Self::from_valid_parts(Growable::zero(), self.scale));
-    }
-    let mut words = space(live.len())?;
-    words.copy_from_slice(live);
     Ok(Self::from_valid_parts(
-      Growable::from_parts_raw(!self.coefficient.is_negative(), live.len(), words),
+      Growable::from_words(!self.coefficient.is_negative(), self.coefficient.live()),
       self.scale,
     ))
   }
@@ -136,15 +130,8 @@ where
   /// Returns the nonnegative magnitude while preserving `self.scale()`.
   #[must_use]
   pub fn abs(&self) -> Self {
-    let live = self.coefficient.live();
-    if live.is_empty() {
-      return Self::from_valid_parts(Growable::zero(), self.scale);
-    }
-    let mut words =
-      space(live.len()).expect("existing growable coefficient fits allocation limits");
-    words.copy_from_slice(live);
     Self::from_valid_parts(
-      Growable::from_parts_raw(false, live.len(), words),
+      Growable::from_words(false, self.coefficient.live()),
       self.scale,
     )
   }
