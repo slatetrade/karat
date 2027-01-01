@@ -37,7 +37,7 @@ use crate::{
   FixedByteSeq, FixedBytes, FixedHash, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr,
   NonZeroUint, NonZeroUintRepr, ParseBytesError, ParseError, Rounded, Saturating, Scaled, Storage,
   TryFromSliceError, Uint, UintRepr, VariableScale, Wrapping, bytes::repr::check_hex_str,
-  decimal::is_growing, int::parse_errors, integer::Parts, layout::Token,
+  int::parse_errors, integer::Parts, layout::Token,
 };
 
 // With `async-graphql/boxed-trait`, the expansion of `#[Scalar]` writes a bare `Box`, which a build
@@ -693,9 +693,7 @@ where
 {
   #[inline]
   fn type_name() -> Cow<'static, str> {
-    let prefix = if is_growing::<Self>() {
-      "GrowableDecimal"
-    } else if Self::SIGNED {
+    let prefix = if Self::SIGNED {
       "DynamicDecimal"
     } else {
       "UnsignedDynamicDecimal"

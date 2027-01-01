@@ -52,6 +52,16 @@ pub(crate) fn exponent_text(
   ascii(&buf[start..])
 }
 
+/// The length of the longest `Display` text of a coefficient of up to `digits` digits, with its sign.
+#[cfg(any(
+  feature = "pyo3",
+  all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) const fn longest_text(digits: u32) -> u32 {
+  // `-<digits>e-2147483647`, or `-0.` and 38 digits.
+  if digits > 28 { digits + 13 } else { 41 }
+}
+
 /// Formats a decimal pair `(negative, digits, scale)` for [`Display`](fmt::Display).
 ///
 /// `digits` must be nonempty ASCII decimal digits without leading zeros (`b"0"` for zero, with

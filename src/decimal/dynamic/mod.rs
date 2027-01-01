@@ -3,6 +3,11 @@
 use core::marker::PhantomData;
 
 pub use error::DynamicDecimalError;
+#[cfg(any(
+  feature = "pyo3",
+  all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) use format::longest_text;
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub use grow::{Growing, GrowingDecimal};
 pub use parse::DecimalLimits;
@@ -12,13 +17,6 @@ pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
 #[allow(unused_imports)]
 pub(crate) use traits::sealed::FixedRow;
 pub use traits::{ConstVariableScale, VariableScale};
-
-/// Returns `true` when `T` uses the dynamically growing `Growing` storage.
-#[cfg(feature = "async-graphql")]
-#[inline]
-pub(crate) const fn is_growing<T: VariableScale>() -> bool {
-  T::IS_GROWING
-}
 
 use crate::layout::DigitCount;
 

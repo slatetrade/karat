@@ -18,11 +18,7 @@ pub(super) mod sealed {
 
   /// Seals [`VariableScale`](super::VariableScale) and
   /// [`ConstVariableScale`](super::ConstVariableScale) to validated dynamic decimal rows.
-  pub trait Sealed: DynamicExp {
-    /// `true` for the dynamically growing storage `Growing`.
-    #[cfg(feature = "async-graphql")]
-    const IS_GROWING: bool = false;
-  }
+  pub trait Sealed: DynamicExp {}
 
   /// Marks validated fixed-width [`DynamicDecimal`](crate::DynamicDecimal) rows (inline and heap,
   /// up to 308 digits), keeping dynamically growing storages out of fixed-buffer codecs.

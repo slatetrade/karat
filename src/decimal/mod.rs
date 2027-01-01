@@ -13,8 +13,11 @@ use typenum::{And, Diff, Max, Maximum, Sum};
 #[cfg(feature = "postgres-types")]
 #[allow(unused_imports)]
 pub(crate) use dynamic::FixedRow;
-#[cfg(feature = "async-graphql")]
-pub(crate) use dynamic::is_growing;
+#[cfg(any(
+  feature = "pyo3",
+  all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) use dynamic::longest_text;
 pub use dynamic::{
   ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
 };

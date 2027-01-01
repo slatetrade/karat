@@ -1,25 +1,26 @@
 //! Decimal construction and conversion without a context operation.
 
-extern crate alloc;
-
 use core::str::FromStr;
 
 use pyo3::{
+  exceptions::PyOverflowError,
   prelude::*,
   sync::PyOnceLock,
   types::{PyBool, PyInt, PyString, PyType},
 };
 
-use self::alloc::string::ToString;
-
-use super::{Value, cached_import, codec, conversion, expected, integer, invalid, text::render};
+use super::{
+  Value, cached_import, codec, conversion, expected, integer, invalid, range, text::render,
+};
 use crate::{
   Decimal, DynamicDecimal, DynamicDecimalError, FixedDecimal, Layout, ParseError, Scaled, Storage,
-  VariableScale,
+  VariableScale, decimal::longest_text,
 };
 
 // A PyO3 extension can be loaded in just one interpreter. Its threads share the class.
 static DECIMAL: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+#[cfg(target_pointer_width = "32")]
+static INVALID_OPERATION: PyOnceLock<Py<PyType>> = PyOnceLock::new();
 
 fn class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
   cached_import(py, &DECIMAL, "decimal", "Decimal")
@@ -91,13 +92,13 @@ where
 
 fn map_dynamic_err(err: DynamicDecimalError) -> PyErr {
   match err {
-    DynamicDecimalError::OutOfRange | DynamicDecimalError::LimitExceeded => {
-      invalid("the value is outside the range of the type")
+    DynamicDecimalError::OutOfRange | DynamicDecimalError::LimitExceeded => range(),
+    DynamicDecimalError::ScaleOutOfRange => {
+      PyOverflowError::new_err("the decimal exponent is outside i32")
     }
-    DynamicDecimalError::ScaleOutOfRange => invalid("the decimal exponent is outside i32"),
     DynamicDecimalError::NotFinite => invalid("a decimal cannot hold infinity or NaN"),
     DynamicDecimalError::Negative => {
-      pyo3::exceptions::PyOverflowError::new_err("an unsigned value cannot be negative")
+      PyOverflowError::new_err("an unsigned value cannot be negative")
     }
     DynamicDecimalError::Inexact => invalid("the type cannot hold the value exactly"),
     _ => conversion(),
@@ -118,8 +119,7 @@ where
         return Err(expected("expected a decimal.Decimal or an int"));
       }
       let bits = ((u64::from(Self::DIGITS) * 3322).div_ceil(1000)).min(u64::from(u32::MAX)) as u32;
-      integer::check_size(n, bits)
-        .map_err(|_| invalid("the value is outside the range of the type"))?;
+      integer::check_size(n, bits)?;
       amount = decimal.call1((integer::exact(n)?,))?;
       &amount
     } else if obj.get_type().is_subclass(decimal)? {
@@ -137,7 +137,32 @@ where
 
   fn write<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
     // Constructing `decimal.Decimal` from text never invokes context rounding.
-    let s = PyString::new(py, &self.to_string());
-    class(py)?.call1((s,))
+    let cap = longest_text(self.coefficient_digits()) as usize;
+    let decimal = class(py)?;
+    let rendered = render(py, cap, self)?;
+    #[cfg(target_pointer_width = "32")]
+    {
+      let value = match decimal.call1((rendered,)) {
+        Ok(value) => value,
+        Err(err) => {
+          let invalid_op = cached_import(py, &INVALID_OPERATION, "decimal", "InvalidOperation")?;
+          if err.value(py).get_type().is_subclass(invalid_op)? {
+            return Err(range());
+          }
+          return Err(err);
+        }
+      };
+      if !decimal
+        .call_method1("is_finite", (&value,))?
+        .extract::<bool>()?
+      {
+        return Err(range());
+      }
+      Ok(value)
+    }
+    #[cfg(not(target_pointer_width = "32"))]
+    {
+      decimal.call1((rendered,))
+    }
   }
 }
