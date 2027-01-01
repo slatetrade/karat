@@ -6,9 +6,10 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
+  add::add_in_place,
   order::{count_digits, divisible_by_5_slice},
   text::take19,
-  words::{POW10_U64, ensure, fits_decimal, scale_up, scaled_bits, space, trim_slice},
+  words::{POW10_U64, ensure, fits_decimal, scale_up, scaled_bits, space, trim_slice, trimmed_len},
 };
 use crate::{
   DynamicDecimal, DynamicDecimalError, RoundingMode, int::work::WorkBuf, rounding, width::Canonical,
@@ -40,6 +41,47 @@ pub(crate) fn add_one_in_place(
   buf[*used] = 1;
   *used = next_used;
   Ok(())
+}
+
+/// Divides `words[..used]` by `10^drop` in place: cut to an integer, or with a `mode` rounded once.
+/// Returns the new length, and whether nothing but zeros went.
+///
+/// `drop` is not zero. `words` is not empty, and zero from `used` on. At the end it is zero from
+/// the new length on.
+pub(crate) fn cut_digits(
+  negative: bool,
+  words: &mut [u64],
+  mut used: usize,
+  mut drop: u32,
+  mode: Option<RoundingMode>,
+) -> (usize, bool) {
+  let mut sticky = false;
+  while drop > 19 {
+    let (next, rem) = take19(words, used, 19);
+    sticky |= rem != 0;
+    used = next;
+    drop -= 19;
+  }
+  let (mut used, rem) = take19(words, used, drop);
+  let exact = rem == 0 && !sticky;
+  if let (Some(mode), false) = (mode, exact) {
+    // `rem` has the highest digits that go. If any below them was not zero, a half there is more
+    // than a half.
+    let rest = POW10_U64[drop as usize] - rem;
+    let half = rem.cmp(&rest).then(if sticky {
+      Ordering::Greater
+    } else {
+      Ordering::Equal
+    });
+    let odd = words[0] & 1 != 0;
+    let ends05 = matches!(mode, RoundingMode::Up05) && divisible_by_5_slice(&words[..used]);
+    if rounding::increments(mode, negative, false, half, odd, ends05) {
+      // A digit has gone, so that the words that held the number hold the carry too.
+      add_in_place(false, words, false, &[1]);
+      used = trimmed_len(words);
+    }
+  }
+  (used, exact)
 }
 
 /// Shifts a signed magnitude `(negative, words)` by `diff = target_scale - src_scale` decimal
@@ -90,7 +132,7 @@ pub(crate) fn shift_growable_diff(
     return Ok(Growable::zero());
   }
 
-  // 1 <= drop <= len <= max_digits (or 2 * max_digits from mul_round).
+  // 1 <= drop <= len.
   let mut scratch = space(words.len())?;
   scratch.copy_from_slice(words);
   let mut cur_len = words.len();

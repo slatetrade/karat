@@ -20,6 +20,8 @@ use super::words::is_pow10;
 use super::{
   Growable,
   add::add_in_place,
+  mul::{full_product, multiply},
+  order::digits_exceed,
   rem::with_remainder,
   words::{
     FAST_BITS, FAST_WORDS, POW10_U64, bit_length, fits_decimal, mul_pow10_in_place, pow10_bits,
@@ -33,7 +35,6 @@ use crate::{
     ops::{BinaryOp, panic_op},
     traits::sealed,
   },
-  int,
   int::unsigned::b64,
   integer::DecimalInteger,
   layout::{Layout, Storage},
@@ -180,7 +181,7 @@ where
 }
 
 /// Validates and stages exact `lhs * rhs` without mutating any operand.
-fn stage_mul<D>(
+pub(super) fn stage_mul<D>(
   lhs: &DynamicDecimal<D, Growable>,
   rhs: &DynamicDecimal<D, Growable>,
   words: &mut StagedWords,
@@ -190,8 +191,7 @@ where
 {
   let scale = i32::try_from(i64::from(lhs.scale) + i64::from(rhs.scale))
     .map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
-  let a = lhs.coefficient.live();
-  let b = rhs.coefficient.live();
+  let (a, b) = (lhs.coefficient.live(), rhs.coefficient.live());
   if a.is_empty() || b.is_empty() {
     return Ok(StagedResult::Words(StagedHead {
       negative: false,
@@ -199,27 +199,35 @@ where
       scale,
     }));
   }
-  let prod_len = a.len() + b.len();
-  if prod_len <= FAST_WORDS {
-    let (ap, bp) = if a.len() >= b.len() { (a, b) } else { (b, a) };
-    int::unsigned::b64::multiply_basecase(&mut words[..prod_len], ap, bp);
-    let used = trimmed_len(&words[..prod_len]);
-    if !fits_decimal(&words[..used], D::U32)? {
+  // A product has as many bits as its factors have together, or one less.
+  let (bits, most) = (bit_length(a) + bit_length(b), pow10_bits(D::U32));
+  if bits > most + 1 {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  let negative = lhs.coefficient.is_negative() != rhs.coefficient.is_negative();
+  if let Some(product) = words.get_mut(..a.len() + b.len()) {
+    let used = multiply(product, a, b);
+    if bits >= most && !fits_decimal(&product[..used], D::U32)? {
       wipe_stack(words);
       return Err(DynamicDecimalError::OutOfRange);
     }
-    let neg = lhs.coefficient.is_negative() ^ rhs.coefficient.is_negative();
     return Ok(StagedResult::Words(StagedHead {
-      negative: neg,
+      negative,
       used,
       scale,
     }));
   }
-  let res = lhs.try_mul(rhs)?;
-  Ok(StagedResult::Owned(StagedOwned {
-    coeff: res.coefficient,
-    scale: res.scale,
-  }))
+  // A product has as many digits as its factors have together, or one less. Counting theirs first
+  // pays for a long product alone.
+  if bits >= most && digits_exceed(a, b, i64::from(D::U32) + 1)? {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  let (product, used) = full_product(a, b)?;
+  let coeff = Growable::from_parts_raw(negative, used, product);
+  if !fits_decimal(coeff.live(), D::U32)? {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  Ok(StagedResult::Owned(StagedOwned { coeff, scale }))
 }
 
 /// Validates and stages exact `lhs % rhs` without mutating any operand.
