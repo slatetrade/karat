@@ -6,10 +6,10 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
-  div::{divide, quotient_raw_growable},
-  mul::{checked_mul_mag, full_product},
+  div::{divide, with_quotient},
+  mul::full_product,
   order::count_digits,
-  words::{fits_decimal, mul_pow10_assign, room_u64, space, trim_slice},
+  words::{bit_length, fits_decimal, mul_pow10_assign, pow10_bits, room_u64, space, trim_slice},
 };
 use crate::{
   DynamicDecimal, DynamicDecimalError, RoundingMode, int::work::WorkBuf, width::Canonical,
@@ -151,26 +151,28 @@ where
       return Ok(Self::from_valid_parts(Growable::zero(), step.scale));
     }
     let neg = self.coefficient.is_negative();
-    let shift = i64::from(step.scale) - i64::from(self.scale);
-    let (q, q_used) = quotient_raw_growable(
+    let unit = step.coefficient.live();
+    let (value, _) = with_quotient(
       neg,
       self.coefficient.live(),
-      step.coefficient.live(),
-      shift,
+      unit,
+      i64::from(step.scale) - i64::from(self.scale),
       Some(mode),
       Self::DIGITS,
+      |quotient| {
+        // A product has as many bits as its factors have together, or one less.
+        if bit_length(quotient) + bit_length(unit) - 1 > pow10_bits(Self::DIGITS) {
+          return Err(DynamicDecimalError::OutOfRange);
+        }
+        let (product, used) = full_product(quotient, unit)?;
+        Ok(Growable::from_parts_raw(neg, used, product))
+      },
     )?;
-    if q_used == 0 {
-      return Ok(Self::from_valid_parts(Growable::zero(), step.scale));
-    }
-    if !fits_decimal(&q[..q_used], Self::DIGITS)? {
+    // The step is at least one unit, so that a quotient above the limit has a product above it.
+    if !fits_decimal(value.live(), Self::DIGITS)? {
       return Err(DynamicDecimalError::OutOfRange);
     }
-    let (prod, prod_used) = checked_mul_mag(&q[..q_used], step.coefficient.live(), Self::DIGITS)?;
-    Ok(Self::from_valid_parts(
-      Growable::from_parts_raw(neg, prod_used, prod),
-      step.scale,
-    ))
+    Ok(Self::from_valid_parts(value, step.scale))
   }
 
   /// Returns `true` if `step > 0` and `self` is an exact integer multiple of `step`.

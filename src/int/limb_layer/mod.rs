@@ -6997,7 +6997,7 @@ macro_rules! limb_layer {
     /// `np.len() - dp.len()`, and returns the quotient's top limb: 1 if the top `dp.len()` limbs of
     /// `np` were at least `dp`, and 0 otherwise. Requires `dp.len() >= 2` and
     /// `np.len() >= dp.len()`.
-    const fn divide_schoolbook(np: &mut [Limb], dp: &[Limb], v: Limb) -> Limb {
+    pub(crate) const fn divide_schoolbook(np: &mut [Limb], dp: &[Limb], v: Limb) -> Limb {
       let (nn, dn) = (np.len(), dp.len());
       let (d1, d0) = (dp[dn - 1], dp[dn - 2]);
       // The top `dn` limbs, below `2 * dp`, lose `dp` once if they are not below it. Each window

@@ -1,20 +1,16 @@
 //! Exact aligned addition, subtraction, negation, absolute value, and left-to-right summation for
 //! [`DynamicDecimal<D, Growable>`].
 
-use core::{borrow::Borrow, cmp::Ordering};
+use core::borrow::Borrow;
 
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
   ops::{commit_staged, stage_add_sub},
-  words::{FAST_WORDS, cmp_mag, space, trimmed_len},
+  words::FAST_WORDS,
 };
-use crate::{
-  DynamicDecimal, DynamicDecimalError,
-  int::{self, work::WorkBuf},
-  width::Canonical,
-};
+use crate::{DynamicDecimal, DynamicDecimalError, int, width::Canonical};
 
 /// Adds the signed `b` to the signed `a` in place and returns the sign of the sum. `a` has room for
 /// it, and no fewer words than `b`.
@@ -36,28 +32,6 @@ pub(crate) fn add_in_place(a_neg: bool, a: &mut [u64], b_neg: bool, b: &[u64]) -
   // `b` is the larger one, so the words hold the difference plus `2^n`.
   int::unsigned::b64::negate_in_place(a);
   b_neg
-}
-
-/// Subtracts `smaller` from `larger` (`larger >= smaller`) with explicit borrow into a guarded
-/// [`WorkBuf`].
-pub(crate) fn sub_mag(
-  larger: &[u64],
-  smaller: &[u64],
-) -> Result<(WorkBuf<u64>, usize), DynamicDecimalError> {
-  debug_assert!(!matches!(cmp_mag(larger, smaller), Ordering::Less));
-  let mut out = space(larger.len())?;
-  let mut borrow = false;
-  for i in 0..larger.len() {
-    let av = larger[i];
-    let bv = smaller.get(i).copied().unwrap_or(0);
-    let (d1, b1) = av.overflowing_sub(bv);
-    let (d2, b2) = d1.overflowing_sub(u64::from(borrow));
-    out[i] = d2;
-    borrow = b1 || b2;
-  }
-  debug_assert!(!borrow);
-  let used = trimmed_len(&out);
-  Ok((out, used))
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
