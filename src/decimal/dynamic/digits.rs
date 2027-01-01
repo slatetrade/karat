@@ -50,7 +50,7 @@ const fn trailing_zeros_u32(mut r: u32, max_drop: u32) -> u32 {
 
 /// Counts trailing decimal zeros of a nonzero `u64` remainder `< 10^19`, capped at `max_drop`.
 #[inline]
-pub(crate) const fn trailing_zeros_u64(mut r: u64, max_drop: u32) -> u32 {
+const fn trailing_zeros_u64(mut r: u64, max_drop: u32) -> u32 {
   if max_drop == 0 || (r & 1) != 0 || r % 5 != 0 {
     return 0;
   }
