@@ -3256,7 +3256,7 @@ macro_rules! limb_layer {
 
     /// Shifts `acc` right in place by `bits` bits, returning the bits shifted out of the bottom.
     /// Requires `0 < bits < B`.
-    const fn shr_assign(acc: &mut [Limb], bits: u32) -> Limb {
+    pub(crate) const fn shr_assign(acc: &mut [Limb], bits: u32) -> Limb {
       debug_assert!(bits > 0 && bits < Limb::BITS, "invalid shift amount");
       if acc.is_empty() {
         return 0;
