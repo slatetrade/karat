@@ -3,6 +3,8 @@
 use core::marker::PhantomData;
 
 pub use error::DynamicDecimalError;
+#[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
+pub(crate) use format::longest_text;
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub use grow::{Growing, GrowingDecimal};
 pub use parse::DecimalLimits;
@@ -16,12 +18,7 @@ pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
   feature = "rand"
 ))]
 pub(crate) use traits::sealed::FixedRow;
-#[cfg(any(
-  feature = "borsh",
-  feature = "parity-scale-codec",
-  feature = "rand",
-  all(feature = "schemars", target_has_atomic = "ptr")
-))]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rand"))]
 pub(crate) use traits::sealed::Sealed;
 pub use traits::{ConstVariableScale, VariableScale};
 

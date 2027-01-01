@@ -641,9 +641,6 @@ impl<D> sealed::Sealed for DynamicDecimal<D, Growing>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
-  #[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
-  const IS_GROWING: bool = true;
-
   #[cfg(feature = "borsh")]
   #[inline]
   fn borsh_serialize_row<W: ::borsh::io::Write>(&self, writer: &mut W) -> ::borsh::io::Result<()> {

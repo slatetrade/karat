@@ -3,7 +3,7 @@
 use super::alloc::{borrow::Cow, format};
 use ::schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
-use crate::{DynamicDecimal, VariableScale, decimal::DynamicSealed};
+use crate::{DynamicDecimal, VariableScale, decimal::dynamic_longest_text};
 
 /// Pattern matching every signed [`DynamicDecimal`] / `GrowingDecimal` `Display` (`serde`) text,
 /// including plain fixed-point strings and lowercase scientific exponent notation.
@@ -19,9 +19,7 @@ where
   Self: VariableScale,
 {
   fn schema_name() -> Cow<'static, str> {
-    let prefix = if <Self as DynamicSealed>::IS_GROWING {
-      "GrowableDecimal"
-    } else if <Self as VariableScale>::SIGNED {
+    let prefix = if <Self as VariableScale>::SIGNED {
       "DynamicDecimal"
     } else {
       "UnsignedDynamicDecimal"
@@ -30,12 +28,6 @@ where
   }
 
   fn schema_id() -> Cow<'static, str> {
-    if <Self as DynamicSealed>::IS_GROWING {
-      return Cow::Owned(format!(
-        "karat::GrowableDecimal<{}>",
-        <Self as VariableScale>::DIGITS
-      ));
-    }
     let sign = if <Self as VariableScale>::SIGNED {
       "signed"
     } else {
@@ -48,7 +40,6 @@ where
   }
 
   fn json_schema(_: &mut SchemaGenerator) -> Schema {
-    let is_growing = <Self as DynamicSealed>::IS_GROWING;
     let signed = <Self as VariableScale>::SIGNED;
     let digits = <Self as VariableScale>::DIGITS;
     let pattern = if signed {
@@ -56,11 +47,7 @@ where
     } else {
       UNSIGNED_DYNAMIC_PATTERN
     };
-    let description = if is_growing {
-      format!(
-        "Signed growable decimal string with up to {digits} coefficient digits and a run-time i32 scale (plain or exponent notation)."
-      )
-    } else if signed {
+    let description = if signed {
       format!(
         "Signed decimal string with up to {digits} coefficient digits and a run-time i32 scale (plain or exponent notation)."
       )
@@ -69,16 +56,13 @@ where
         "Unsigned decimal string with up to {digits} coefficient digits and a run-time i32 scale (plain or exponent notation)."
       )
     };
-    let rust_type = if is_growing {
-      "karat::GrowableDecimal"
-    } else {
-      "karat::DynamicDecimal"
-    };
+    let max_length = dynamic_longest_text(digits) - u32::from(!signed);
     json_schema!({
       "type": "string",
       "description": description,
       "pattern": pattern,
-      "x-rust-type": rust_type,
+      "maxLength": max_length,
+      "x-rust-type": "karat::DynamicDecimal",
       "x-karat-digits": {
         "digits": digits,
         "signed": signed,

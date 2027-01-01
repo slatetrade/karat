@@ -19,10 +19,6 @@ pub(super) mod sealed {
   /// Seals [`VariableScale`](super::VariableScale) and
   /// [`ConstVariableScale`](super::ConstVariableScale) to validated dynamic decimal rows.
   pub trait Sealed: DynamicExp {
-    /// Whether this row uses dynamically growing heap storage (`Growing`).
-    #[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
-    const IS_GROWING: bool = false;
-
     /// Writes this dynamic decimal in Borsh wire format.
     #[cfg(feature = "borsh")]
     fn borsh_serialize_row<W: ::borsh::io::Write>(&self, writer: &mut W)

@@ -18,13 +18,10 @@ use typenum::{And, Diff, Max, Maximum, Sum};
   feature = "rand"
 ))]
 pub(crate) use dynamic::FixedRow;
-#[cfg(any(
-  feature = "borsh",
-  feature = "parity-scale-codec",
-  feature = "rand",
-  all(feature = "schemars", target_has_atomic = "ptr")
-))]
+#[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rand"))]
 pub(crate) use dynamic::Sealed as DynamicSealed;
+#[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
+pub(crate) use dynamic::longest_text as dynamic_longest_text;
 pub use dynamic::{
   ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
 };
