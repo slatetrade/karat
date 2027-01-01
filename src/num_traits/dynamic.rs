@@ -14,7 +14,7 @@ use core::ops::{Add, Mul, Neg, Rem, Sub};
 
 use ::num_traits::{CheckedAdd, CheckedMul, CheckedNeg, CheckedRem, CheckedSub, ConstOne, One};
 
-use crate::{ConstVariableScale, DynamicDecimal, VariableScale};
+use crate::{ConstVariableScale, DynamicDecimal, VariableScale, decimal::DynamicSealed};
 
 #[cfg_attr(docsrs, doc(cfg(feature = "num-traits")))]
 impl<D, R> One for DynamicDecimal<D, R>
@@ -25,6 +25,15 @@ where
   #[inline]
   fn one() -> Self {
     <Self as VariableScale>::one()
+  }
+
+  /// Tells whether the value is `1` at any scale.
+  #[inline]
+  fn is_one(&self) -> bool
+  where
+    Self: PartialEq,
+  {
+    <Self as DynamicSealed>::is_one_row(self)
   }
 }
 

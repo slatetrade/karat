@@ -626,19 +626,17 @@ macro_rules! impl_fixed_round {
       B: FillsRepr<[$limb; N]>,
       D: RowDigits<$repr, $inline>,
     {
-      /// Changes the scale to `scale` without rounding, padding or dropping only trailing zeros.
-      ///
-      /// # Errors
-      ///
-      /// Returns [`DynamicDecimalError::Inexact`] if lowering the scale would discard nonzero
-      /// digits, or [`DynamicDecimalError::OutOfRange`] if raising the scale would exceed `DIGITS`
-      /// coefficient digits.
+      /// The limbs of the coefficient at `scale`, with the errors of
+      /// [`rescale_exact`](Self::rescale_exact).
       #[inline]
-      pub $($c)* fn rescale_exact(&self, scale: i32) -> Result<Self, DynamicDecimalError> {
+      pub(super) $($c)* fn exact_limbs_at(
+        &self,
+        scale: i32,
+      ) -> Result<[$limb; N], DynamicDecimalError> {
         let limbs = row_op!(@as_limbs $kind, $repr, &self.coefficient);
-        let (out, out_scale) = if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
+        if const { core::mem::size_of::<[$limb; N]>() <= 16 } {
           let (neg, mag) = impl_fixed_round!(@load_small $limb, Self::SIGNED, limbs, B::U32);
-          let (neg, coeff, out_scale) = row_op!(
+          let (neg, coeff, _) = row_op!(
             @try [$($c)*],
             shift_u128(
               (neg, mag, self.scale),
@@ -649,17 +647,30 @@ macro_rules! impl_fixed_round {
               Self::MAX_SMALL,
             )
           );
-          (impl_fixed_round!(@pack_small $limb, neg, coeff), out_scale)
+          Ok(impl_fixed_round!(@pack_small $limb, neg, coeff))
         } else {
-          row_op!(
+          let (out, _) = row_op!(
             @try [$($c)*],
             impl_fixed_round!(
               @shift_wide $mod, Self::SIGNED, limbs, self.scale, scale as i64, None,
               Self::DIGITS, &Self::MAX_WIDE
             )
-          )
-        };
-        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, out), out_scale))
+          );
+          Ok(out)
+        }
+      }
+
+      /// Changes the scale to `scale` without rounding, padding or dropping only trailing zeros.
+      ///
+      /// # Errors
+      ///
+      /// Returns [`DynamicDecimalError::Inexact`] if lowering the scale would discard nonzero
+      /// digits, or [`DynamicDecimalError::OutOfRange`] if raising the scale would exceed `DIGITS`
+      /// coefficient digits.
+      #[inline]
+      pub $($c)* fn rescale_exact(&self, scale: i32) -> Result<Self, DynamicDecimalError> {
+        let limbs = row_op!(@try [$($c)*], self.exact_limbs_at(scale));
+        Ok(Self::from_valid_parts(row_op!(@from_limbs $kind, $repr, limbs), scale))
       }
 
       /// Changes the scale to `scale`, rounding once under `mode` when reducing scale.

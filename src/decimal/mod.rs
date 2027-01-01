@@ -10,10 +10,31 @@ use core::{
 
 use typenum::{And, Diff, Max, Maximum, Sum};
 
-#[cfg(feature = "postgres-types")]
+#[cfg(any(
+  feature = "borsh",
+  feature = "parity-scale-codec",
+  feature = "rkyv",
+  feature = "rand"
+))]
 pub(crate) use dynamic::FixedRow;
+#[cfg(any(
+  feature = "borsh",
+  feature = "num-traits",
+  feature = "parity-scale-codec",
+  feature = "rand"
+))]
+pub(crate) use dynamic::Sealed as DynamicSealed;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 pub(crate) use dynamic::is_growable;
+#[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
+pub(crate) use dynamic::longest_text;
+#[cfg(feature = "async-graphql")]
+pub(crate) use dynamic::reads_text;
+#[cfg(any(
+  feature = "pyo3",
+  all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) use dynamic::text_room;
 pub use dynamic::{
   ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
 };

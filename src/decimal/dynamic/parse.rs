@@ -204,6 +204,13 @@ pub(crate) const fn scan_pair(
   })
 }
 
+/// Tells whether `T::parse` reads `text`, without building the coefficient.
+#[cfg(feature = "async-graphql")]
+#[inline]
+pub(crate) fn reads_text<T: super::VariableScale>(text: &str) -> bool {
+  scan_pair(text.as_bytes(), T::DIGITS, T::SIGNED, UNRESTRICTED).is_ok()
+}
+
 /// Scans and parses a `u128`-backed dynamic decimal pair (`DIGITS <= 38`).
 #[inline]
 const fn read_pair_u128(

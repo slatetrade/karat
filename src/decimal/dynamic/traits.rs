@@ -10,6 +10,9 @@ use crate::{
 pub(super) mod sealed {
   use core::fmt::{self, Formatter};
 
+  #[cfg(any(feature = "std", feature = "alloc", feature = "rand"))]
+  use crate::layout::Token;
+
   /// Internal exponent-formatting hook implemented for every validated dynamic decimal row.
   pub trait DynamicExp {
     /// Formats `self` in scientific or engineering notation with `marker` (`b'e'` or `b'E'`).
@@ -22,12 +25,165 @@ pub(super) mod sealed {
     /// `true` for the dynamically growable storage `Growable`.
     #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
     const IS_GROWABLE: bool = false;
+
+    /// Tells whether the value is `1` at any scale, without building a `1`.
+    #[cfg(feature = "num-traits")]
+    #[inline]
+    fn is_one_row(&self) -> bool
+    where
+      Self: super::VariableScale,
+    {
+      self.to_integer::<u8>() == Ok(1)
+    }
+
+    /// Builds a value of `coefficient`, which has at most `DIGITS` digits: the `Token` vouches for
+    /// it. A growable row keeps the block.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    #[inline]
+    fn from_growable(
+      coefficient: crate::Growable,
+      scale: i32,
+      _: Token,
+    ) -> Result<Self, super::DynamicDecimalError>
+    where
+      Self: super::VariableScale,
+    {
+      Self::from_le_words(coefficient.live(), coefficient.is_negative(), scale)
+    }
+
+    /// Writes this dynamic decimal in Borsh wire format.
+    #[cfg(feature = "borsh")]
+    fn borsh_serialize_row<W: ::borsh::io::Write>(&self, writer: &mut W)
+    -> ::borsh::io::Result<()>;
+
+    /// Reads and validates a dynamic decimal in Borsh wire format.
+    #[cfg(feature = "borsh")]
+    fn borsh_deserialize_row<Rd: ::borsh::io::Read>(reader: &mut Rd) -> ::borsh::io::Result<Self>
+    where
+      Self: Sized;
+
+    /// Returns the constant SCALE wire length for fixed rows, or `None` for growable rows.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_fixed_size() -> Option<usize>;
+
+    /// Returns the exact SCALE encoded length in bytes.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_encoded_size(&self) -> usize;
+
+    /// Writes this dynamic decimal in SCALE wire format.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_encode_to<O: ::parity_scale_codec::Output + ?Sized>(&self, out: &mut O);
+
+    /// Lends the SCALE encoded bytes to `f`.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_using_encoded<T, F: FnOnce(&[u8]) -> T>(&self, f: F) -> T;
+
+    /// Reads, validates, accounts for heap memory, and builds a dynamic decimal from SCALE wire
+    /// bytes.
+    #[cfg(feature = "parity-scale-codec")]
+    fn scale_decode_row<I: ::parity_scale_codec::Input>(
+      input: &mut I,
+    ) -> Result<Self, ::parity_scale_codec::Error>
+    where
+      Self: Sized;
+
+    /// Aligns `low` and `high` to `max(low.scale(), high.scale())` and returns `(aligned_low,
+    /// aligned_high_inclusive, span_bits)` for unbiased uniform sampling.
+    #[cfg(feature = "rand")]
+    fn rand_bounds(
+      low: &Self,
+      high: &Self,
+      inclusive: bool,
+    ) -> Result<(Self, Self, u32), ::rand::distr::uniform::Error>
+    where
+      Self: Sized;
+
+    /// Draws one uniform sample from a precomputed inclusive `(low, high, span_bits)` range.
+    /// The three values come from one call of `rand_bounds`, which the `Token` vouches for.
+    #[cfg(feature = "rand")]
+    fn rand_sample<RngT: ::rand::Rng + ?Sized>(
+      low: &Self,
+      high: &Self,
+      span_bits: u32,
+      rng: &mut RngT,
+      token: Token,
+    ) -> Self;
+
+    /// Draws one uniform sample directly from `low..high` or `low..=high`.
+    #[cfg(feature = "rand")]
+    fn rand_sample_single<RngT: ::rand::Rng + ?Sized>(
+      low: &Self,
+      high: &Self,
+      inclusive: bool,
+      rng: &mut RngT,
+    ) -> Result<Self, ::rand::distr::uniform::Error>
+    where
+      Self: Sized;
   }
 
   /// Marks validated fixed-width [`DynamicDecimal`](crate::DynamicDecimal) rows (inline and heap,
   /// up to 308 digits), keeping dynamically growable storages out of fixed-buffer codecs.
-  #[cfg(feature = "postgres-types")]
-  pub trait FixedRow: Sealed {}
+  #[cfg(any(
+    feature = "borsh",
+    feature = "parity-scale-codec",
+    feature = "rkyv",
+    feature = "rand"
+  ))]
+  pub trait FixedRow: Sealed {
+    /// Exact byte width of the full-width little-endian coefficient (`<= 128`), which a signed row
+    /// writes in two's complement.
+    const COEFF_BYTES: usize;
+
+    /// Bytes of the heap block holding the coefficient, including reference counts, or `None` if
+    /// inline.
+    #[cfg(feature = "parity-scale-codec")]
+    const HEAP_BYTES: Option<usize>;
+
+    /// Type-level archive byte length (`COEFF_BYTES + 4`).
+    #[cfg(feature = "rkyv")]
+    type ArchiveLen: crate::archive::Pack<u8>;
+
+    /// Writes the full-width little-endian coefficient into `dst`
+    /// (`dst.len() == Self::COEFF_BYTES`).
+    fn write_coeff_le(&self, dst: &mut [u8]);
+
+    /// Writes the full-width coefficient at `scale` into `dst` (`dst.len() == Self::COEFF_BYTES`)
+    /// without allocating, with the errors of `rescale_exact`.
+    #[cfg(feature = "rand")]
+    fn write_coeff_le_at(
+      &self,
+      scale: i32,
+      dst: &mut [u8],
+    ) -> Result<(), super::DynamicDecimalError>;
+
+    /// Validates a full-width little-endian coefficient against `10^DIGITS - 1` without allocating.
+    #[cfg(any(feature = "borsh", feature = "parity-scale-codec", feature = "rkyv"))]
+    fn validate_coeff_le(bytes: &[u8]) -> Result<(), super::DynamicDecimalError>;
+
+    /// Builds `Self` from an already-validated `COEFF_BYTES` little-endian coefficient and `scale`.
+    fn from_validated_coeff_le(bytes: &[u8], scale: i32) -> Self
+    where
+      Self: Sized;
+
+    /// Compares two validated archive byte slices (`COEFF_BYTES + 4` bytes) by exact numeric value
+    /// without allocating.
+    #[cfg(feature = "rkyv")]
+    fn cmp_archive_fields(a: &[u8], b: &[u8]) -> core::cmp::Ordering;
+
+    /// Compares a validated archive byte slice against a native value by exact numeric value
+    /// without allocating.
+    #[cfg(feature = "rkyv")]
+    fn cmp_archive_value(a: &[u8], b: &Self) -> core::cmp::Ordering;
+
+    /// Hashes a validated archive byte slice identically to `Self::hash` without allocating.
+    #[cfg(feature = "rkyv")]
+    fn hash_archive_field<H: core::hash::Hasher>(bytes: &[u8], state: &mut H);
+
+    /// Formats a validated archive byte slice identically to `Display` or `Debug` without
+    /// allocating heap storage.
+    #[cfg(feature = "rkyv")]
+    fn fmt_archive_field(bytes: &[u8], debug: bool, f: &mut Formatter<'_>) -> fmt::Result;
+  }
 }
 
 /// A finite decimal number whose scale is carried at run time alongside a bounded integer

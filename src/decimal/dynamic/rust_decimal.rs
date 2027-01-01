@@ -1,7 +1,9 @@
 //! Exact coefficient-and-scale interchange with `rust_decimal::Decimal`.
 //!
 //! Both conversions borrow their input and preserve the signed unscaled coefficient and decimal
-//! scale without rounding, normalizing, or allocating temporary storage.
+//! scale without rounding, normalizing, or allocating temporary storage. Convert values through
+//! `TryFrom`, never raw bytes: the 16 bytes of a `rust_decimal::Decimal` read as a 16-byte
+//! [`DynamicDecimal`] are another number, without an error.
 //!
 //! `rust_decimal::Decimal` represents signed 96-bit magnitudes up to `2^96 - 1`
 //! (`79_228_162_514_264_337_593_543_950_335`, 29 decimal digits) at scales `0..=28`. Because its
