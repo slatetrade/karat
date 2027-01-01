@@ -16,9 +16,9 @@ use ::diesel::{
 use typenum::{IsLessOrEqual, LeEq, U15, U16, U18, U31, U32, U63, U64};
 
 use crate::{
-  BytesRepr, Decimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes, FixedHash, Int,
-  IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded,
-  RoundingPolicy, Scaled, Storage, Uint, UintRepr,
+  BytesRepr, Decimal, DynamicDecimal, FitsBits, FitsBytes, FixedBits, FixedByteSeq, FixedBytes,
+  FixedHash, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr,
+  Rounded, RoundingPolicy, Scaled, Storage, Uint, UintRepr, VariableScale,
   db::{
     CanonicalText, Coefficient, CoefficientValue, DbError, OrderedBytes, OrderedValue, TextValue,
     bytes::{read_bits, read_seq},
@@ -287,6 +287,7 @@ macro_rules! rounded_numbers {
 numbers! { HasNumeric, Numeric;
   [I, F, R] [Decimal<I, F, R>] [R: Storage, (I, F): Layout<R>];
   [I, F, R] [Scaled<Decimal<I, F, R>>] [R: Storage, (I, F): Layout<R>];
+  [D, R] [DynamicDecimal<D, R>] [DynamicDecimal<D, R>: VariableScale];
   [T] [Coefficient<T>] [T: CoefficientValue];
 }
 numbers! { SupportedBackend, BigInt; [T] [Coefficient<T>] [T: CoefficientValue]; }

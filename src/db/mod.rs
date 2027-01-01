@@ -59,7 +59,7 @@
 //! | Type | Writes | Reads |
 //! |---|---|---|
 //! | [`Decimal`](crate::Decimal), [`Scaled`](crate::Scaled) | `NUMERIC` | `NUMERIC` |
-//! | [`DynamicDecimal`](crate::DynamicDecimal) (`postgres-types`) | `NUMERIC` (scale `0..=16383`) | `NUMERIC` |
+//! | [`DynamicDecimal`](crate::DynamicDecimal), `GrowableDecimal` | `NUMERIC` (scale `0..=16383`, at most 131,072 integral digits) | `NUMERIC` |
 //! | [`Rounded`](crate::Rounded) | `NUMERIC` | `NUMERIC`, `REAL` and `DOUBLE PRECISION`, rounded once |
 //! | [`Uint`](crate::Uint) to 63 bits, [`Int`](crate::Int) to 64 | `NUMERIC`, `BIGINT`, `INTEGER` to 31 bits (signed 32), `SMALLINT` to 15 (signed 16) | the same four, a `NUMERIC` without a fraction |
 //! | wider integers | `NUMERIC` | the same four |
@@ -106,13 +106,16 @@
 //!   writes every fraction digit of its type, and a `Scaled` keeps its scale, to 16383, in a column
 //!   without one. A scale below the number of the value's own fraction digits is written as that
 //!   number, so 1.25 at the scale 0 reads back at the scale 2.
-//! - Through `postgres-types`, a fixed-width [`DynamicDecimal`](crate::DynamicDecimal) writes and
-//!   reads its exact `(coefficient, scale)` pair in `NUMERIC` (and `NUMERIC[]` / `Option`), with
-//!   scales in `0..=16383` (negative scales fail with [`DbError::Scale`] and scales above `16383`
-//!   with [`DbError::ScaleTooLarge`]). The client codec preserves trailing zeros verbatim, so an
-//!   unscaled `NUMERIC` column round-trips `12.3400` and `0.00` with identical parts; a column
-//!   declared with a scale, such as `NUMERIC(10, 2)`, still imposes that scale on the server when
-//!   written, rounding finer values without error and padding coarser ones on read.
+//! - Through `postgres-types`, `sqlx-postgres`, and `diesel-postgres`, both fixed-width
+//!   [`DynamicDecimal`](crate::DynamicDecimal) and `GrowableDecimal` write and read their exact
+//!   `(coefficient, scale)` pair in `NUMERIC` (and `NUMERIC[]` / `Option`). They write what a
+//!   `NUMERIC` holds, scales in `0..=16383` and at most 131,072 digits before the decimal point: a
+//!   negative scale fails with [`DbError::Scale`], one above `16383` with
+//!   [`DbError::ScaleTooLarge`], and more digits with [`DbError::OutOfRange`]. The client codec
+//!   preserves trailing zeros verbatim, so an unscaled `NUMERIC` column round-trips `12.3400` and
+//!   `0.00` with identical parts; a column declared with a scale, such as `NUMERIC(10, 2)`, still
+//!   imposes that scale on the server when written, rounding finer values without error and padding
+//!   coarser ones on read.
 //! - PostgreSQL rounds a value to the scale of the column when it is written, without an error:
 //!   1.005 becomes 1.01 in `NUMERIC(10, 2)`. Give the column the scale of the type.
 //! - A quotient, `avg` included, is rounded by the server and reads without an error where the type
@@ -132,6 +135,7 @@
 //! | Type | The column | Reads |
 //! |---|---|---|
 //! | [`Decimal`](crate::Decimal), [`Scaled`](crate::Scaled) of at most 65 digits, 30 of them after the point | `DECIMAL(Integral + Fraction, Fraction)` | `DECIMAL` |
+//! | [`DynamicDecimal`](crate::DynamicDecimal) of at most 65 digits, and `GrowableDecimal` (checked at run time) | `DECIMAL(M, D)` (`M <= 65`, `0 <= D <= 30`) | `DECIMAL` |
 //! | [`Rounded`](crate::Rounded) | the same | `DECIMAL`, `FLOAT` and `DOUBLE`, rounded once |
 //! | [`Uint`](crate::Uint) and [`Int`](crate::Int) to 64 bits | `TINYINT`, `SMALLINT`, `INT` or `BIGINT`, for a `Uint` with `UNSIGNED` | every integer type, and a `DECIMAL` without a fraction |
 //! | `Uint` to 215 bits, `Int` to 216 | `DECIMAL(65, 0)` | the same |
@@ -143,8 +147,14 @@
 //! | [`Coefficient`] | `BIGINT` | every integer type, and a `DECIMAL` without a scale |
 //!
 //! A decimal of more digits and an integer of more bits do not compile there: store them as
-//! `OrderedBytes` or as `CanonicalText`. On a `DECIMAL` column SQL compares, sorts and adds as the
-//! values do.
+//! `OrderedBytes` or as `CanonicalText`. For [`DynamicDecimal`](crate::DynamicDecimal), fixed
+//! storages above 65 digits do not compile; `GrowableDecimal` compiles and checks the 65-digit
+//! ceiling when it is written. Writing a negative scale fails with [`DbError::Scale`], and one
+//! above 30 with [`DbError::ScaleTooLarge`]. Reading takes every scale that the server sends, up to
+//! 38 from MariaDB, where the digits fit the type. These servers have no `DECIMAL` column without
+//! a scale: every value takes the scale of its column on read, and a finer value is rounded on
+//! write without an error, so write no value whose scale is above that of the column. On a
+//! `DECIMAL` column SQL compares, sorts and adds as the values do.
 //!
 //! - The server converts every value to the type of its column, in strict mode too. A decimal that
 //!   is written to an integer column is rounded to a whole number, and one that is written to a
@@ -182,10 +192,12 @@
 //! # SQLite
 //!
 //! SQLite has no decimal type: a column declared `DECIMAL` turns a text into a float or an integer.
-//! So a decimal has no form of its own there, and writing one does not compile. Choose
-//! [`OrderedBytes`] to compare and sort, [`CanonicalText`] to read by eye, and [`Coefficient`] to
-//! add in SQL. The crate `sqlx`, with the feature `sqlx-sqlite`, and the crate `diesel`, with the
-//! feature `diesel-sqlite`, write and read these types:
+//! So a decimal has no form of its own there, and writing one does not compile. For fixed decimals
+//! choose [`OrderedBytes`] to compare and sort, [`CanonicalText`] to read by eye, and
+//! [`Coefficient`] to add in SQL. For [`DynamicDecimal`](crate::DynamicDecimal) and
+//! `GrowableDecimal`, store the exact string returned by `to_string()` in a text column and read it
+//! back with `parse`. The crate `sqlx`, with the feature `sqlx-sqlite`, and the crate `diesel`,
+//! with the feature `diesel-sqlite`, write and read these types:
 //!
 //! | Type | Writes | Reads |
 //! |---|---|---|
@@ -475,6 +487,97 @@ mod sealed {
     feature = "sqlx-mysql"
   ))]
   impl FitsMysqlDecimal for typenum::B1 {}
+
+  /// Implemented for `(Digits, Repr)` pairs whose `DynamicDecimal<Digits, Repr>` fits MySQL's
+  /// `DECIMAL` column: fixed storages of at most 65 digits (compile-time bound) and `Growable`
+  /// (whose 65-digit limit is checked at run time).
+  #[cfg(any(
+    feature = "diesel-mariadb",
+    feature = "diesel-mysql",
+    feature = "sqlx-mysql"
+  ))]
+  #[diagnostic::on_unimplemented(
+    message = "MySQL's DECIMAL holds at most 65 digits",
+    label = "this fixed-width dynamic decimal has more than 65 digits"
+  )]
+  pub trait FitsMysqlDynamic {}
+
+  #[cfg(any(
+    feature = "diesel-mariadb",
+    feature = "diesel-mysql",
+    feature = "sqlx-mysql"
+  ))]
+  mod mysql_dynamic {
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    extern crate alloc;
+
+    #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+    use alloc::sync::Arc;
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    use alloc::{boxed::Box, rc::Rc};
+
+    #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+    use triomphe::Arc as TriompheArc;
+    use typenum::{IsLessOrEqual, LeEq, U65};
+
+    use super::{FitsMysqlDecimal, FitsMysqlDynamic};
+    use crate::{Int, Uint};
+
+    macro_rules! mysql_dynamic_natives {
+      ($($repr:ty),+ $(,)?) => {$(
+        impl<D> FitsMysqlDynamic for (D, $repr)
+        where
+          D: IsLessOrEqual<U65>,
+          LeEq<D, U65>: FitsMysqlDecimal,
+        {}
+      )+};
+    }
+
+    mysql_dynamic_natives!(i8, i16, i32, i64, i128, u8, u16, u32, u64, u128);
+
+    macro_rules! mysql_dynamic_arrays {
+      ($($int:ident: $limb:ty),+ $(,)?) => {$(
+        impl<D, B, const N: usize> FitsMysqlDynamic for (D, $int<B, [$limb; N]>)
+        where
+          D: IsLessOrEqual<U65>,
+          LeEq<D, U65>: FitsMysqlDecimal,
+        {}
+
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        impl<D, B, const N: usize> FitsMysqlDynamic for (D, $int<B, Box<[$limb; N]>>)
+        where
+          D: IsLessOrEqual<U65>,
+          LeEq<D, U65>: FitsMysqlDecimal,
+        {}
+
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        impl<D, B, const N: usize> FitsMysqlDynamic for (D, $int<B, Rc<[$limb; N]>>)
+        where
+          D: IsLessOrEqual<U65>,
+          LeEq<D, U65>: FitsMysqlDecimal,
+        {}
+
+        #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
+        impl<D, B, const N: usize> FitsMysqlDynamic for (D, $int<B, Arc<[$limb; N]>>)
+        where
+          D: IsLessOrEqual<U65>,
+          LeEq<D, U65>: FitsMysqlDecimal,
+        {}
+
+        #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+        impl<D, B, const N: usize> FitsMysqlDynamic for (D, $int<B, TriompheArc<[$limb; N]>>)
+        where
+          D: IsLessOrEqual<U65>,
+          LeEq<D, U65>: FitsMysqlDecimal,
+        {}
+      )+};
+    }
+
+    mysql_dynamic_arrays!(Int: u32, Uint: u32, Int: u64, Uint: u64);
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    impl<D> FitsMysqlDynamic for (D, crate::Growable) {}
+  }
 
   /// Implemented only for `B1`, the result of `Bits <= 215` for an unsigned integer and of
   /// `Bits <= 216` for a signed one, whose values have at most 65 digits.

@@ -30,7 +30,7 @@ const STACK_CELLS: usize = STACK_BITS.div_ceil(CELL_BITS) as usize;
 type Cell = [u16; 4];
 
 /// The most groups that a `NUMERIC` has before its point.
-const NUMERIC_GROUPS: usize = 32_768;
+pub(super) const NUMERIC_GROUPS: usize = 32_768;
 /// The bits of the largest integer in a `NUMERIC`, `10^131072 - 1`.
 const NUMERIC_BITS: u32 = 435_412;
 

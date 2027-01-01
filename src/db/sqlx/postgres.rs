@@ -15,13 +15,14 @@ use typenum::{IsLessOrEqual, LeEq, U18};
 
 use super::refuse_null;
 use crate::{
-  Decimal, FitsBits, FixedBits, FixedBytes, FixedHash, Float, Int, IntRepr, Layout, NonZeroInt,
-  NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded, RoundingPolicy, Saturating, Scaled,
-  Storage, Uint, UintRepr, Wrapping,
+  Decimal, DynamicDecimal, FitsBits, FixedBits, FixedBytes, FixedHash, Float, Int, IntRepr, Layout,
+  NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, Rounded, RoundingPolicy, Saturating,
+  Scaled, Storage, Uint, UintRepr, VariableScale, Wrapping,
   db::{
     CanonicalText, Coefficient, CoefficientValue, DbError, OrderedBytes,
     float::FitsReal,
     number::{FromNumber, Number},
+    pg_numeric::dynamic::with_dynamic_wire,
     pg_wire::{
       PgNumeric, binary_number, encode_decimal, encode_integer, encode_scaled, encode_signed,
     },
@@ -179,6 +180,7 @@ macro_rules! numbers {
 numbers! {
   [I, F, R] [Decimal<I, F, R>] [R: Storage, (I, F): Layout<R>]: NUMERIC, [NUMERIC];
   [I, F, R] [Scaled<Decimal<I, F, R>>] [R: Storage, (I, F): Layout<R>]: NUMERIC, [NUMERIC];
+  [D, R] [DynamicDecimal<D, R>] [DynamicDecimal<D, R>: VariableScale]: NUMERIC, [NUMERIC];
   [I, F, R, P] [Rounded<Decimal<I, F, R>, P>]
     [R: Storage, (I, F): Layout<R>, P: RoundingPolicy]: NUMERIC, ROUNDED;
   [I, F, R, P] [Rounded<Scaled<Decimal<I, F, R>>, P>]
@@ -233,6 +235,20 @@ where
   /// Writes the value with its scale. One above 16383 is [`DbError::ScaleTooLarge`].
   fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
     encode_scaled(self, |numeric| write_numeric(numeric, buf))?;
+    Ok(IsNull::No)
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "sqlx-postgres")))]
+impl<D, R> Encode<'_, Postgres> for DynamicDecimal<D, R>
+where
+  Self: VariableScale,
+{
+  /// Writes the value with its scale (`0..=16383`). A negative scale is [`DbError::Scale`], one
+  /// above 16383 is [`DbError::ScaleTooLarge`], and more than 131,072 integral digits is
+  /// [`DbError::OutOfRange`].
+  fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
+    with_dynamic_wire(self, |numeric| write_numeric(numeric, buf))?;
     Ok(IsNull::No)
   }
 }
