@@ -273,6 +273,14 @@ mod num_traits_tests {
     assert_eq!(parts_to_bigint(&one), (BigInt::from(1), 0));
     assert!(One::is_one(&one));
     assert!(!One::is_one(zero));
+    for (text, expected) in [
+      ("1.0", true),
+      ("1.1", false),
+      ("0.1", false),
+      ("1e1", false),
+    ] {
+      assert_eq!(One::is_one(&T::parse(text).unwrap()), expected, "{text}");
+    }
 
     let (ca, sa) = parts_to_bigint(a);
     let (cb, sb) = parts_to_bigint(b);

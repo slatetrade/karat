@@ -9,7 +9,7 @@ use karat::{
   aliases::{D18, D76},
   typenum::{U1, U2, U18, U76, U309, U4096},
 };
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
 
 const ALL_MODES: [RoundingMode; 8] = [
   RoundingMode::Up,
@@ -169,6 +169,98 @@ fn add_sub_neg_abs_sum_edges_and_fixed_parity() {
   let g_sum = G76::try_sum(inputs.iter().map(|s| G76::parse(s).unwrap())).unwrap();
   assert_eq!(g_sum.to_string(), f_sum.to_string());
   assert_eq!(g_sum.scale(), f_sum.scale());
+}
+
+/// Sums, differences and comparisons at two scales give what exact integers give, on both sides of
+/// sixteen words and of the budget.
+#[test]
+fn sums_and_comparisons_agree_with_exact_integers() {
+  macro_rules! check {
+    ($digits:ty) => {{
+      type G = DynamicDecimal<$digits, Growable>;
+      let build = |value: &BigInt, scale: i32| {
+        let words = value.magnitude().to_u64_digits();
+        G::from_le_words(&words, value.sign() == Sign::Minus, scale)
+      };
+      let limit = BigInt::from(10_u32).pow(G::DIGITS);
+      let exponents: &[u32] = if cfg!(miri) {
+        &[64, 1024]
+      } else {
+        &[64, 128, 960, 1024, 1025, 1088, 1152]
+      };
+      let gaps: &[u32] = if cfg!(miri) {
+        &[0, 19]
+      } else {
+        &[0, 1, 2, 19, 20, 38, 39, 300]
+      };
+      let mut values = vec![BigInt::from(0_u32), BigInt::from(1_u32), &limit - 1_u32];
+      for &exponent in exponents {
+        let power = BigInt::from(1_u32) << exponent;
+        values.extend(
+          [&power - 1_u32, power]
+            .into_iter()
+            .filter(|value| *value < limit),
+        );
+      }
+      let signed: Vec<BigInt> = values
+        .iter()
+        .flat_map(|value| [value.clone(), -value])
+        .collect();
+      for left in &signed {
+        for right in &signed {
+          for &gap in gaps {
+            let scale = 3 + gap as i32;
+            let (a, b) = (build(left, 3).unwrap(), build(right, scale).unwrap());
+            let exact = left * BigInt::from(10_u32).pow(gap);
+            assert_eq!(a.cmp(&b), exact.cmp(right), "{left} and {right}, {gap}");
+            assert_eq!(b.cmp(&a), right.cmp(&exact), "{right} and {left}, {gap}");
+            for (result, sum) in [
+              (a.try_add(&b), &exact + right),
+              (b.try_add(&a), &exact + right),
+              (a.try_sub(&b), &exact - right),
+              (b.try_sub(&a), right - &exact),
+            ] {
+              let expected = build(&sum, scale);
+              assert_eq!(expected.is_ok(), sum.magnitude() < limit.magnitude());
+              assert_eq!(
+                result.map(G::into_parts),
+                expected.map(G::into_parts),
+                "{left} and {right}, {gap}"
+              );
+            }
+            if let Ok(expected) = build(&(&exact + right), scale) {
+              let mut assigned = a.clone();
+              assigned += &b;
+              assert_eq!(
+                assigned.into_parts(),
+                expected.into_parts(),
+                "{left} += {right}, {gap}"
+              );
+            }
+          }
+        }
+      }
+    }};
+  }
+
+  check!(U309);
+  #[cfg(not(miri))]
+  check!(U4096);
+}
+
+/// The words that a sum lends to its next step can hold the longer sum of the step before.
+#[test]
+fn a_step_of_a_sum_reads_no_word_of_the_step_before() {
+  type G = DynamicDecimal<U4096, Growable>;
+
+  let power = BigInt::from(1_u32) << 600_u32;
+  let most = (&power - 1_u32).magnitude().to_u64_digits();
+  let sum = G::try_sum([
+    G::from_le_words(&most, false, 5).unwrap(),
+    G::from_le_words(&[1], false, 5).unwrap(),
+    G::from_le_words(&[3], false, 2).unwrap(),
+  ]);
+  assert_eq!(growable_to_bigint(&sum.unwrap()), (power + 3000_u32, 5));
 }
 
 #[test]

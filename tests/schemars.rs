@@ -18,6 +18,8 @@ use karat::{
 };
 use serde_json::json;
 
+#[path = "schemars/dynamic.rs"]
+mod dynamic;
 #[path = "schemars/floats.rs"]
 mod floats;
 
