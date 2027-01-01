@@ -92,15 +92,21 @@ primitive library.
 
 - Independent `std` and `alloc` tiers (no optional dependency feature enables either tier),
   `small-stack`, `maths`, `triomphe`, `portable-atomic`, `eip55`, and `bs58`.
-- Serialization, schemas, and wire codecs: `serde`, `borsh`, `rkyv` (`ArchivedValue`),
-  `parity-scale-codec`, `alloy-rlp`, `schemars`, `bytemuck`, `zerocopy`, `async-graphql`, and
-  `wasm`.
-- Numerics, sampling, and security: `num-traits`, `num-bigint`, `rand`, `arbitrary`, `proptest`,
-  `quickcheck` (covering `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`,
-  `FixedHash`, `Wrapping`, `Saturating`, `Decimal`, `Scaled`, `DynamicDecimal`, `GrowableDecimal`,
-  `Rounded`, `RoundingMode`, and `Float`), `subtle`, `zeroize` (including `karat::db` wrappers and
-  wiping internal scratch and `Growable` buffers), `ndarray`, `alloy-primitives`, `rust-decimal`,
-  and `bigdecimal`.
+- Serialization, schemas, and wire codecs: `serde`, `borsh` (fixed storages and canonical
+  variable-length `GrowableDecimal`), `rkyv` (`ArchivedValue`, including fixed-width
+  `DynamicDecimal`), `parity-scale-codec` (fixed storages with the bytes of Borsh and
+  `MaxEncodedLen`, `GrowableDecimal` with a compact length), `alloy-rlp`, `schemars` (including
+  `DynamicDecimal` and `GrowableDecimal`), `bytemuck`, `zerocopy`, `async-graphql`, and `wasm`.
+- Numerics, sampling, and security: `num-traits`, `num-bigint`, `rand` (including
+  `UniformDynamicDecimal` ranges for `DynamicDecimal` and `GrowableDecimal`), `arbitrary`,
+  `proptest`, `quickcheck` (covering `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`,
+  `FixedBytes`, `FixedHash`, `Wrapping`, `Saturating`, `Decimal`, `Scaled`, `DynamicDecimal`,
+  `GrowableDecimal`, `Rounded`, `RoundingMode`, and `Float`), `subtle`, `zeroize` (including
+  `karat::db` wrappers and wiping internal scratch and `Growable` buffers), `ndarray` (including
+  `DynamicDecimal` and `GrowableDecimal` `ScalarOperand`), `alloy-primitives`, `rust-decimal`, and
+  `bigdecimal`.
 - Databases and interop: `karat::db::{OrderedBytes, CanonicalText, Coefficient}`, `postgres-types`,
   `sqlx` (`sqlx-postgres`, `sqlx-mysql`, `sqlx-sqlite`, `sqlx-any`), `diesel` (`diesel-postgres`,
-  `diesel-mysql`, `diesel-mariadb`, `diesel-sqlite`), `defmt`, and `pyo3`.
+  `diesel-mysql`, `diesel-mariadb`, `diesel-sqlite`), `defmt` (including `DynamicDecimal`,
+  `GrowableDecimal`, and `DynamicDecimalError`), and `pyo3`. PostgreSQL, MySQL, MariaDB, `pyo3`,
+  `async-graphql`, and `wasm` take `DynamicDecimal` and `GrowableDecimal` too.
