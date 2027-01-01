@@ -1059,7 +1059,7 @@ dynamic_array_shapes!(
 /// let _ = -a;
 /// ```
 ///
-/// ```compile_fail,E0308
+/// ```compile_fail,E0277
 /// use karat::aliases::{D18, D38};
 ///
 /// let a = D18::parse("1").unwrap();

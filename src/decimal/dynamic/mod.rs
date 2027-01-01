@@ -12,6 +12,13 @@ pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
 pub(crate) use traits::sealed::FixedRow;
 pub use traits::{ConstVariableScale, VariableScale};
 
+/// Returns `true` when `T` uses the dynamically growing `Growing` storage.
+#[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
+#[inline]
+pub(crate) const fn is_growing<T: VariableScale>() -> bool {
+  T::IS_GROWING
+}
+
 use crate::layout::DigitCount;
 
 mod add;
@@ -334,9 +341,9 @@ mod words;
 ///   `"expected a decimal value as a string"`, and invalid strings report [`DynamicDecimalError`]
 ///   without echoing the rejected input.
 ///
-/// Of the optional features, `DynamicDecimal` has `serde`, `num-traits`, `postgres-types`,
-/// `zeroize`, `rust-decimal` and `bigdecimal`; every other one that names decimals takes the fixed
-/// decimals only.
+/// Of the optional features, `DynamicDecimal` has `serde`, `arbitrary`, `proptest`, `quickcheck`,
+/// `num-traits`, `postgres-types`, `zeroize`, `bytemuck`, `zerocopy`, `rust-decimal` and
+/// `bigdecimal`; every other one that names decimals takes the fixed decimals only.
 ///
 /// # Compile-time rejections
 ///
@@ -392,6 +399,10 @@ mod words;
 ///   digits: PhantomData,
 /// };
 /// ```
+#[cfg_attr(
+  feature = "zerocopy",
+  derive(zerocopy::Immutable, zerocopy::KnownLayout)
+)]
 #[repr(C)]
 pub struct DynamicDecimal<Digits = typenum::U38, Repr = <Digits as DigitCount>::Signed> {
   coefficient: Repr,

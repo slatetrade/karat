@@ -510,13 +510,22 @@ temporary buffer.
 ### Fuzzing & Property Testing
 
 The `arbitrary`, `proptest` (including `karat::proptest::{DecimalStrategy, DecimalValueTree,
-RoundedStrategy, RoundedValueTree, FixedBytesStrategy, FixedBytesValueTree, FixedHashStrategy,
-FixedHashValueTree, FloatStrategy, FloatValueTree}`), and `quickcheck` features share a
-magnitude-balanced generator (1/8 edge values including rounding ties `5 * 10^k` and `15 * 10^k`,
-uniform digit-length sampling, and decimal-truncation shrinking) for `Decimal`, `Rounded`, and
-`RoundingMode`, plus structured generators for `FixedBytes` and `FixedHash`. A `Float` is an edge
-value of its format one time in eight (zeros, subnormal numbers, one, `MAX`, infinity, NaN) and
-uniform bits otherwise, and shrinks toward zero, few significant bits and one.
+ScaledStrategy, ScaledValueTree, DynamicDecimalStrategy, DynamicDecimalValueTree, RoundedStrategy,
+RoundedValueTree, UintStrategy, UintValueTree, IntStrategy, IntValueTree, FixedBitsStrategy,
+FixedBitsValueTree, FixedBytesStrategy, FixedBytesValueTree, FixedHashStrategy,
+FixedHashValueTree, FloatStrategy, FloatValueTree}`), and `quickcheck` features share generators
+across `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowingDecimal`), `Rounded`,
+`RoundingMode`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`,
+`FixedHash`, `Wrapping<T>`, `Saturating<T>`, and `Float`. Decimals use a magnitude-balanced
+generator (1/8 edge values including rounding ties `5 * 10^k` and `15 * 10^k`, uniform digit-length
+sampling, and decimal-truncation shrinking; `GrowingDecimal` caps drawn digits at 100, or 1000 one
+time in eight, and `DynamicDecimal` draws bounded scales rather than `i32` extremes). Integers draw
+1/8 edge values (`0`, `1`, `MAX`, `MIN`, `-1`, `2^k`, `2^k ± 1` with limb-border exponents), 1/8
+word-patterned values above 64 bits, and uniform bit-length values otherwise, shrinking by
+`quickcheck` halving or `proptest` binary search. `FixedBits`, `FixedBytes`, and `FixedHash` share
+a structured boundary/uniform generator shrinking trailing bytes and bits toward zero, while a
+`Float` is an edge value of its format one time in eight and uniform bits otherwise, shrinking
+toward zero, few significant bits, and one.
 
 ---
 
@@ -530,9 +539,9 @@ uniform bits otherwise, and shrinks toward zero, few significant bits and one.
 | `serde` | No | `Serialize` and `Deserialize` via `serde_core` plus `karat::serde` helpers; turns on no tier or dependency features |
 | `triomphe` | No | Enables `triomphe::Arc<[L; N]>` read-only heap storage on targets with atomic pointers (no-op elsewhere) |
 | `portable-atomic` | No | `Atomic` of 65 to 128 bits, and of the widths that core lacks on a target, through `portable-atomic` |
-| `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal`, `Rounded`, `Float`, `RoundingMode`, `FixedBytes` and `FixedHash` (requires a `std` target) |
-| `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies for `Decimal`, `Rounded`, `Float`, `RoundingMode`, `FixedBytes` and `FixedHash` (uses `proptest/std`) |
-| `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal`, `Rounded`, `Float`, `RoundingMode`, `FixedBytes` and `FixedHash` |
+| `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowingDecimal`), `Rounded`, `Float`, `RoundingMode`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`, `FixedHash`, `Wrapping<T>` and `Saturating<T>` (requires a `std` target) |
+| `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies for `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowingDecimal`), `Rounded`, `Float`, `RoundingMode`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`, `FixedHash`, `Wrapping<T>` and `Saturating<T>` (uses `proptest/std`) |
+| `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowingDecimal`), `Rounded`, `Float`, `RoundingMode`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`, `FixedHash`, `Wrapping<T>` and `Saturating<T>` |
 | `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, and of `Float`, `f32` and `f64` these with their inverses and the hyperbolic functions, each rounded once from the exact result, in `no_std` without a dependency |
 | `num-traits` | No | The traits of `num-traits` 0.2 for the integers, their `Wrapping` and `Saturating` wrappers, the decimals (including `DynamicDecimal` exact ops and `One`), and the floats; turns on no tier |
 | `rand` | No | Uniform sampling with `rand` 0.10: over every value of an integer or a decimal and over ranges of them, without a bias, and of floats from 0 to 1 and over ranges; turns on no tier |
@@ -559,9 +568,9 @@ uniform bits otherwise, and shrinks toward zero, few significant bits and one.
 | `diesel-mysql` | No | `diesel`, and MySQL through it: decimals of at most 65 digits as `Numeric`, every integer type of the server, bytes, hashes, and the forms of `karat::db` (requires a `std` target) |
 | `diesel-mariadb` | No | The same for MariaDB, which has a backend of its own in `diesel` |
 | `diesel-sqlite` | No | `diesel`, and SQLite through it: integers to 64 bits, bytes, hashes, and decimals in the three forms of `karat::db`; links the library of SQLite (requires a `std` target) |
-| `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline, `Box`, and `Growing` storages, except the non-zero integers, and zeroing of the heap blocks that `karat` allocates for itself before it frees them |
+| `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline, `Box`, and `Growing` storages (and `karat::db` wrappers), except non-zero integers, `MontyParams`, and `RoundingMode`, plus zeroing of internal heap working space before freeing |
 | `bytemuck` | No | The traits of `bytemuck` 1 for the inline storages: slices of values as slices of bytes and back, without a copy; turns on no tier |
-| `zerocopy` | No | `IntoBytes`, `Immutable`, `KnownLayout` and `Unaligned` of `zerocopy` 0.8 for the inline storages: the bytes of a value, without the way back; turns on no tier |
+| `zerocopy` | No | `IntoBytes`, `Immutable`, `KnownLayout` and `Unaligned` of `zerocopy` 0.8 for inline storages (`Immutable` and `KnownLayout` only for `DynamicDecimal` and `Scaled`, which may have padding); turns on no tier |
 | `alloy-primitives` | No | Lossless `From` conversions both ways between `Uint`, `Int`, `FixedBits`, `FixedBytes`, `FixedHash` and the `alloy-primitives` 1 types of the same width, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `async-graphql` | No | GraphQL scalars of `async-graphql` 7, with names that do not collide, for the integers, decimals, bits, byte arrays and hashes in `Send + Sync` storages, on hosted targets |
 | `wasm` | No | Exact conversions through `traits::WasmValue` on `wasm32-unknown-unknown`. Integers use JavaScript bigints and prices use strings. The bindings link `alloc` without enabling a karat heap tier. |
@@ -571,8 +580,9 @@ uniform bits otherwise, and shrinks toward zero, few significant bits and one.
 `std` and `alloc` are independent tiers — neither enables the other, `small-stack` changes nothing
 without `std` or `alloc`, and no optional dependency feature enables `std` or `alloc`.
 
-Of the optional features, `DynamicDecimal` has `serde`, `num-traits`, `postgres-types`, `zeroize`,
-`rust-decimal` and `bigdecimal`; every other one that names decimals takes the fixed decimals only.
+Of the optional features, `DynamicDecimal` has `serde`, `arbitrary`, `proptest`, `quickcheck`,
+`num-traits`, `postgres-types`, `zeroize`, `bytemuck`, `zerocopy`, `rust-decimal` and `bigdecimal`;
+every other one that names decimals takes the fixed decimals only.
 
 The stack that the main operations take at each width, measured on CI on bare-metal targets and
 x86-64, is in the [Stack](https://docs.rs/karat/latest/karat/#stack) section of the crate docs.

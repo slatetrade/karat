@@ -5,9 +5,11 @@
 //! `# Safety` section of its trait, in their order, without those on enums. They stand on four
 //! facts:
 //!
-//! - **Layout.** Every type here but [`Scaled`] is `#[repr(transparent)]`: it has the size, the
-//!   alignment and the bytes of its one field that is no marker, and a marker is a `PhantomData`,
-//!   of size 0 and alignment 1.
+//! - **Layout.** Every type here but [`Scaled`] and [`DynamicDecimal`] is `#[repr(transparent)]`:
+//!   it has the size, the alignment and the bytes of its one field that is no marker, and a marker
+//!   is a `PhantomData`, of size 0 and alignment 1. A [`DynamicDecimal`] is `#[repr(C)]`: the
+//!   coefficient, then the scale, an `i32`, then a marker. Over `i32`, `u32` and `[u32; N]` it has
+//!   no padding, which `assert_unpadded` holds at compile time.
 //! - **Storage.** The bounds [`InlineUintRepr`], [`InlineIntRepr`], [`InlineBytesRepr`],
 //!   [`InlineStorage`] and [`FloatRepr`] hold for the integers and the arrays of limbs, and for no
 //!   heap storage. The relation of the width does not keep those out: 256 bits fill a
@@ -31,6 +33,9 @@
 //! - [`NonZeroUint`] and [`NonZeroInt`] are not `Zeroable`. Their bytes are written as they are
 //!   too, and read through `new`.
 //! - The bytes of a [`Scaled`] are not written: it has padding, and the compiler orders its fields.
+//! - Nor are those of a [`DynamicDecimal`] over any other storage. On most targets it has padding,
+//!   before the scale over 8 and 16 bits, and behind it over 64 and more, or over limbs of 64 bits.
+//!   It is `Zeroable` there, and has neither `NoUninit` nor `CheckedBitPattern`.
 //! - A [`FixedBytes`] or a [`FixedHash`] over words of more than one byte has `Zeroable` alone. Its
 //!   words are in the byte order of the target, so on a little-endian target its memory is not the
 //!   sequence of bytes that it stands for, and a cast in either direction would give another one
@@ -70,10 +75,11 @@ portable_atomic::cfg_has_atomic_cas! {
   use crate::{Atomic, AtomicValue};
 }
 use crate::{
-  BinaryFormat, Decimal, FillsBytes, FillsRepr, FitsBits, FitsBytes, FixedBits, FixedBytes,
-  FixedHash, Float, FloatLayout, FloatRepr, HalfEven, Ieee, InlineBytesRepr, InlineIntRepr,
-  InlineStorage, InlineUintRepr, Int, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
-  NonZeroUintRepr, Rounded, Saturating, Scaled, Uint, Wrapping, layout::Token,
+  BinaryFormat, Decimal, DynamicDecimal, FillsBytes, FillsRepr, FitsBits, FitsBytes, FixedBits,
+  FixedBytes, FixedHash, Float, FloatLayout, FloatRepr, HalfEven, Ieee, InlineBytesRepr,
+  InlineIntRepr, InlineStorage, InlineUintRepr, Int, Layout, NonZeroInt, NonZeroIntRepr,
+  NonZeroUint, NonZeroUintRepr, Rounded, Saturating, Scaled, Uint, VariableScale, Wrapping,
+  layout::Token,
 };
 
 #[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
@@ -391,6 +397,128 @@ where
     bits.within_layout::<(I, F), R>(Token::new())
   }
 }
+
+#[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+// SAFETY:
+// 1. `DynamicDecimal<D, R>` is inhabited: zero at the scale 0 is a value at every number of digits.
+// 2. All zero bytes are that value. `DynamicDecimal<D, R>` is `#[repr(C)]` over `R`, an `i32` and a
+//    marker. Of its storages, the integers in place alone are `Zeroable`, and one of zero bytes is
+//    zero, which is in every range. A byte of padding holds nothing.
+unsafe impl<D, R> Zeroable for DynamicDecimal<D, R>
+where
+  Self: VariableScale,
+  R: Zeroable,
+{
+}
+
+/// The memory of a [`DynamicDecimal`] over `i32`, `u32` or `[u32; N]` before its coefficient is
+/// checked: `CheckedBitPattern::Bits` of `bytemuck`.
+///
+/// The functions of `bytemuck::checked` cast bytes to it, check it, and return the decimal, so a
+/// program has no need to name it. It holds the coefficient and then the scale, as the decimal
+/// does.
+#[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct DynamicDecimalBits<R> {
+  coefficient: R,
+  scale: i32,
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+// SAFETY:
+// 1. `DynamicDecimalBits<R>` is inhabited, as `R` and `i32` are.
+// 2. All zero bytes are a value of it: they are one of `R`, which is `Pod`, and of an `i32`.
+unsafe impl<R> Zeroable for DynamicDecimalBits<R> where R: Pod {}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+// SAFETY:
+// 1. `DynamicDecimalBits<R>` is inhabited, as `R` and `i32` are.
+// 2. Every bit pattern is a value: it is `#[repr(C)]` over an `R` and an `i32`, which are `Pod`,
+//    and it asks nothing more of them.
+// 3. Both fields are `AnyBitPattern`, as every `Pod` type is.
+// 4. It holds no pointer and no cell: its fields are `Pod`.
+// 5. A shared reference to it only reads, as one to its fields does.
+unsafe impl<R> AnyBitPattern for DynamicDecimalBits<R> where R: Pod {}
+
+/// Whether a [`DynamicDecimal`] over `R` is a coefficient and a scale without a byte of padding.
+/// The digits are in its marker alone, so they do not matter here.
+const fn is_unpadded<R>() -> bool {
+  size_of::<DynamicDecimal<U0, R>>() == size_of::<R>() + size_of::<i32>()
+}
+
+/// Asserts it for the storages of `unpadded_decimals`, at every length that a run-time decimal has.
+/// An `Int` and a `Uint` are `#[repr(transparent)]` over the array of limbs that stands for them.
+macro_rules! assert_unpadded {
+  ($($limbs:literal)+) => {
+    const _: () = {
+      assert!(is_unpadded::<i32>());
+      assert!(is_unpadded::<u32>());
+      $(assert!(is_unpadded::<[u32; $limbs]>());)+
+    };
+  };
+}
+
+assert_unpadded!(
+  1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+);
+
+/// Implements the traits of a type that is written as it is and read with a check, for the run-time
+/// decimals over the storages that leave no padding.
+macro_rules! unpadded_decimals {
+  ($([$($generic:tt)*] $repr:ty $(, $bits:ident: $fills:path)?);+ $(;)?) => {$(
+    #[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+    // SAFETY:
+    // 1. It is inhabited: zero at the scale 0 is a value.
+    // 2. No byte is padding or uninitialized. The size of the storage is a multiple of that of an
+    //    `i32`, and its alignment is that of a `u32` or an `i32`, so in this `#[repr(C)]` struct
+    //    the scale follows the coefficient at once, and nothing follows the scale.
+    //    `assert_unpadded` compares the sizes. Both fields are `Pod`, so no byte within them is
+    //    uninitialized.
+    // 3. Its fields are `NoUninit`: the storage, `i32`, and `PhantomData<D>`, since `D` is
+    //    `'static`.
+    // 4. It is `#[repr(C)]`.
+    // 5. It holds no pointer and no cell: two of its fields are integers, and the marker holds
+    //    nothing.
+    // 6. A shared reference to it only reads, as one to its fields does.
+    unsafe impl<D, $($generic)*> NoUninit for DynamicDecimal<D, $repr>
+    where
+      Self: VariableScale,
+      D: 'static,
+      $($bits: $fills,)?
+    {
+    }
+
+    #[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+    // SAFETY:
+    // 1. It has the layout of its `Bits`: both are `#[repr(C)]` over the storage and an `i32`, and
+    //    the marker behind these has size 0 and alignment 1.
+    // 2. That representation is specified.
+    // 3. `is_valid_bit_pattern` returns `true` only for a coefficient in the range of the type, and
+    //    each of these with any scale is a value.
+    unsafe impl<D, $($generic)*> CheckedBitPattern for DynamicDecimal<D, $repr>
+    where
+      Self: VariableScale<Repr = $repr>,
+      $($bits: $fills,)?
+    {
+      type Bits = DynamicDecimalBits<$repr>;
+
+      /// Returns `true` if the coefficient of `bits` is in the range of the type, as `from_parts`
+      /// checks it. Every scale is valid.
+      #[inline]
+      fn is_valid_bit_pattern(bits: &Self::Bits) -> bool {
+        <Self as VariableScale>::from_parts(bits.coefficient, bits.scale).is_ok()
+      }
+    }
+  )+};
+}
+
+unpadded_decimals!(
+  [] i32;
+  [] u32;
+  [B, const N: usize] Int<B, [u32; N]>, B: FillsRepr<[u32; N]>;
+  [B, const N: usize] Uint<B, [u32; N]>, B: FillsRepr<[u32; N]>;
+);
 
 #[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
 // SAFETY:

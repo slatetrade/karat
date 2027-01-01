@@ -5,10 +5,10 @@ use ::zerocopy::{
   FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, TryFromBytes, Unaligned,
 };
 use karat::{
-  Decimal, Down, FixedBits, FixedBytesArray, Float, H160, H256, Int, NonZeroI7, NonZeroU256,
-  NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping, X87, b256, bf16, dec,
-  f6e2m3, f8e4m3, f80, i7, i256,
-  typenum::{U2, U8, U10, U12, U15, U20, U32, U64, U200, U256},
+  Decimal, Down, DynamicDecimal, FixedBits, FixedBytesArray, Float, H160, H256, Int, NonZeroI7,
+  NonZeroU256, NonZeroUint, Rounded, RoundingMode, Saturating, Scaled, Uint, Wrapping, X87, b256,
+  bf16, dec, f6e2m3, f8e4m3, f80, i7, i256,
+  typenum::{U2, U8, U9, U10, U12, U15, U18, U20, U28, U32, U64, U76, U96, U200, U256},
   u0, u7, u256,
 };
 
@@ -80,6 +80,18 @@ const _: () = {
   assert!(implements!(Price: KnownLayout));
   assert!(implements!(bf16: KnownLayout));
 
+  // `Scaled` and inline `DynamicDecimal` derive `Immutable` and `KnownLayout` (no `IntoBytes`).
+  assert!(implements!(Scaled<Price>: Immutable));
+  assert!(implements!(Scaled<Price>: KnownLayout));
+  assert!(implements!(DynamicDecimal<U9, i32>: Immutable));
+  assert!(implements!(DynamicDecimal<U9, i32>: KnownLayout));
+  assert!(implements!(DynamicDecimal<U18, i64>: Immutable));
+  assert!(implements!(DynamicDecimal<U18, i64>: KnownLayout));
+  assert!(implements!(DynamicDecimal<U28, Int<U96, [u32; 3]>>: Immutable));
+  assert!(implements!(DynamicDecimal<U28, Int<U96, [u32; 3]>>: KnownLayout));
+  assert!(implements!(DynamicDecimal<U76, Int<U256>>: Immutable));
+  assert!(implements!(DynamicDecimal<U76, Int<U256>>: KnownLayout));
+
   // Over a storage of bytes.
   assert!(implements!(u7: Unaligned));
   assert!(implements!(Uint<U256, [u8; 32]>: Unaligned));
@@ -115,8 +127,17 @@ const _: () = {
   // Limbs of eight bytes ask for an alignment.
   assert!(!implements!(u256: Unaligned));
   assert!(!implements!(bf16: Unaligned));
-  // A `Scaled` has padding.
+  // A `Scaled` or `DynamicDecimal` may have padding, so `IntoBytes` is not derived.
   assert!(!implements!(Scaled<Price>: IntoBytes));
+  assert!(!implements!(Scaled<Price>: Unaligned));
+  assert!(!implements!(Scaled<Price>: TryFromBytes));
+  assert!(!implements!(DynamicDecimal<U9, i32>: IntoBytes));
+  assert!(!implements!(DynamicDecimal<U18, i64>: IntoBytes));
+  assert!(!implements!(DynamicDecimal<U28, Int<U96, [u32; 3]>>: IntoBytes));
+  assert!(!implements!(DynamicDecimal<U9, i32>: Unaligned));
+  assert!(!implements!(DynamicDecimal<U9, i32>: TryFromBytes));
+  assert!(!implements!(DynamicDecimal<U9, i32>: FromZeros));
+  assert!(!implements!(DynamicDecimal<U9, i32>: FromBytes));
   // A pointer is not its bytes.
   assert!(!implements!(Uint<U256, Box<[u64; 4]>>: IntoBytes));
   // An enum without a fixed representation.

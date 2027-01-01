@@ -1,5 +1,9 @@
-//! `proptest` support: [`Arbitrary`] for [`Decimal`], [`Float`], [`RoundingMode`], [`FixedBytes`],
-//! and [`FixedHash`], together with their strategies and value trees.
+//! `proptest` support: [`Arbitrary`] for [`Decimal`], [`Scaled`](crate::Scaled),
+//! [`DynamicDecimal`](crate::DynamicDecimal) (including `GrowingDecimal`), [`Rounded`], [`Float`],
+//! [`RoundingMode`], [`Uint`](crate::Uint), [`Int`](crate::Int),
+//! [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt),
+//! [`FixedBits`](crate::FixedBits), [`FixedBytes`], [`FixedHash`], [`Wrapping`](crate::Wrapping),
+//! and [`Saturating`](crate::Saturating), together with their strategies and value trees.
 //!
 //! `any::<Decimal<I, F, R>>()` returns a [`DecimalStrategy`], which draws values from the runner's
 //! random number generator as the [crate documentation](crate#arbitrary-proptest-and-quickcheck)
@@ -7,17 +11,30 @@
 //! zero, then the magnitude of a negative value, then the value truncated toward zero to its first
 //! digit, its first two digits, and so on, and continues from the first candidate that fails.
 //! Shrinking stops at a failing value none of whose candidates fail, which is not necessarily the
-//! smallest failing value. `any::<RoundingMode>()` chooses a mode uniformly and shrinks toward
-//! [`Down`](RoundingMode::Down).
+//! smallest failing value. `Scaled` shrinks its inner decimal first and then its displayed scale
+//! toward zero; `DynamicDecimal` and `GrowingDecimal` draw digits and scales as the crate
+//! documentation describes and shrink toward zero at scale 0, positive magnitude, scale 0, and
+//! shorter prefixes with lowered scales. `any::<RoundingMode>()` chooses a mode uniformly and
+//! shrinks toward [`Down`](RoundingMode::Down).
+//!
+//! `any::<Uint<B, R>>()` and `any::<Int<B, R>>()` return [`UintStrategy`] and [`IntStrategy`],
+//! drawing edge values (1/8), word-patterned values above 64 bits (1/8), and uniform bit-length
+//! values otherwise. [`UintValueTree`] and [`IntValueTree`] shrink by binary search toward zero
+//! (by magnitude for `Int`, preserving sign, without overflowing at `MIN`, `MAX`, or one bit).
+//! [`NonZeroUint`](crate::NonZeroUint) and [`NonZeroInt`](crate::NonZeroInt) draw the same values
+//! with zero mapped to `1` (`-1` at one signed bit) and binary-search toward `1` (or `-1`), while
+//! [`Wrapping`](crate::Wrapping) and [`Saturating`](crate::Saturating) delegate to their inner
+//! type.
 //!
 //! `any::<Float<E, M, C, R>>()` returns a [`FloatStrategy`], whose [`FloatValueTree`] shrinks a
 //! failing float toward zero, and a number toward few significant bits and toward one, and does not
 //! try a value again that has passed.
 //!
-//! `any::<FixedBytes<B, R>>()` and `any::<FixedHash<B, R>>()` return [`FixedBytesStrategy`] and
-//! [`FixedHashStrategy`], drawing structured boundary values with probability 1/8 and uniform
-//! canonical bytes with probability 7/8. [`FixedBytesValueTree`] and [`FixedHashValueTree`] shrink
-//! failing values by clearing trailing non-zero bytes and bits toward zero.
+//! `any::<FixedBits<B, R>>()`, `any::<FixedBytes<B, R>>()`, and `any::<FixedHash<B, R>>()` return
+//! [`FixedBitsStrategy`], [`FixedBytesStrategy`], and [`FixedHashStrategy`], drawing structured
+//! boundary values with probability 1/8 and uniform canonical bits/bytes with probability 7/8.
+//! [`FixedBitsValueTree`], [`FixedBytesValueTree`], and [`FixedHashValueTree`] shrink failing
+//! values by clearing trailing non-zero bytes and bits toward zero.
 //!
 //! The feature enables the `std` feature of `proptest`.
 
@@ -36,6 +53,12 @@ use crate::{
   float::{self, sample::Search},
   layout::{Layout, Storage, Token},
   sample::{self, BytesMarker, Chain, DecimalMarker, MODES, Source, bytes_shrink_candidate},
+};
+
+mod integer;
+
+pub use integer::{
+  FixedBitsStrategy, FixedBitsValueTree, IntStrategy, IntValueTree, UintStrategy, UintValueTree,
 };
 
 /// The strategy of [`Decimal<I, F, R>`](Decimal), which `any::<Decimal<I, F, R>>()` returns.
@@ -70,10 +93,7 @@ where
   type Value = Decimal<I, F, R>;
 
   fn new_tree(&self, runner: &mut TestRunner) -> NewTree<Self> {
-    let mut source = Runner {
-      runner,
-      reason: None,
-    };
+    let mut source = Runner::new(runner);
     let coeff = sample::coefficient::<I, F, R>(&mut source);
     match source.reason {
       Some(reason) => Err(reason),
@@ -82,37 +102,48 @@ where
   }
 }
 
-/// A source that draws from a runner through integer range strategies, whose interface is stable
-/// across `proptest` 1.x, unlike the random number generator traits beneath them. It keeps the
-/// first reason that drawing reports, which the strategy returns instead of a tree.
-struct Runner<'a> {
+/// A source that draws from a runner through `proptest::num::u32::ANY`, whose interface is stable
+/// across `proptest` 1.x, unlike the random number generator traits beneath it. It keeps the first
+/// reason that drawing reports, which the strategy returns instead of a tree.
+pub(super) struct Runner<'a> {
   runner: &'a mut TestRunner,
-  reason: Option<Reason>,
+  pub(super) reason: Option<Reason>,
+}
+
+impl<'a> Runner<'a> {
+  /// Wraps `runner` as a [`Source`].
+  pub(super) fn new(runner: &'a mut TestRunner) -> Self {
+    Self {
+      runner,
+      reason: None,
+    }
+  }
 }
 
 impl Source for Runner<'_> {
   fn below(&mut self, n: u32) -> u32 {
-    match (0..n as usize).new_tree(self.runner) {
-      Ok(tree) => tree.current() as u32,
-      Err(reason) => {
-        if self.reason.is_none() {
-          self.reason = Some(reason);
+    // A word above `last` is in the incomplete last block of `n` words, and refusing it keeps the
+    // choice unbiased. The block refused is the last, not the first, as a runner whose seed is used
+    // up returns zeros for ever.
+    let last = u32::MAX - n.wrapping_neg() % n;
+    loop {
+      match ::proptest::num::u32::ANY.new_tree(self.runner) {
+        Ok(tree) => {
+          let word = tree.current();
+          if word <= last {
+            return word % n;
+          }
         }
-        0
+        Err(reason) => {
+          self.reason.get_or_insert(reason);
+          return 0;
+        }
       }
     }
   }
 
   fn below_wide(&mut self, n: u32) -> u32 {
-    match (0..n).new_tree(self.runner) {
-      Ok(tree) => tree.current(),
-      Err(reason) => {
-        if self.reason.is_none() {
-          self.reason = Some(reason);
-        }
-        0
-      }
-    }
+    self.below(n)
   }
 }
 
@@ -309,10 +340,7 @@ where
   type Value = FixedBytes<B, R>;
 
   fn new_tree(&self, runner: &mut TestRunner) -> NewTree<Self> {
-    let mut source = Runner {
-      runner,
-      reason: None,
-    };
+    let mut source = Runner::new(runner);
     let inline = sample::bytes::<B, R>(&mut source);
     match source.reason {
       Some(reason) => Err(reason),
@@ -703,10 +731,7 @@ where
   type Value = Float<E, M, C, R>;
 
   fn new_tree(&self, runner: &mut TestRunner) -> NewTree<Self> {
-    let mut source = Runner {
-      runner,
-      reason: None,
-    };
+    let mut source = Runner::new(runner);
     let value: Float<E, M, C, R> = float::sample::float(&mut source);
     match source.reason {
       Some(reason) => Err(reason),
@@ -800,6 +825,11 @@ where
     FloatStrategy { float: PhantomData }
   }
 }
+
+mod dynamic;
+pub use dynamic::{
+  DynamicDecimalStrategy, DynamicDecimalValueTree, ScaledStrategy, ScaledValueTree,
+};
 
 #[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
 mod tests;

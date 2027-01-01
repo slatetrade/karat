@@ -1,7 +1,8 @@
 //! The generators and shrinking chains of the decimals, `FixedBytes` and `FixedHash` that the
-//! `arbitrary`, `proptest` and `quickcheck` features share. Those of the floats are in
-//! `crate::float::sample`. The features differ only in where the random choices come from, a
-//! [`Source`].
+//! `arbitrary`, `proptest` and `quickcheck` features share. Those of the integers and `FixedBits`
+//! are in [`integer`], those of `Scaled` and the run-time decimals in [`dynamic`], and those of the
+//! floats in `crate::float::sample`. The features differ only in where the random choices come
+//! from, a [`Source`].
 //!
 //! A coefficient is an edge value with probability 1/8. Otherwise it is built digit by digit: its
 //! number of digits is uniform in `1..=D`, where `D = Integral + Fraction`, its first digit is
@@ -25,6 +26,8 @@ use crate::{
 };
 #[cfg(any(feature = "proptest", feature = "quickcheck"))]
 use crate::{Decimal, FixedBytes};
+
+pub(crate) mod integer;
 
 /// A source of random choices: the bytes of `arbitrary`, or the random number generator of
 /// `proptest` or `quickcheck`.
@@ -318,9 +321,9 @@ where
   bytes_generate::<R::Inline>(source, B::U32)
 }
 
-/// Structured boundary kinds for `FixedBytes` and `FixedHash`.
+/// Structured boundary kinds for `FixedBytes`, `FixedHash`, and `FixedBits`.
 #[derive(Clone, Copy)]
-enum BytesEdge {
+pub(super) enum BytesEdge {
   /// All zero bits (`ZERO`).
   Zero,
   /// All active bits set (`!ZERO`).
@@ -339,7 +342,7 @@ enum BytesEdge {
 }
 
 impl BytesEdge {
-  const ALL: [Self; 7] = [
+  pub(super) const ALL: [Self; 7] = [
     Self::Zero,
     Self::AllOnes,
     Self::SingleBit,
@@ -349,7 +352,7 @@ impl BytesEdge {
     Self::TrailingZeroBytes,
   ];
 
-  const fn applies(self, byte_len: usize) -> bool {
+  pub(super) const fn applies(self, byte_len: usize) -> bool {
     match self {
       Self::LeadingZeroBytes | Self::TrailingZeroBytes => byte_len >= 2,
       _ => true,
@@ -541,6 +544,8 @@ where
     Some(FixedBytes::wrap(R::from_inline(&candidate, Token::new())))
   }
 }
+
+pub(crate) mod dynamic;
 
 #[cfg(all(test, not(any(karat_test_integers, karat_test_storage))))]
 pub(crate) mod tests;

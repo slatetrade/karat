@@ -16,6 +16,11 @@
 //!   **not** implement [`Zeroize`] because all-zero bits violate their non-zero invariant.
 //! - Shared immutable heap storages (`Rc`, `Arc`, and `triomphe::Arc`) intentionally do **not**
 //!   implement [`Zeroize`] because other handles may read the shared allocation concurrently.
+//! - [`MontyParams`](crate::MontyParams) intentionally does **not** implement [`Zeroize`] because
+//!   a modulus of zero is no value of it ([`Monty`](crate::Monty) and
+//!   [`ConstMonty`](crate::ConstMonty) retain their modulus and zero their value).
+//! - [`RoundingMode`](crate::RoundingMode) intentionally does **not** implement [`Zeroize`]
+//!   because it holds no secret data.
 //!
 //! # Working space
 //!
@@ -35,6 +40,7 @@ use crate::{
   BytesReprMut, Decimal, DynamicDecimal, FixedBits, FixedBytes, FixedHash, Float, FloatLayout,
   FloatRepr, Int, IntReprMut, MutableStorage, Rounded, Saturating, Scaled, Uint, UintReprMut,
   Wrapping,
+  db::{CanonicalText, Coefficient, OrderedBytes},
   decimal::{RowDigits, dynamic_array_shapes, dynamic_rows},
   layout::{Layout, Token},
   width::FillsRepr,
@@ -153,6 +159,42 @@ where
 
 #[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
 impl<T> Zeroize for Saturating<T>
+where
+  T: Zeroize,
+{
+  /// Zeroes the wrapped value in place.
+  #[inline]
+  fn zeroize(&mut self) {
+    self.0.zeroize();
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
+impl<T> Zeroize for OrderedBytes<T>
+where
+  T: Zeroize,
+{
+  /// Zeroes the wrapped value in place.
+  #[inline]
+  fn zeroize(&mut self) {
+    self.0.zeroize();
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
+impl<T> Zeroize for CanonicalText<T>
+where
+  T: Zeroize,
+{
+  /// Zeroes the wrapped value in place.
+  #[inline]
+  fn zeroize(&mut self) {
+    self.0.zeroize();
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
+impl<T> Zeroize for Coefficient<T>
 where
   T: Zeroize,
 {
