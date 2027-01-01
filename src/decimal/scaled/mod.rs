@@ -195,6 +195,10 @@ mod tests;
 /// with its padding.
 #[derive(Debug)]
 #[cfg_attr(
+  feature = "zerocopy",
+  derive(zerocopy::Immutable, zerocopy::KnownLayout)
+)]
+#[cfg_attr(
   feature = "diesel",
   derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
   diesel(sql_type = ::diesel::sql_types::Numeric)
