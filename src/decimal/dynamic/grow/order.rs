@@ -27,17 +27,12 @@ use crate::{
 };
 
 /// Returns `true` iff the unsigned little-endian `u64` magnitude is divisible by 5
-/// (`2^64 ≡ 1 (mod 5)`).
+/// (`2^32 ≡ 1 (mod 5)`).
 #[inline]
 pub(crate) fn divisible_by_5_slice(words: &[u64]) -> bool {
-  let mut sum = 0_u64;
-  for &w in words {
-    sum += w % 5;
-    if sum >= 1_000_000_000 {
-      sum %= 5;
-    }
-  }
-  sum.is_multiple_of(5)
+  // A word holds the sum of the halves of `2^31` words.
+  let halves = words.iter().map(|&w| (w >> 32) + (w & 0xffff_ffff));
+  halves.sum::<u64>().is_multiple_of(5)
 }
 
 /// Counts decimal digits of a nonzero `u64` value (`1..=20`).
