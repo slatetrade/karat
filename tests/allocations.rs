@@ -67,6 +67,13 @@ thread_local! {
   /// The calls of `alloc_zeroed` on this thread, which `ALLOCATIONS` counts too.
   static ZEROED: Cell<usize> = const { Cell::new(0) };
 
+  /// The blocks that this thread allocated, less those that it freed. It may free a block of
+  /// another thread, so that there can be less than none.
+  static LIVE: Cell<isize> = const { Cell::new(0) };
+
+  /// The most that `LIVE` was since a check set it.
+  static PEAK: Cell<isize> = const { Cell::new(0) };
+
   /// Whether this thread is watched: it frees only blocks that it allocates meanwhile, and each of
   /// them is looked at before it is freed.
   static WATCHED: Cell<bool> = const { Cell::new(false) };
@@ -96,6 +103,15 @@ fn count(counter: &'static LocalKey<Cell<usize>>) {
   let _ = counter.try_with(|calls| calls.set(calls.get().wrapping_add(1)));
 }
 
+/// Adds `change` to the live blocks of this thread, in the way in which [`count`] adds one.
+fn change_live(change: isize) {
+  let _ = LIVE.try_with(|live| {
+    let blocks = live.get().wrapping_add(change);
+    live.set(blocks);
+    let _ = PEAK.try_with(|peak| peak.set(peak.get().max(blocks)));
+  });
+}
+
 // SAFETY: each method gives its arguments unchanged to the method of the same name of `System`, or
 // `alloc` to `alloc_zeroed`, which promises more, and returns what that returns. So what a caller
 // must guarantee to this allocator is what `System` requires, the blocks of this allocator are
@@ -104,6 +120,7 @@ fn count(counter: &'static LocalKey<Cell<usize>>) {
 unsafe impl GlobalAlloc for Counting {
   unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
     count(&ALLOCATIONS);
+    change_live(1);
     if WATCHED.try_with(Cell::get).unwrap_or(false) {
       // Every byte of a block that is looked at has a value.
       // SAFETY: the caller guarantees that `layout` has a size that is not zero.
@@ -116,6 +133,7 @@ unsafe impl GlobalAlloc for Counting {
   unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
     count(&ALLOCATIONS);
     count(&ZEROED);
+    change_live(1);
     // SAFETY: the caller guarantees that `layout` has a size that is not zero.
     unsafe { System.alloc_zeroed(layout) }
   }
@@ -136,6 +154,7 @@ unsafe impl GlobalAlloc for Counting {
 
   unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
     count(&FREES);
+    change_live(-1);
     if WATCHED.try_with(Cell::get).unwrap_or(false) {
       #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
       let check = layout.size() >= WATCH_MIN.try_with(Cell::get).unwrap_or(0);
@@ -190,6 +209,20 @@ macro_rules! allocates {
   ($allocations:expr, $frees:expr; $operation:expr) => {{
     let (result, counts) = counted(|| $operation);
     assert_eq!(counts, [$allocations, $frees], "{}", stringify!($operation));
+    result
+  }};
+}
+
+/// As `allocates!`, and asserts that the operation has `$alive` blocks at its peak, those of its
+/// result included.
+#[cfg(any(feature = "std", feature = "alloc"))]
+macro_rules! blocks {
+  ($allocations:expr, $frees:expr, $alive:expr; $operation:expr) => {{
+    let before = LIVE.get();
+    PEAK.set(before);
+    let result = allocates!($allocations, $frees; $operation);
+    let alive = PEAK.get().abs_diff(before);
+    assert_eq!(alive, $alive, "{}", stringify!($operation));
     result
   }};
 }
@@ -6340,6 +6373,17 @@ mod with_num_traits {
       let value = parse(&text);
       assert_eq!(allocates!(0, 0; One::is_one(&value)), expected, "{text}");
     }
+    // Up to `10^110` a power is its leading 256 bits and zeros below them.
+    for scale in [78, 97, 110] {
+      for (text, expected) in [
+        (format!("1.{}", "0".repeat(scale)), true),
+        (format!("1.{}1", "0".repeat(scale - 1)), false),
+        (format!("0.{}", "9".repeat(scale)), false),
+      ] {
+        let value = parse(&text);
+        assert_eq!(allocates!(0, 0; One::is_one(&value)), expected, "{text}");
+      }
+    }
     // A longer power is built to be compared with, and freed.
     let longest = parse(&format!("1.{}", "0".repeat(4000)));
     assert!(allocates!(1, 1; One::is_one(&longest)));
@@ -6818,7 +6862,7 @@ mod with_rand {
     assert!(drawn.is_ok());
 
     // An empty range is refused before a bound is converted, unless only the digits of more than
-    // sixteen words tell.
+    // thirty-six words tell.
     for (low, high, blocks) in [
       ("1".to_string(), "0e-4000".to_string(), 0),
       ("2".to_string(), format!("1.{}", "0".repeat(4000)), 0),
@@ -9015,9 +9059,15 @@ fn growable_decimals_at_two_scales_compare_in_place() {
     assert_eq!(allocates!(0, 0; b.cmp(&a)), order.reverse(), "{b} and {a}");
   }
 
-  // Two that nearly agree are compared at one scale: on the stack up to sixteen words, and in one
-  // block above that.
-  for (text, blocks) in [(short, 0), (one(308), 0), (long, 1)] {
+  // Two that nearly agree are compared at one scale: on the stack up to thirty-six words, and in
+  // one block above that.
+  for (text, blocks) in [
+    (short, 0),
+    (one(308), 0),
+    (one(693), 0),
+    (one(694), 1),
+    (long, 1),
+  ] {
     let (one, long) = (parse("1"), parse(&text));
     assert_eq!(allocates!(blocks, blocks; one.cmp(&long)), Equal);
     assert_eq!(allocates!(blocks, blocks; long.cmp(&one)), Equal);
@@ -9295,6 +9345,180 @@ fn computed_growable_zeros_keep_no_block() {
     let multiple = parse(&multiple);
     check(|| &multiple % &divisor);
   }
+}
+
+/// A quotient holds one block of working space beside its value, and none where its operands have
+/// at most 308 digits at one scale.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growable_quotients_hold_one_block_of_working_space() {
+  use core::num::NonZeroU32;
+
+  use karat::{
+    DynamicDecimalError, GrowableDecimal,
+    RoundingMode::{self, Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, Up, Up05},
+    traits::VariableScale,
+    typenum::{U20, U8192, U16384},
+  };
+
+  const MODES: [RoundingMode; 8] = [Up, Down, Ceiling, Floor, HalfUp, HalfDown, HalfEven, Up05];
+  const INEXACT: DynamicDecimalError = DynamicDecimalError::Inexact;
+  const NON_TERMINATING: DynamicDecimalError = DynamicDecimalError::NonTerminating;
+  const OUT_OF_RANGE: DynamicDecimalError = DynamicDecimalError::OutOfRange;
+
+  type Grown = GrowableDecimal<U8192>;
+  let parse = |text: &str| black_box(Grown::parse(text).expect("a decimal"));
+  let sevens = |digits| parse(&"7".repeat(digits));
+  let (one, three) = (parse("1"), parse("3"));
+  let five_digits = NonZeroU32::new(5).expect("not zero");
+
+  // The digits of a divisor and of a quotient, and the blocks of their working space. The dividend
+  // of 300 digits has 308 at the eighth place.
+  for (divisor, quotient, space) in [(1, 7, 0), (150, 150, 0), (400, 600, 1), (2500, 3500, 1)] {
+    let (divisor, quotient) = (sevens(divisor), sevens(quotient));
+    let exact = black_box(&divisor * &quotient);
+    let more = black_box(&exact + &one);
+
+    for mode in MODES {
+      for dividend in [&exact, &more] {
+        let rounded = blocks!(1 + space, space, 1 + space; dividend.div_round(&divisor, 8, mode));
+        assert!(rounded.is_ok());
+        let multiple = blocks!(1 + space, space, 1 + space; dividend.quantize(&divisor, mode));
+        assert!(multiple.is_ok());
+      }
+    }
+    let at = blocks!(1 + space, space, 1 + space; exact.div_exact_at(&divisor, 0));
+    assert_eq!(at.as_ref(), Ok(&quotient));
+    let at = blocks!(space, space, space; more.div_exact_at(&divisor, 0));
+    assert_eq!(at, Err(INEXACT));
+    let ratio = blocks!(1 + space, space, 1 + space; exact.div_exact(&divisor));
+    assert_eq!(ratio.as_ref(), Ok(&quotient));
+    let ratio = blocks!(space, space, space; more.div_exact(&divisor));
+    assert_eq!(ratio, Err(NON_TERMINATING));
+    // The order of the quotient takes the space first, to compare the operands at one length.
+    let digits = blocks!(
+      1 + 2 * space, 2 * space, 1 + space; more.div_significant(&divisor, five_digits, HalfEven)
+    );
+    assert!(digits.is_ok());
+
+    // A third is rounded to zero.
+    let triple = black_box(&exact * &three);
+    let zero = blocks!(space, space, space; exact.div_round(&triple, 0, HalfEven));
+    assert!(zero.expect("zero").is_zero());
+    let zero = blocks!(space, space, space; exact.quantize(&triple, HalfEven));
+    assert!(zero.expect("zero").is_zero());
+  }
+
+  /// Quotients that are refused, or below a tenth of a unit, and the blocks of their working space.
+  fn check_refusals<T: VariableScale>(space: usize) {
+    let parse = |text: &str| black_box(T::parse(text).expect("a decimal"));
+    let digits = T::DIGITS as usize;
+    let power = format!("1{}", "0".repeat(digits - 1));
+
+    // The bits of the operands tell first, so that the digits of a power of ten are not counted,
+    // which would build it. Then the digits tell, since nine has as many bits as ten. Then the bits
+    // of the quotient do, and then its leading ones: `1.01 * 10^DIGITS` has as many bits as
+    // `10^DIGITS`.
+    for (dividend, divisor, places, taken) in [
+      (power.as_str(), "1", digits, 0),
+      ("9", "1", digits + 1, 0),
+      ("1", "9", digits + 1, 0),
+      ("9", "1", digits, space),
+      ("101", "1", digits - 2, space),
+    ] {
+      let (dividend, step) = (parse(dividend), parse(&format!("{divisor}e-{places}")));
+      let (divisor, scale) = (parse(divisor), step.scale());
+      for refused in [
+        blocks!(taken, taken, taken; dividend.div_round(&divisor, scale, HalfEven)),
+        blocks!(taken, taken, taken; dividend.div_exact_at(&divisor, scale)),
+        blocks!(taken, taken, taken; dividend.quantize(&step, HalfEven)),
+      ] {
+        assert_eq!(
+          refused,
+          Err(OUT_OF_RANGE),
+          "{dividend} by {divisor} at {places}"
+        );
+      }
+    }
+    // `0.89 * 10^DIGITS` has as many bits as `10^DIGITS` too, and is not exact.
+    let (dividend, divisor, scale) = (parse("98"), parse("11"), T::DIGITS as i32 - 1);
+    let inexact = blocks!(space, space, space; dividend.div_exact_at(&divisor, scale));
+    assert_eq!(inexact, Err(INEXACT));
+    // A product with more bits than `10^DIGITS` is not computed, and one with as many is.
+    for (dividend, places, taken) in [("3", digits, space), ("101", digits - 2, 1 + space)] {
+      let (dividend, step) = (parse(dividend), parse(&format!("7e-{places}")));
+      let refused = blocks!(taken, taken, taken; dividend.quantize(&step, HalfEven));
+      assert_eq!(refused, Err(OUT_OF_RANGE));
+    }
+
+    // Below a tenth of a unit the bits tell too, then the digits: eight has as many bits as ten.
+    for (dividend, divisor, places) in [("1", &power, 1), ("8", &"7".repeat(digits), digits - 3)] {
+      let (dividend, step) = (parse(dividend), parse(&format!("{divisor}e-{places}")));
+      let (divisor, scale) = (parse(divisor), step.scale());
+      let inexact = blocks!(0, 0, 0; dividend.div_exact_at(&divisor, scale));
+      assert_eq!(inexact, Err(INEXACT));
+      for zero in [
+        blocks!(0, 0, 0; dividend.div_round(&divisor, scale, HalfEven)),
+        blocks!(0, 0, 0; dividend.quantize(&step, HalfEven)),
+      ] {
+        assert!(zero.expect("zero").is_zero());
+      }
+    }
+
+    // Of a terminating quotient the bits of its digits tell, and then the leading ones.
+    let (nines, binary) = (parse(&"9".repeat(digits)), parse("1024"));
+    let refused = blocks!(space, space, space; nines.div_exact(&binary));
+    assert_eq!(refused, Err(OUT_OF_RANGE));
+    let (above, five) = (
+      parse(&format!("505{}1", "0".repeat(digits - 4))),
+      parse("5"),
+    );
+    let refused = blocks!(1 + space, 1 + space, 1 + space; above.div_exact(&five));
+    assert_eq!(refused, Err(OUT_OF_RANGE));
+
+    let digits = NonZeroU32::new(T::DIGITS + 1).expect("not zero");
+    let refused = blocks!(0, 0, 0; above.div_significant(&five, digits, HalfEven));
+    assert_eq!(refused, Err(OUT_OF_RANGE));
+  }
+  check_refusals::<GrowableDecimal<U20>>(0);
+  check_refusals::<Grown>(1);
+
+  // A copy of a value takes its block alone.
+  blocks!(1, 0, 1; Grown::one());
+  for digits in [1, 1000, 6000] {
+    let value = sevens(digits);
+    let mut words = vec![0; value.magnitude_len()];
+    value
+      .copy_magnitude_to(&mut words)
+      .expect("room for its words");
+    blocks!(1, 0, 1; value.clone());
+    let negative = blocks!(1, 0, 1; value.try_neg()).expect("a decimal");
+    assert_eq!(blocks!(1, 0, 1; negative.abs()), value);
+    let read = blocks!(1, 0, 1; Grown::from_le_words(&words, false, 0));
+    assert_eq!(read.as_ref(), Ok(&value));
+    assert_eq!(
+      blocks!(0, 0, 0; value.coefficient_digits()) as usize,
+      digits
+    );
+    let (coefficient, scale) = value.into_parts();
+    assert!(blocks!(0, 0, 0; Grown::from_parts(coefficient, scale)).is_ok());
+  }
+
+  // Two values that nearly agree are compared at one scale.
+  for (zeros, space) in [(1, 0), (306, 0), (1000, 1), (6000, 1)] {
+    let near = parse(&format!("1.{}1", "0".repeat(zeros)));
+    assert!(blocks!(space, space, space; one.cmp(&near)).is_lt());
+  }
+
+  // `9 * 10^16383 + 1` has as many bits as `10^16384`, but its leading bits are below those of the
+  // power. Only where they agree is the power itself built, to be compared with.
+  type Long = GrowableDecimal<U16384>;
+  let parse = |text: &str| black_box(Long::parse(text).expect("a decimal"));
+  let six = parse(&format!("6{}", "0".repeat(16_383)));
+  let three = parse(&format!("3{}1", "0".repeat(16_382)));
+  assert!(blocks!(1, 0, 1; six.try_add(&three)).is_ok());
+  let power = parse(&format!("1{}", "0".repeat(5000)));
+  assert_eq!(blocks!(1, 1, 1; power.coefficient_digits()), 5001);
 }
 
 /// Above the 512-byte staging limit (`U4160` = 520 bytes and `U8192` = 1024 bytes), every
