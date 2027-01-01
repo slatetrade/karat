@@ -1,11 +1,11 @@
 //! Terminating exact decimal division (`div_exact` and `checked_div_exact`) for
 //! [`DynamicDecimal`].
 //!
-//! Reduces the unsigned ratio by `gcd(A, B)`, factors out twos and fives from the reduced
-//! denominator before checking scale or coefficient capacity, and refuses any remaining factor
-//! with [`DynamicDecimalError::NonTerminating`].
+//! Brings the unsigned ratio to lowest terms before checking scale or coefficient capacity. What
+//! the divisor has beside twos and fives has to divide the dividend, or the ratio is refused with
+//! [`DynamicDecimalError::NonTerminating`]. The twos and fives that both have cancel. Of those that
+//! stay in the divisor, the larger number is the number of decimal places to add.
 
-use core::cmp::Ordering;
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]
 use std::sync::Arc;
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -17,38 +17,85 @@ use typenum::U0;
 
 use super::{
   DynamicDecimal, DynamicDecimalError,
+  digits::{divisible_by_5_b32, divisible_by_5_b64},
   rows::{RowDigits, dynamic_array_shapes, dynamic_rows, row_op},
   storage::{
     finish_b32, finish_b64, finish_u128, load_small_u32, load_small_u64, pack_b32, pack_b64,
-    pack_u32_small, pack_u64_small, unit_u32, unit_u64,
+    pack_u32_small, pack_u64_small,
   },
 };
 use crate::{Int, Uint, int, layout::Layout, width::FillsRepr};
 
-/// `5^13`, the largest power of five fitting in `u32`.
-const FIVE_CHUNK_U32: u32 = 1_220_703_125;
+/// Strips `5^exponent` from `$mag` for each `$exponent` in turn, unless `$stripped` would pass
+/// `$most` or the power does not divide.
+///
+/// The product of the magnitude and the inverse of the power modulo `2^BITS` is the quotient if the
+/// power divides. If it does not, the product is above `MAX / power`: the power times a number up
+/// to there does not wrap, so it would be the magnitude.
+macro_rules! strip_powers_of_5 {
+  ($uint:ident, $mag:ident, $stripped:ident, $most:ident; $($exponent:literal)+) => {$(
+    if $most - $stripped >= $exponent {
+      const POWER: $uint = $uint::pow(5, $exponent);
+      const INVERSE: $uint = int::$uint::inv_ring_bits(POWER, $uint::BITS).unwrap();
+      const LARGEST: $uint = $uint::MAX / POWER;
+      let quotient = $mag.wrapping_mul(INVERSE);
+      if quotient <= LARGEST {
+        $mag = quotient;
+        $stripped += $exponent;
+      }
+    }
+  )+};
+}
 
-/// `5^27`, the largest power of five fitting in `u64`.
-const FIVE_CHUNK_U64: u64 = 7_450_580_596_923_828_125;
-
-/// Factors a nonzero reduced `u128` denominator into `2^i * 5^j`, or rejects any other factor.
+/// Strips up to `most` factors of five from a nonzero `u64`, which has at most 27.
+///
+/// Returns `(stripped_magnitude, stripped)`.
 #[inline]
-const fn factor_denominator_u128(b: u128) -> Result<(u32, u32), DynamicDecimalError> {
-  let i = b.trailing_zeros();
-  let mut cur = b >> i;
-  let mut j = 0_u32;
-  while cur.is_multiple_of(FIVE_CHUNK_U64 as u128) {
-    cur /= FIVE_CHUNK_U64 as u128;
-    j += 27;
+const fn strip_fives_u64(mut mag: u64, most: u32) -> (u64, u32) {
+  let mut stripped = 0;
+  if most != 0 && mag.is_multiple_of(5) {
+    strip_powers_of_5!(u64, mag, stripped, most; 16 8 4 2 1);
   }
-  while cur.is_multiple_of(5) {
-    cur /= 5;
-    j += 1;
+  (mag, stripped)
+}
+
+/// Strips up to `twos` factors of two and `fives` factors of five from a nonzero `u128`, which has
+/// at most 55 fives.
+///
+/// Returns `(stripped_magnitude, twos, fives)` with the numbers of factors stripped.
+const fn strip_2_5_u128(mut mag: u128, twos: u32, fives: u32) -> (u128, u32, u32) {
+  let own = mag.trailing_zeros();
+  let twos = if own < twos { own } else { twos };
+  mag >>= twos;
+  if mag <= u64::MAX as u128 {
+    let (mag, fives) = strip_fives_u64(mag as u64, fives);
+    return (mag as u128, twos, fives);
   }
-  if cur != 1 {
-    return Err(DynamicDecimalError::NonTerminating);
+  let mut stripped = 0;
+  if fives != 0 && mag.is_multiple_of(5) {
+    strip_powers_of_5!(u128, mag, stripped, fives; 32 16 8 4 2 1);
   }
-  Ok((i, j))
+  (mag, twos, stripped)
+}
+
+/// Brings the ratio `a / b` of nonzero `u128` magnitudes to lowest terms `quotient / (2^i * 5^j)`.
+///
+/// Returns `(quotient, i, j)`, or `None` if the reduced divisor has another prime factor.
+const fn reduce_u128(a: u128, b: u128) -> Option<(u128, u32, u32)> {
+  let (rest, twos, fives) = strip_2_5_u128(b, u32::MAX, u32::MAX);
+  let quotient = if rest == 1 {
+    a
+  } else if (a | rest) <= u64::MAX as u128 {
+    // One instruction, where the division of a `u128` is a library call.
+    (a as u64 / rest as u64) as u128
+  } else {
+    a / rest
+  };
+  if quotient * rest != a {
+    return None;
+  }
+  let (quotient, shared_twos, shared_fives) = strip_2_5_u128(quotient, twos, fives);
+  Some((quotient, twos - shared_twos, fives - shared_fives))
 }
 
 /// Multiplies a nonzero `u128` magnitude by `2^twos * 5^fives` (at most one exponent nonzero),
@@ -102,19 +149,15 @@ const fn div_exact_u128(
     }
     return Ok((false, 0, scale as i32));
   }
-  let g = int::u128::gcd(a_mag, b_mag);
-  let a_red = a_mag / g;
-  let b_red = b_mag / g;
-  let (i, j) = match factor_denominator_u128(b_red) {
-    Ok(pair) => pair,
-    Err(err) => return Err(err),
+  let Some((quotient, i, j)) = reduce_u128(a_mag, b_mag) else {
+    return Err(DynamicDecimalError::NonTerminating);
   };
   let l = if i >= j { i } else { j };
   let final_scale = a_scale as i64 - b_scale as i64 + l as i64;
   if final_scale < i32::MIN as i64 || final_scale > i32::MAX as i64 {
     return Err(DynamicDecimalError::ScaleOutOfRange);
   }
-  let coeff = match scale_2_5_u128(a_red, l - i, l - j, max_mag) {
+  let coeff = match scale_2_5_u128(quotient, l - i, l - j, max_mag) {
     Ok(v) => v,
     Err(err) => return Err(err),
   };
@@ -199,41 +242,6 @@ const fn checked_mul_limb_b32<const N: usize>(limbs: &[u32; N], factor: u32) -> 
     i += 1;
   }
   if carry != 0 { None } else { Some(out) }
-}
-
-/// Factors a nonzero reduced `u32` limb denominator into `2^i * 5^j`, or returns `NonTerminating`.
-#[inline]
-const fn factor_denominator_b32<const N: usize>(
-  b: &[u32; N],
-) -> Result<(u32, u32), DynamicDecimalError> {
-  let i = trailing_zeros_b32(b);
-  let mut cur = shr_b32(b, i);
-  let mut j = 0_u32;
-  loop {
-    let (q, r) = int::unsigned::b32::div_rem_limb(&cur, FIVE_CHUNK_U32);
-    if r == 0 {
-      cur = q;
-      j += 13;
-    } else {
-      break;
-    }
-  }
-  loop {
-    let (q, r) = int::unsigned::b32::div_rem_limb(&cur, 5);
-    if r == 0 {
-      cur = q;
-      j += 1;
-    } else {
-      break;
-    }
-  }
-  if !matches!(
-    int::unsigned::b32::cmp(&cur, &unit_u32::<N>()),
-    Ordering::Equal
-  ) {
-    return Err(DynamicDecimalError::NonTerminating);
-  }
-  Ok((i, j))
 }
 
 /// Multiplies a nonzero `u32` limb magnitude by `2^twos * 5^fives`, checking `max_mag`.
@@ -342,41 +350,6 @@ const fn checked_mul_limb_b64<const N: usize>(limbs: &[u64; N], factor: u64) -> 
   if carry != 0 { None } else { Some(out) }
 }
 
-/// Factors a nonzero reduced `u64` limb denominator into `2^i * 5^j`, or returns `NonTerminating`.
-#[inline]
-const fn factor_denominator_b64<const N: usize>(
-  b: &[u64; N],
-) -> Result<(u32, u32), DynamicDecimalError> {
-  let i = trailing_zeros_b64(b);
-  let mut cur = shr_b64(b, i);
-  let mut j = 0_u32;
-  loop {
-    let (q, r) = int::unsigned::b64::div_rem_limb(&cur, FIVE_CHUNK_U64);
-    if r == 0 {
-      cur = q;
-      j += 27;
-    } else {
-      break;
-    }
-  }
-  loop {
-    let (q, r) = int::unsigned::b64::div_rem_limb(&cur, 5);
-    if r == 0 {
-      cur = q;
-      j += 1;
-    } else {
-      break;
-    }
-  }
-  if !matches!(
-    int::unsigned::b64::cmp(&cur, &unit_u64::<N>()),
-    Ordering::Equal
-  ) {
-    return Err(DynamicDecimalError::NonTerminating);
-  }
-  Ok((i, j))
-}
-
 /// Multiplies a nonzero `u64` limb magnitude by `2^twos * 5^fives`, checking `max_mag`.
 #[inline]
 const fn scale_2_5_b64<const N: usize>(
@@ -405,20 +378,92 @@ const fn scale_2_5_b64<const N: usize>(
 
 macro_rules! impl_wide_exact_kernels {
   (
-    $limb:ident, $mod:ident, $factor_denominator:ident, $scale_2_5:ident,
-    $finish:ident, $pack:ident, $div_exact_limbs:ident, $div_exact:ident
+    $limb:ident, $mod:ident, $trailing_zeros:ident, $shr:ident, $divisible_by_5:ident,
+    $scale_2_5:ident, $finish:ident, $pack:ident, $strip_2_5:ident, $whole_quotient:ident,
+    $reduce:ident, $div_exact:ident
   ) => {
-    /// Divides `num` by nonzero `den` (exact quotient), taking `div_rem_limb` for 1-word divisors.
-    #[inline]
-    const fn $div_exact_limbs<const N: usize>(num: &[$limb; N], den: &[$limb; N]) -> [$limb; N] {
-      if int::unsigned::$mod::significant_limbs(den) == 1 {
-        if den[0] == 1 {
-          return *num;
-        }
-        int::unsigned::$mod::div_rem_limb(num, den[0]).0
-      } else {
-        int::unsigned::$mod::div_rem(num, den).0
+    /// Strips up to `twos` factors of two and `fives` factors of five from a nonzero limb
+    /// magnitude.
+    ///
+    /// Returns `(stripped_magnitude, twos, fives)` with the numbers of factors stripped.
+    const fn $strip_2_5<const N: usize>(
+      mag: &[$limb; N],
+      twos: u32,
+      fives: u32,
+    ) -> ([$limb; N], u32, u32) {
+      if let (low, true) = int::unsigned::$mod::low_u128(mag, 0) {
+        let (low, twos, fives) = strip_2_5_u128(low, twos, fives);
+        return (int::unsigned::$mod::from_u128(low), twos, fives);
       }
+      let own = $trailing_zeros(mag);
+      let twos = if own < twos { own } else { twos };
+      let mut mag = $shr(mag, twos);
+      let mut stripped = 0;
+      while stripped < fives && $divisible_by_5(&mag) {
+        // `5^27` is the largest power of five in a `u64`.
+        let left = fives - stripped;
+        let step = if left < 27 { left } else { 27 };
+        let (quotient, remainder) = int::unsigned::$mod::div_rem_chunk(&mag, 5_u64.pow(step));
+        if remainder != 0 {
+          // The magnitude and its remainder modulo `5^step` have the same fives, fewer than `step`.
+          let (_, last) = strip_fives_u64(remainder, step);
+          mag = int::unsigned::$mod::div_rem_chunk(&mag, 5_u64.pow(last)).0;
+          stripped += last;
+          break;
+        }
+        mag = quotient;
+        stripped += step;
+      }
+      (mag, twos, stripped)
+    }
+
+    /// Returns the quotient of `a` by the nonzero `b` if it is whole.
+    const fn $whole_quotient<const N: usize>(a: &[$limb; N], b: &[$limb; N]) -> Option<[$limb; N]> {
+      if int::unsigned::$mod::is_one(b) {
+        Some(*a)
+      } else {
+        int::unsigned::$mod::checked_div_exact_bits(a, b, $limb::BITS * N as u32)
+      }
+    }
+
+    /// Brings the ratio `a / b` of nonzero limb magnitudes to lowest terms
+    /// `quotient / (2^i * 5^j)`, in `u128` where that holds both.
+    ///
+    /// Returns `(quotient, i, j)`, or `None` if the reduced divisor has another prime factor.
+    const fn $reduce<const N: usize>(
+      a: &[$limb; N],
+      b: &[$limb; N],
+    ) -> Option<([$limb; N], u32, u32)> {
+      if let ((a, true), (b, true)) = (
+        int::unsigned::$mod::low_u128(a, 0),
+        int::unsigned::$mod::low_u128(b, 0),
+      ) {
+        return match reduce_u128(a, b) {
+          Some((quotient, i, j)) => Some((int::unsigned::$mod::from_u128(quotient), i, j)),
+          None => None,
+        };
+      }
+      let twos = $trailing_zeros(b);
+      let i = twos.saturating_sub($trailing_zeros(a));
+      let a = $shr(a, twos - i);
+      // `b` is `rest * 2^twos * 5^fives`. If `rest` divides `a`, the fives that stayed in it are in
+      // both, and that one division takes them all out, while stripping needs one for each `5^27`.
+      // So at first only about as many leave `b` as it has more than `a`. For decimals that is
+      // mostly about `i`, which is rounded up to whole `5^27`.
+      let most = (i / 27 + 1) * 27;
+      let (rest, _, mut fives) = $strip_2_5(b, u32::MAX, most);
+      let mut quotient = $whole_quotient(&a, &rest);
+      if quotient.is_none() && fives == most {
+        // `rest` can have more fives than `a`.
+        let (rest, _, more) = $strip_2_5(&rest, 0, u32::MAX);
+        quotient = $whole_quotient(&a, &rest);
+        fives += more;
+      }
+      let Some(quotient) = quotient else {
+        return None;
+      };
+      let (quotient, _, shared) = $strip_2_5(&quotient, 0, fives);
+      Some((quotient, i, fives - shared))
     }
 
     /// Exact terminating division for wide limb storages.
@@ -453,19 +498,15 @@ macro_rules! impl_wide_exact_kernels {
       } else {
         *b_limbs
       };
-      let g = int::unsigned::$mod::gcd(&a_mag, &b_mag);
-      let a_red = $div_exact_limbs(&a_mag, &g);
-      let b_red = $div_exact_limbs(&b_mag, &g);
-      let (i, j) = match $factor_denominator(&b_red) {
-        Ok(pair) => pair,
-        Err(err) => return Err(err),
+      let Some((quotient, i, j)) = $reduce(&a_mag, &b_mag) else {
+        return Err(DynamicDecimalError::NonTerminating);
       };
       let l = if i >= j { i } else { j };
       let final_scale = a_scale as i64 - b_scale as i64 + l as i64;
       if final_scale < i32::MIN as i64 || final_scale > i32::MAX as i64 {
         return Err(DynamicDecimalError::ScaleOutOfRange);
       }
-      let coeff = match $scale_2_5(a_red, l - i, l - j, max_mag) {
+      let coeff = match $scale_2_5(quotient, l - i, l - j, max_mag) {
         Ok(v) => v,
         Err(err) => return Err(err),
       };
@@ -480,21 +521,29 @@ macro_rules! impl_wide_exact_kernels {
 impl_wide_exact_kernels!(
   u32,
   b32,
-  factor_denominator_b32,
+  trailing_zeros_b32,
+  shr_b32,
+  divisible_by_5_b32,
   scale_2_5_b32,
   finish_b32,
   pack_b32,
-  div_exact_limbs_b32,
+  strip_2_5_b32,
+  whole_quotient_b32,
+  reduce_b32,
   div_exact_b32
 );
 impl_wide_exact_kernels!(
   u64,
   b64,
-  factor_denominator_b64,
+  trailing_zeros_b64,
+  shr_b64,
+  divisible_by_5_b64,
   scale_2_5_b64,
   finish_b64,
   pack_b64,
-  div_exact_limbs_b64,
+  strip_2_5_b64,
+  whole_quotient_b64,
+  reduce_b64,
   div_exact_b64
 );
 
@@ -510,7 +559,7 @@ macro_rules! impl_native_exact {
       /// # Errors
       ///
       /// Returns [`DynamicDecimalError::DivisionByZero`] if `rhs` is zero,
-      /// [`DynamicDecimalError::NonTerminating`] if the reduced ratio has a prime factor other
+      /// [`DynamicDecimalError::NonTerminating`] if the reduced divisor has a prime factor other
       /// than `2` or `5`, [`DynamicDecimalError::ScaleOutOfRange`] if the final scale leaves
       /// `i32`, or [`DynamicDecimalError::OutOfRange`] if the coefficient exceeds `DIGITS` digits.
       #[inline]
