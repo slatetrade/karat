@@ -20,9 +20,10 @@ use super::words::is_pow10;
 use super::{
   Growable,
   add::add_in_place,
+  rem::with_remainder,
   words::{
-    FAST_BITS, FAST_WORDS, bit_length, fits_decimal, mul_pow10_in_place, pow10_bits, scale_up,
-    scaled_bits, trimmed_len, wipe_stack,
+    FAST_BITS, FAST_WORDS, POW10_U64, bit_length, fits_decimal, mul_pow10_in_place, pow10_bits,
+    scale_up, scaled_bits, trimmed_len, wipe_stack,
   },
 };
 use crate::{
@@ -33,6 +34,7 @@ use crate::{
     traits::sealed,
   },
   int,
+  int::unsigned::b64,
   integer::DecimalInteger,
   layout::{Layout, Storage},
   width::Canonical,
@@ -82,6 +84,20 @@ pub(super) fn commit_staged<D>(
       dst.scale = owned.scale;
     }
   }
+}
+
+/// Returns the result of a stage as a value of its own.
+pub(super) fn from_stage<D>(
+  stage: impl FnOnce(&mut StagedWords) -> Result<StagedResult, DynamicDecimalError>,
+) -> Result<DynamicDecimal<D, Growable>, DynamicDecimalError>
+where
+  D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
+{
+  let mut words = [0; FAST_WORDS];
+  let staged = stage(&mut words)?;
+  let mut value = DynamicDecimal::<D, Growable>::zero();
+  commit_staged(&mut value, &mut words, staged);
+  Ok(value)
 }
 
 /// Validates and stages exact `lhs + rhs` (or `lhs - rhs` when `subtract` is `true`) without
@@ -207,7 +223,7 @@ where
 }
 
 /// Validates and stages exact `lhs % rhs` without mutating any operand.
-fn stage_rem<D>(
+pub(super) fn stage_rem<D>(
   lhs: &DynamicDecimal<D, Growable>,
   rhs: &DynamicDecimal<D, Growable>,
   words: &mut StagedWords,
@@ -218,38 +234,35 @@ where
   if rhs.is_zero() {
     return Err(DynamicDecimalError::DivisionByZero);
   }
-  let a = lhs.coefficient.live();
-  let b = rhs.coefficient.live();
-  let target = lhs.scale.max(rhs.scale);
-  if a.is_empty() {
+  let (negative, scale) = (lhs.coefficient.is_negative(), lhs.scale.max(rhs.scale));
+  let (a, b) = (lhs.coefficient.live(), rhs.coefficient.live());
+  // A divisor that is one word with its zeros, as a tick is, needs no working space.
+  if let &[word] = b
+    && let Some(gap) = lhs.scale.checked_sub(rhs.scale)
+    && let Some(power) = usize::try_from(gap).ok().and_then(|gap| POW10_U64.get(gap))
+    && let Some(divisor) = word.checked_mul(*power)
+    && let Some(num) = words.get_mut(..a.len())
+  {
+    num.copy_from_slice(a);
+    words[0] = b64::div_rem_chunk_assign(words, a.len(), divisor).1;
     return Ok(StagedResult::Words(StagedHead {
-      negative: false,
-      used: 0,
-      scale: target,
+      negative,
+      used: 1,
+      scale,
     }));
   }
-  if lhs.scale == rhs.scale && a.len() <= FAST_WORDS && b.len() == 1 {
-    let mut scratch = [0_u64; FAST_WORDS];
-    scratch[..a.len()].copy_from_slice(a);
-    let (_, rem) = int::unsigned::b64::div_rem_chunk_assign(&mut scratch, a.len(), b[0]);
-    wipe_stack(&mut scratch);
-    let (neg, used) = if rem == 0 {
-      (false, 0)
-    } else {
-      words[0] = rem;
-      (lhs.coefficient.is_negative(), 1)
+  with_remainder((a, lhs.scale), (b, rhs.scale), |rem| {
+    let Some(head) = words.get_mut(..rem.len()) else {
+      let coeff = Growable::from_words(negative, rem);
+      return StagedResult::Owned(StagedOwned { coeff, scale });
     };
-    return Ok(StagedResult::Words(StagedHead {
-      negative: neg,
-      used,
-      scale: target,
-    }));
-  }
-  let res = lhs.try_rem(rhs)?;
-  Ok(StagedResult::Owned(StagedOwned {
-    coeff: res.coefficient,
-    scale: res.scale,
-  }))
+    head.copy_from_slice(rem);
+    StagedResult::Words(StagedHead {
+      negative,
+      used: rem.len(),
+      scale,
+    })
+  })
 }
 
 macro_rules! impl_growable_binary {

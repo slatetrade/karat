@@ -6,99 +6,97 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
-  div::{divide, with_quotient},
+  div::{divide_in_place, with_division, with_quotient},
   mul::full_product,
-  order::count_digits,
-  words::{bit_length, fits_decimal, mul_pow10_assign, pow10_bits, room_u64, space, trim_slice},
+  ops::{from_stage, stage_rem},
+  words::{bit_length, fits_decimal, pow10_bits, scaled_bits, trim_slice, trimmed_len, with_space},
 };
 use crate::{
-  DynamicDecimal, DynamicDecimalError, RoundingMode, int::work::WorkBuf, width::Canonical,
+  DynamicDecimal, DynamicDecimalError, RoundingMode, int::unsigned::b64, width::Canonical,
 };
 
-/// Computes `(x * y) % m` for trimmed unsigned magnitudes with nonzero `m` (`x, y < m`).
-fn mod_mul(x: &[u64], y: &[u64], m: &[u64]) -> Result<(WorkBuf<u64>, usize), DynamicDecimalError> {
-  if x.is_empty() || y.is_empty() {
-    return Ok((WorkBuf::default(), 0));
+/// Shifts a remainder back by the bits by which its division has shifted it, and trims it.
+fn shift_back(rem: &mut [u64], shift: u32) -> &[u64] {
+  if shift > 0 {
+    b64::shr_assign(rem, shift);
   }
-  let (prod, prod_used) = full_product(x, y)?;
-  let (_, _, r, r_used) = divide(&prod[..prod_used], m)?;
-  Ok((r, r_used))
+  trim_slice(rem)
 }
 
-/// Computes the exact unsigned remainder magnitude of `a @ a_scale % b @ b_scale` at
-/// `max(a_scale, b_scale)` for trimmed `a` and nonzero trimmed `b`.
-pub(crate) fn rem_scaled(
-  a: &[u64],
-  a_scale: i32,
-  b: &[u64],
-  b_scale: i32,
-) -> Result<(WorkBuf<u64>, usize, i32), DynamicDecimalError> {
-  let a = trim_slice(a);
-  let b = trim_slice(b);
-  debug_assert!(!b.is_empty());
-
-  let target_scale = a_scale.max(b_scale);
-  if a.is_empty() {
-    return Ok((WorkBuf::default(), 0, target_scale));
+/// Puts the remainder of `x * y` by `den`, or of ten times that, into `num[..den.len()]`.
+///
+/// `x` and `y` are as long as `den`, whose top bit is set or which is one word. `num` has at least
+/// two words more than the product.
+fn reduce_product(num: &mut [u64], x: &[u64], y: &[u64], ten: bool, den: &mut [u64]) {
+  let len = 2 * den.len();
+  let (product, above) = num.split_at_mut(len);
+  b64::multiply_basecase(product, x, y);
+  above[0] = if ten {
+    b64::scale_assign(product, 10)
+  } else {
+    0
+  };
+  above[1] = 0;
+  let used = trimmed_len(&num[..=len]);
+  if used > 0 {
+    divide_in_place(&mut num[..len + 2], used, den);
   }
+}
 
+/// Calls `f` with the magnitude of the remainder of `a` by `b` at the finer of their scales, for
+/// trimmed magnitudes, of which `b` is not zero. `f` runs while working space is taken, so it asks
+/// for none itself.
+pub(super) fn with_remainder<T>(
+  (a, a_scale): (&[u64], i32),
+  (b, b_scale): (&[u64], i32),
+  f: impl FnOnce(&[u64]) -> T,
+) -> Result<T, DynamicDecimalError> {
+  let gap = a_scale.abs_diff(b_scale);
   if a_scale >= b_scale {
-    let gap = (i64::from(a_scale) - i64::from(b_scale)) as u64;
-    if gap == 0 {
-      let (_, _, r, r_used) = divide(a, b)?;
-      return Ok((r, r_used, target_scale));
+    // With more bits than `a`, the scaled divisor leaves `a` itself, which can be zero.
+    if scaled_bits(b, gap) - 1 > bit_length(a) {
+      return Ok(f(a));
     }
-    let la = count_digits(a)?;
-    let lb = count_digits(b)?;
-    if u64::from(lb) + gap > u64::from(la) {
-      // `b * 10^gap >= 10^(lb - 1 + gap) >= 10^la > a`, so `a % (b * 10^gap) == a`.
-      let mut copy = space(a.len())?;
-      copy.copy_from_slice(a);
-      return Ok((copy, a.len(), target_scale));
-    }
-    let cap = room_u64(u64::from(lb) + gap)?.max(b.len());
-    let mut den = space(cap)?;
-    den[..b.len()].copy_from_slice(b);
-    let mut den_used = b.len();
-    mul_pow10_assign(&mut den, &mut den_used, gap as u32)?;
-    let (_, _, r, r_used) = divide(a, &den[..den_used])?;
-    return Ok((r, r_used, target_scale));
+    return with_division((a, 0), (b, gap), |rem, _, _, shift| {
+      Ok(f(shift_back(rem, shift)))
+    });
   }
-
-  // `a_scale < b_scale`: compute `(a * 10^(b_scale - a_scale)) % b` modulo `b` alone so memory
-  // depends on the divisor rather than the digit budget.
-  if b.len() == 1 && b[0] == 1 {
-    return Ok((WorkBuf::default(), 0, target_scale));
+  if a.is_empty() || *b == [1] {
+    return Ok(f(&[]));
   }
-  let gap = (i64::from(b_scale) - i64::from(a_scale)) as u64;
-
-  let (_, _, mut ans, mut ans_used) = divide(a, b)?;
-  if ans_used == 0 {
-    return Ok((WorkBuf::default(), 0, target_scale));
+  // Either `a` gets its zeros, or `10^gap` is taken modulo `b`, whichever needs fewer words, give
+  // or take two. The gap can be `2^32 - 1`.
+  let (n, m) = (a.len(), b.len());
+  let room = n.max(2 * m + 1) + 1;
+  let scaled = scaled_bits(a, gap).div_ceil(64).max(m as u64) + m as u64 + 2;
+  if scaled <= (room + 3 * m) as u64 {
+    return with_division((a, gap), (b, 0), |rem, _, _, shift| {
+      Ok(f(shift_back(rem, shift)))
+    });
   }
-  let ten = [10_u64];
-  let (_, _, mut base, mut base_used) = divide(&ten, b)?;
-  if base_used == 0 {
-    return Ok((WorkBuf::default(), 0, target_scale));
-  }
-  let mut exp = gap as u32;
-  loop {
-    if (exp & 1) != 0 {
-      (ans, ans_used) = mod_mul(&ans[..ans_used], &base[..base_used], b)?;
-      if ans_used == 0 {
-        return Ok((WorkBuf::default(), 0, target_scale));
+  with_space(room + 3 * m, |words| {
+    let (num, rest) = words.split_at_mut(room);
+    let (den, rest) = rest.split_at_mut(m);
+    let (start, power) = rest.split_at_mut(m);
+    num[..n].copy_from_slice(a);
+    den.copy_from_slice(b);
+    // From here on `den` is `b` shifted to the left, and so is the remainder of `a` by it. The
+    // power is taken modulo the shifted `den` too, so that the last product has the shift once.
+    let shift = divide_in_place(num, n, den);
+    start.copy_from_slice(&num[..m]);
+    power[0] = 10;
+    for bit in (0..gap.ilog2()).rev() {
+      // `num` starts with the last remainder, of `a` or of a power. If that is zero, so is the
+      // result.
+      if trimmed_len(&num[..m]) == 0 {
+        return Ok(f(&[]));
       }
+      reduce_product(num, power, power, (gap >> bit) & 1 != 0, den);
+      power.copy_from_slice(&num[..m]);
     }
-    exp >>= 1;
-    if exp == 0 {
-      break;
-    }
-    (base, base_used) = mod_mul(&base[..base_used], &base[..base_used], b)?;
-    if base_used == 0 {
-      return Ok((WorkBuf::default(), 0, target_scale));
-    }
-  }
-  Ok((ans, ans_used, target_scale))
+    reduce_product(num, start, power, false, den);
+    Ok(f(shift_back(&mut num[..m], shift)))
+  })
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
@@ -113,19 +111,7 @@ where
   ///
   /// Returns [`DynamicDecimalError::DivisionByZero`] if `rhs` is zero.
   pub fn try_rem(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-    if rhs.is_zero() {
-      return Err(DynamicDecimalError::DivisionByZero);
-    }
-    let (r, r_used, scale) = rem_scaled(
-      self.coefficient.live(),
-      self.scale,
-      rhs.coefficient.live(),
-      rhs.scale,
-    )?;
-    Ok(Self::from_valid_parts(
-      Growable::from_parts_raw(self.coefficient.is_negative(), r_used, r),
-      scale,
-    ))
+    from_stage(|words| stage_rem(self, rhs, words))
   }
 
   /// Returns `Some(self % rhs)` or `None` if `rhs` is zero.
@@ -178,20 +164,9 @@ where
   /// Returns `true` if `step > 0` and `self` is an exact integer multiple of `step`.
   #[must_use]
   pub fn is_multiple_of(&self, step: &Self) -> bool {
-    if step.is_zero() || step.is_negative() {
-      return false;
-    }
-    if self.is_zero() {
-      return true;
-    }
-    match rem_scaled(
-      self.coefficient.live(),
-      self.scale,
-      step.coefficient.live(),
-      step.scale,
-    ) {
-      Ok((_, r_used, _)) => r_used == 0,
-      Err(_) => false,
-    }
+    let (a, b) = (self.coefficient.live(), step.coefficient.live());
+    step.is_positive()
+      && with_remainder((a, self.scale), (b, step.scale), |rem| rem.is_empty())
+        .expect("aligned remainder fits allocation")
   }
 }

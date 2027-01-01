@@ -10,174 +10,13 @@ use super::{
   add::add_in_place,
   order::{count_digits, digit_bounds, divisible_by_5_slice},
   words::{
-    cmp_mag, cmp_pow10_in_place, fits_decimal, mul_pow10_in_place, scaled_bits, space, trim_slice,
-    trimmed_len, with_space, words_for,
+    cmp_mag, cmp_pow10_in_place, fits_decimal, mul_pow10_in_place, scaled_bits, trim_slice,
+    with_space, words_for,
   },
 };
 use crate::{
-  DynamicDecimal, DynamicDecimalError, RoundingMode,
-  int::{self, unsigned::b64, work::WorkBuf},
-  rounding,
-  width::Canonical,
+  DynamicDecimal, DynamicDecimalError, RoundingMode, int::unsigned::b64, rounding, width::Canonical,
 };
-
-/// Normalizes `(u, v)` (`u.len() >= v.len() >= 2`) by shifting both left by `shift` bits
-/// (`shift = v.last().leading_zeros()`), placing the numerator carry in `un[u.len()]`.
-fn normalize_pair(
-  u: &[u64],
-  v: &[u64],
-  shift: u32,
-) -> Result<(WorkBuf<u64>, WorkBuf<u64>), DynamicDecimalError> {
-  let n = u.len();
-  let m = v.len();
-  let un_len = n.checked_add(1).ok_or(DynamicDecimalError::OutOfRange)?;
-  let mut un = space(un_len)?;
-  un[..n].copy_from_slice(u);
-  let mut vn = space(m)?;
-  vn.copy_from_slice(v);
-  if shift > 0 {
-    let v_carry = int::unsigned::b64::shl_assign(&mut vn[..m], shift);
-    debug_assert_eq!(v_carry, 0);
-    un[n] = int::unsigned::b64::shl_assign(&mut un[..n], shift);
-  }
-  Ok((un, vn))
-}
-
-/// Subtracts `*qhat * vn` from the `m + 1`-word window `win`, performing at most one add-back if
-/// the trial quotient overestimated by one, and asserts the post-step invariant (`win[m] == 0`
-/// and `win[..m] < vn`).
-fn subtract_trial(win: &mut [u64], vn: &[u64], qhat: &mut u64) {
-  let m = vn.len();
-  debug_assert_eq!(win.len(), m + 1);
-  let q = *qhat;
-  if q != 0 {
-    let mut mul_carry = 0_u64;
-    let mut sub_borrow = false;
-    for (w, &v) in win[..m].iter_mut().zip(vn.iter()) {
-      let (prod_lo, prod_hi) = int::unsigned::b64::carrying_mul_add(v, q, mul_carry, 0);
-      mul_carry = prod_hi;
-      let (d1, b1) = w.overflowing_sub(prod_lo);
-      let (d2, b2) = d1.overflowing_sub(u64::from(sub_borrow));
-      *w = d2;
-      sub_borrow = b1 || b2;
-    }
-    let (d1, b1) = win[m].overflowing_sub(mul_carry);
-    let (d2, b2) = d1.overflowing_sub(u64::from(sub_borrow));
-    win[m] = d2;
-    let final_borrow = b1 || b2;
-    if final_borrow {
-      *qhat -= 1;
-      let mut add_carry = false;
-      for (w, &v) in win[..m].iter_mut().zip(vn.iter()) {
-        let (s1, c1) = w.overflowing_add(v);
-        let (s2, c2) = s1.overflowing_add(u64::from(add_carry));
-        *w = s2;
-        add_carry = c1 || c2;
-      }
-      win[m] = win[m].wrapping_add(u64::from(add_carry));
-    }
-  }
-  debug_assert_eq!(win[m], 0);
-  debug_assert!(matches!(cmp_mag(trim_slice(&win[..m]), vn), Ordering::Less));
-}
-
-/// Shifts the `m`-word normalized remainder right by `shift` bits once, asserting that all
-/// discarded low bits are zero, and returns `(rem, rem_used)`.
-fn unshift_remainder(
-  rem_norm: &[u64],
-  shift: u32,
-) -> Result<(WorkBuf<u64>, usize), DynamicDecimalError> {
-  let m = rem_norm.len();
-  let mut r = space(m)?;
-  if shift == 0 {
-    r.copy_from_slice(rem_norm);
-  } else {
-    let lost = rem_norm[0] & ((1_u64 << shift) - 1);
-    debug_assert_eq!(lost, 0);
-    let inv = 64 - shift;
-    for (i, dst) in r.iter_mut().enumerate().take(m) {
-      let next = if i + 1 < m { rem_norm[i + 1] } else { 0 };
-      *dst = (rem_norm[i] >> shift) | (next << inv);
-    }
-  }
-  let used = trimmed_len(&r);
-  Ok((r, used))
-}
-
-/// Divides unsigned magnitude `u` by positive unsigned magnitude `v` in guarded `u64` words,
-/// returning trimmed `(quotient, q_used, remainder, r_used)` satisfying `u == q * v + r` and
-/// `0 <= r < v`.
-pub(crate) fn divide(
-  u: &[u64],
-  v: &[u64],
-) -> Result<(WorkBuf<u64>, usize, WorkBuf<u64>, usize), DynamicDecimalError> {
-  let u = trim_slice(u);
-  let v = trim_slice(v);
-  debug_assert!(!v.is_empty(), "division by zero magnitude");
-
-  if u.is_empty() {
-    return Ok((WorkBuf::default(), 0, WorkBuf::default(), 0));
-  }
-
-  match cmp_mag(u, v) {
-    Ordering::Less => {
-      let mut r = space(u.len())?;
-      r.copy_from_slice(u);
-      return Ok((WorkBuf::default(), 0, r, u.len()));
-    }
-    Ordering::Equal => {
-      let mut q = space(1)?;
-      q[0] = 1;
-      return Ok((q, 1, WorkBuf::default(), 0));
-    }
-    Ordering::Greater => {}
-  }
-
-  if v.len() == 1 {
-    let mut q = space(u.len())?;
-    q.copy_from_slice(u);
-    if v[0] == 1 {
-      return Ok((q, u.len(), WorkBuf::default(), 0));
-    }
-    let (q_used, rem) = int::unsigned::b64::div_rem_chunk_assign(&mut q, u.len(), v[0]);
-    if rem == 0 {
-      return Ok((q, q_used, WorkBuf::default(), 0));
-    }
-    let mut r = space(1)?;
-    r[0] = rem;
-    return Ok((q, q_used, r, 1));
-  }
-
-  let n = u.len();
-  let m = v.len();
-  let shift = v[m - 1].leading_zeros();
-  let (mut un, vn) = normalize_pair(u, v, shift)?;
-  let q_len = n - m + 1;
-  let mut q = space(q_len)?;
-
-  let d1 = vn[m - 1];
-  let d0 = vn[m - 2];
-  let v_inv = int::unsigned::b64::reciprocal_pair(d1, d0);
-
-  for (j, slot) in q.iter_mut().enumerate().rev() {
-    let win = &mut un[j..=j + m];
-    let u2 = win[m];
-    let u1 = win[m - 1];
-    let u0 = win[m - 2];
-    let mut qhat = if u2 == d1 && u1 == d0 {
-      u64::MAX
-    } else {
-      debug_assert!(u2 < d1 || (u2 == d1 && u1 < d0));
-      int::unsigned::b64::quotient_limb(u2, u1, u0, d1, d0, v_inv).0
-    };
-    subtract_trial(win, &vn[..m], &mut qhat);
-    *slot = qhat;
-  }
-
-  let (r, r_used) = unshift_remainder(&un[..m], shift)?;
-  let q_used = trimmed_len(&q);
-  Ok((q, q_used, r, r_used))
-}
 
 /// Divides `num[..n]` by `den`. The remainder goes to `num[..den.len()]`, and the quotient to the
 /// words above it. Returns by how many bits the remainder, and `den` itself, are shifted to the
@@ -208,6 +47,36 @@ pub(crate) fn divide_in_place(num: &mut [u64], n: usize, den: &mut [u64]) -> u32
   let top = b64::divide_schoolbook(&mut num[..len], den, inverse);
   debug_assert_eq!(top, 0);
   shift
+}
+
+/// Divides `a * 10^a_gap` by `b * 10^b_gap`, both trimmed and not zero, in working space, and calls
+/// `f` with the remainder, the quotient with a word to spare, the divisor, and the bits by which
+/// the remainder and the divisor are shifted to the left. `f` runs while the space is taken, so it
+/// asks for none itself.
+pub(super) fn with_division<T>(
+  (a, a_gap): (&[u64], u32),
+  (b, b_gap): (&[u64], u32),
+  f: impl FnOnce(&mut [u64], &mut [u64], &mut [u64], u32) -> Result<T, DynamicDecimalError>,
+) -> Result<T, DynamicDecimalError> {
+  // A number without zeros keeps its length.
+  let len = |words: &[u64], gap| match gap {
+    0 => Ok(words.len()),
+    _ => words_for(scaled_bits(words, gap)),
+  };
+  let (n, m) = (len(a, a_gap)?, len(b, b_gap)?);
+  // One word for the shift of the division, and one to spare: the carry of rounding takes it.
+  let room = n.max(m) + 2;
+  with_space(room + m, |words| {
+    let (num, den) = words.split_at_mut(room);
+    num[..a.len()].copy_from_slice(a);
+    let n = mul_pow10_in_place(num, a.len(), a_gap);
+    den[..b.len()].copy_from_slice(b);
+    let m = mul_pow10_in_place(den, b.len(), b_gap);
+    let den = &mut den[..m];
+    let shift = divide_in_place(num, n, den);
+    let (rem, quotient) = num.split_at_mut(m);
+    f(rem, quotient, den, shift)
+  })
 }
 
 /// Calls `f` with the quotient `a / b * 10^shift`, without its sign, for nonzero trimmed
@@ -252,21 +121,7 @@ pub(crate) fn with_quotient<T>(
   }
   // The digits of `a` and `b` and the limit bound the shift now, by 2_097_152.
   let (a_gap, b_gap) = (shift.max(0) as u32, (-shift).max(0) as u32);
-  let (n, m) = (
-    words_for(scaled_bits(a, a_gap))?,
-    words_for(scaled_bits(b, b_gap))?,
-  );
-  // One word for the shift of the division, and one for the carry of rounding.
-  let room = n.max(m) + 2;
-  with_space(room + m, |words| {
-    let (num, den) = words.split_at_mut(room);
-    num[..a.len()].copy_from_slice(a);
-    let n = mul_pow10_in_place(num, a.len(), a_gap);
-    den[..b.len()].copy_from_slice(b);
-    let m = mul_pow10_in_place(den, b.len(), b_gap);
-    let den = &mut den[..m];
-    divide_in_place(num, n, den);
-    let (rem, quotient) = num.split_at_mut(m);
+  with_division((a, a_gap), (b, b_gap), |rem, quotient, den, _| {
     let exact = rem.iter().all(|&word| word == 0);
     if let (Some(mode), false) = (mode, exact) {
       let odd = quotient[0] & 1 != 0;
