@@ -3,9 +3,9 @@
 //! Covers both `postgres` and `tokio-postgres` across all inline and heap storages (`Box`, `Rc`,
 //! `Arc`, and `triomphe::Arc`):
 //!
-//! - [`Decimal`], [`Scaled`], [`Rounded`], and fixed-width [`DynamicDecimal`]: binary PostgreSQL
-//!   `NUMERIC` (and `NUMERIC[]` via `postgres-types`'s blanket `Vec` / slice support). [`Rounded`]
-//!   also reads `REAL` and `DOUBLE PRECISION`, by the shortest text of the float.
+//! - [`Decimal`], [`Scaled`], [`Rounded`], and [`DynamicDecimal`]: binary PostgreSQL `NUMERIC` (and
+//!   `NUMERIC[]` via `postgres-types`'s blanket `Vec` / slice support). [`Rounded`] also reads
+//!   `REAL` and `DOUBLE PRECISION`, by the shortest text of the float.
 //! - [`FixedBytes`], [`FixedHash`], and [`FixedBits`]: binary PostgreSQL `BYTEA` (and `BYTEA[]`),
 //!   encoded as exact `BYTES` big-endian wire bytes with strict length and unused high-bit
 //!   validation on decode.
@@ -41,7 +41,6 @@ use crate::{
   FixedHash, Float, FloatLayout, FloatRepr, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr,
   NonZeroUint, NonZeroUintRepr, Rounded, RoundingPolicy, Saturating, Scaled, Storage, Uint,
   UintRepr, VariableScale, Wrapping,
-  decimal::FixedRow,
   integer::{Parts, byte_count},
   layout::Token,
 };
@@ -269,10 +268,10 @@ where
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
 impl<'a, D, R> FromSql<'a> for DynamicDecimal<D, R>
 where
-  Self: VariableScale + FixedRow,
+  Self: VariableScale,
 {
-  /// Decodes a PostgreSQL binary `NUMERIC` payload into a fixed-width dynamic decimal, preserving
-  /// both the exact coefficient and display scale without rounding.
+  /// Decodes a PostgreSQL binary `NUMERIC` payload into a dynamic decimal (fixed-width or
+  /// `Growable`), preserving both the exact coefficient and display scale without rounding.
   ///
   /// Rejects any column type other than `NUMERIC` with [`WrongType`] before inspecting the
   /// payload, and reports framing, sign, special-value, or capacity failures as [`DbError`].
@@ -293,14 +292,15 @@ where
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres-types")))]
 impl<D, R> ToSql for DynamicDecimal<D, R>
 where
-  Self: VariableScale + FixedRow,
+  Self: VariableScale,
 {
-  /// Encodes this dynamic decimal as a canonical PostgreSQL binary `NUMERIC` value, preserving its
-  /// exact coefficient and scale (`0..=16383`) without rounding.
+  /// Encodes this dynamic decimal (fixed-width or `Growable`) as a canonical PostgreSQL binary
+  /// `NUMERIC` value, preserving its exact coefficient and scale (`0..=16383`) without rounding.
   ///
   /// Rejects any column type other than `NUMERIC` with [`WrongType`], negative scales with
-  /// [`DbError::Scale`], and scales above `16383` with [`DbError::ScaleTooLarge`] before reserving
-  /// or writing to `out`.
+  /// [`DbError::Scale`], scales above `16383` with [`DbError::ScaleTooLarge`], and more than
+  /// `131,072` digits before the decimal point with [`DbError::OutOfRange`] before reserving or
+  /// writing to `out`.
   #[inline]
   fn to_sql(&self, ty: &Type, out: &mut BytesMut) -> SqlResult<IsNull> {
     if *ty != Type::NUMERIC {

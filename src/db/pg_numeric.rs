@@ -8,11 +8,11 @@
 //!
 //! This is the reader, for every driver: [`Number`](super::number::Number) has a `NUMERIC` among
 //! its kinds. The writer is in `pg_wire`, for the drivers of PostgreSQL. The reader takes no heap
-//! block: a decimal and its groups fit buffers on the stack.
+//! block but for a growable decimal of more than 308 digits: any other decimal and its groups fit
+//! buffers on the stack.
 
 use core::cmp::Ordering;
 
-#[cfg(feature = "postgres-types")]
 pub(super) mod dynamic;
 
 use super::DbError;

@@ -21,11 +21,12 @@ use super::{
   buffer,
 };
 use crate::{
-  Decimal, FitsBits, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
-  NonZeroUintRepr, Scaled, Storage, Uint, UintRepr,
+  Decimal, DynamicDecimal, FitsBits, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint,
+  NonZeroUintRepr, Scaled, Storage, Uint, UintRepr, VariableScale,
   db::{
     DbError,
     number::{FromNumber, Number},
+    pg_numeric::dynamic::with_dynamic_wire,
     pg_wire::{PgNumeric, encode_decimal, encode_integer, encode_scaled, encode_signed},
   },
   integer::Parts,
@@ -130,6 +131,19 @@ where
   /// Writes the value with its scale. One above 16383 is [`DbError::ScaleTooLarge`].
   fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Pg>) -> serialize::Result {
     encode_scaled(self, |numeric| write_numeric(numeric, out))?
+  }
+}
+
+#[cfg_attr(docsrs, doc(cfg(feature = "diesel-postgres")))]
+impl<D, R> ToSql<Numeric, Pg> for DynamicDecimal<D, R>
+where
+  Self: VariableScale,
+{
+  /// Writes the value with its scale (`0..=16383`). A negative scale is [`DbError::Scale`], one
+  /// above 16383 is [`DbError::ScaleTooLarge`], and more than 131,072 integral digits is
+  /// [`DbError::OutOfRange`].
+  fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Pg>) -> serialize::Result {
+    with_dynamic_wire(self, |numeric| write_numeric(numeric, out))?
   }
 }
 
