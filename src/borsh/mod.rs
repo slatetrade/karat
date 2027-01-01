@@ -1,8 +1,12 @@
-//! Fixed-size `borsh` (`1`, `no_std` + `alloc`) serialization and deserialization for karat's
-//! types.
+//! `borsh` (`1`, `no_std` + `alloc`) serialization and deserialization for karat's types.
 //!
-//! All encodings are deterministic, length-prefix-free, and storage-independent (inline and heap
-//! storages produce identical wire bytes):
+//! All fixed-width encodings are deterministic, length-prefix-free, and storage-independent
+//! (inline and heap fixed storages of the same width produce identical wire bytes);
+//! `GrowableDecimal` uses a canonical length-prefixed variable-width encoding. For
+//! [`DynamicDecimal`](crate::DynamicDecimal), one `(coefficient, scale)` pair has one encoding,
+//! whereas equal numeric values can have different bytes (`1.5` and `1.50`): call
+//! [`normalize()`](crate::traits::VariableScale::normalize) before bytes are hashed, signed, or
+//! compared.
 //!
 //! - [`FixedBytes`] and [`FixedHash`]: exact `BYTES` **big-endian** wire bytes (zero bytes at
 //!   `Bits = U0`). Deserialization validates that unused top `8 * BYTES - Bits` bits are zero.
@@ -13,6 +17,11 @@
 //! - [`Decimal`]: exact little-endian bytes of the canonical `R::Inline` coefficient;
 //!   deserialization checks `|c| <= 10^(Integral + Fraction) - 1`.
 //! - [`Scaled`]: inner decimal bytes followed by `scale: u16` in little-endian (`0..=65535`).
+//! - [`DynamicDecimal`](crate::DynamicDecimal): fixed storages write the full-width little-endian
+//!   coefficient, in two's complement if the storage is signed, followed by `scale: i32`
+//!   little-endian (constant size); `Growable` writes `sign: u8` (`0` or `1`), `len: u32` LE, `len`
+//!   little-endian magnitude bytes (non-zero last byte; zero is `sign = 0, len = 0`), then
+//!   `scale: i32` LE.
 //! - [`Float`]: the `ceil(BITS / 8)` bytes of its encoding, **little-endian**. A NaN is refused in
 //!   both directions, and a pseudo-denormal, which is written as the normal number of its value,
 //!   when it is read.
@@ -30,6 +39,8 @@ use crate::{
   layout::{InlineCore, Token},
   width::{IntCore, UintCore},
 };
+
+pub(crate) mod dynamic;
 
 /// The bytes of the buffer on the stack through which an integer is written.
 const STACK_BUF: usize = 256;
