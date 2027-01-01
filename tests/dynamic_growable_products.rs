@@ -1,12 +1,14 @@
-//! Integration tests for exact multiplication, single-rounded multiplication, and nonnegative
-//! integer powers on [`DynamicDecimal<D, Growable>`].
+//! Integration tests for exact multiplication, single-rounded multiplication, nonnegative integer
+//! powers, and rounding on [`DynamicDecimal<D, Growable>`].
 #![cfg(any(feature = "std", feature = "alloc"))]
+
+use core::num::NonZeroU32;
 
 use karat::{
   DynamicDecimal, DynamicDecimalError, Growable, RoundingMode,
   aliases::{D18, D76},
   traits::VariableScale,
-  typenum::{U1, U18, U38, U76, U308, U309, U4096, U1048576},
+  typenum::{U1, U2, U18, U38, U76, U308, U309, U4096, U1048576},
 };
 use num_bigint::{BigInt, BigUint};
 
@@ -432,8 +434,37 @@ fn powers_of_every_length_agree_with_exact_integers() {
   check_power::<G4096>(&BigUint::from(105_u32), 20);
 }
 
-/// Checks products and powers next to `10^DIGITS`, and others with its bit length. `DIGITS` is
-/// even.
+/// Checks `magnitude` without its last `cut` digits in every mode and exactly, or with zeros where
+/// `cut` is negative, with both signs.
+#[inline(never)]
+fn check_rescaled<T: VariableScale>(magnitude: &BigUint, cut: i32) {
+  let (unit, scale) = (BigUint::from(10_u32).pow(cut.unsigned_abs()), 3 - cut);
+  for negative in [false, true] {
+    let x: T = value_of(magnitude, negative, 3);
+    for mode in ALL_MODES {
+      let rounded = if cut > 0 {
+        round_digits(negative, magnitude, cut as usize, mode)
+      } else {
+        magnitude * &unit
+      };
+      let expected = expected_parts(negative, &rounded, scale, T::DIGITS);
+      let got = x.rescale(scale, mode).map(|value| parts_of(&value));
+      assert_eq!(got, expected, "{x:?} at {scale}, {mode}");
+    }
+    let expected = if cut <= 0 {
+      expected_parts(negative, &(magnitude * &unit), scale, T::DIGITS)
+    } else if (magnitude % &unit).bits() == 0 {
+      expected_parts(negative, &(magnitude / &unit), scale, T::DIGITS)
+    } else {
+      Err(DynamicDecimalError::Inexact)
+    };
+    let got = x.rescale_exact(scale).map(|value| parts_of(&value));
+    assert_eq!(got, expected, "{x:?} at {scale}");
+  }
+}
+
+/// Checks products, powers and zeros next to `10^DIGITS`, and others with its bit length. `DIGITS`
+/// is even.
 #[inline(never)]
 fn check_results_at_the_limit<T: VariableScale>() {
   let (one, ten) = (BigUint::from(1_u32), BigUint::from(10_u32));
@@ -481,6 +512,9 @@ fn check_results_at_the_limit<T: VariableScale>() {
     let factor = BigUint::from(factor);
     check_rounded_product::<T>(&factor, &factor, -zeros);
   }
+  check_rescaled::<T>(&(ten.pow(7) - 1_u32), -zeros);
+  check_rescaled::<T>(&ten.pow(7), -zeros);
+  check_rescaled::<T>(&one, -zeros - 7);
 }
 
 #[test]
@@ -498,4 +532,158 @@ fn a_product_with_too_many_zeros_is_refused() {
   let nine = DynamicDecimal::<U1048576, Growable>::parse("9").unwrap();
   let refused = nine.mul_round(&nine, 1_048_575, RoundingMode::HalfEven);
   assert_eq!(refused, Err(DynamicDecimalError::OutOfRange));
+}
+
+/// Checks the first `digits` digits of `magnitude` in every mode, with both signs.
+#[inline(never)]
+fn check_significant<T: VariableScale>(magnitude: &BigUint, digits: u32) {
+  let limit = BigUint::from(10_u32).pow(digits);
+  let cut = (magnitude.to_string().len() as u32).saturating_sub(digits);
+  for negative in [false, true] {
+    let x: T = value_of(magnitude, negative, 3);
+    for mode in ALL_MODES {
+      let (mut rounded, mut scale) = (magnitude.clone(), 3);
+      if cut > 0 {
+        rounded = round_digits(negative, magnitude, cut as usize, mode);
+        scale -= cut as i32;
+      }
+      if rounded == limit {
+        rounded /= 10_u32;
+        scale -= 1;
+      }
+      let expected = expected_parts(negative, &rounded, scale, T::DIGITS);
+      let got = x
+        .round_significant(NonZeroU32::new(digits).unwrap(), mode)
+        .map(|value| parts_of(&value));
+      assert_eq!(got, expected, "{digits} digits of {x:?}, {mode}");
+    }
+  }
+}
+
+#[test]
+fn rounded_digits_agree_with_exact_integers() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let (one, ten) = (BigUint::from(1_u32), BigUint::from(10_u32));
+  let (lens, cuts): (&[usize], &[u32]) = if cfg!(miri) {
+    (&[1, 17], &[1, 20])
+  } else {
+    (&[1, 2, 16, 17, 40], &[1, 18, 19, 20, 38, 39])
+  };
+  let mut state = 4_u64;
+  for &len in lens {
+    let value = pseudo_random(&mut state, len);
+    let digits = value.to_string().len() as u32;
+    // Some of the digits, all of them, and more.
+    for cut in cuts.iter().copied().chain(digits - 1..=digits + 2) {
+      check_rescaled::<G4096>(&value, cut as i32);
+      check_significant::<G4096>(&value, cut);
+    }
+    // Whole numbers of ones in binary, which a carry makes a word longer.
+    let whole = (&one << (64 * len)) - 1_u32;
+    for &cut in cuts {
+      let unit = ten.pow(cut);
+      let half = &unit / 2_u32;
+      for rest in [
+        BigUint::ZERO,
+        one.clone(),
+        &half - 1_u32,
+        half.clone(),
+        &half + 1_u32,
+        &unit - 1_u32,
+      ] {
+        check_rescaled::<G4096>(&(&whole * &unit + rest), cut as i32);
+      }
+    }
+  }
+}
+
+/// Nines carry to a power of ten. `10^693` is the last one that is compared on the stack.
+#[test]
+fn rounded_nines_agree_with_exact_integers() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let lens: &[u32] = if cfg!(miri) {
+    &[2, 40]
+  } else {
+    &[2, 19, 20, 39, 309, 693, 694, 695, 2000, 4096]
+  };
+  for &len in lens {
+    let nines = BigUint::from(10_u32).pow(len) - 1_u32;
+    for digits in [1, 2, 19, 20, 38, 693, 694, len - 1, len, len + 1] {
+      check_significant::<G4096>(&nines, digits);
+    }
+    for cut in [1, len - 1, len, len + 1] {
+      check_rescaled::<G4096>(&nines, cut as i32);
+    }
+  }
+}
+
+/// Checks `x` and `-x` in every mode at the scale at which `digits` digits stay. `exact` is
+/// `x * 10^1074`.
+#[inline(never)]
+fn check_rounded_float<T: VariableScale>(x: f64, exact: &BigUint, digits: i32) {
+  let cut = exact.to_string().len() as i32 - digits;
+  let scale = 1074 - cut;
+  for (x, negative) in [(x, false), (-x, true)] {
+    for mode in ALL_MODES {
+      let rounded = if cut > 0 {
+        round_digits(negative, exact, cut as usize, mode)
+      } else {
+        exact * BigUint::from(10_u32).pow(cut.unsigned_abs())
+      };
+      let expected = expected_parts(negative, &rounded, scale, T::DIGITS);
+      let got = T::round_from_f64(x, scale, mode).map(|value| parts_of(&value));
+      assert_eq!(got, expected, "{x:e} at {scale}, {mode}");
+    }
+  }
+}
+
+/// Floats with zeros behind their digits, with digits that are cut, and with nines, which carry to
+/// a number of three digits where two fit.
+#[test]
+fn rounded_floats_agree_with_exact_integers() {
+  type G2 = DynamicDecimal<U2, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let floats: &[f64] = if cfg!(miri) {
+    &[99.96, 5e-324]
+  } else {
+    &[
+      0.25,
+      0.5,
+      1.0,
+      2.5,
+      99.5,
+      99.96,
+      1e22,
+      1e23,
+      123_456_789.125,
+      f64::EPSILON,
+      f64::MAX,
+      f64::MIN_POSITIVE,
+      5e-324,
+    ]
+  };
+  for &x in floats {
+    // No `f64` has more digits behind the point.
+    let text = format!("{x:.1074}");
+    let exact: BigUint = text.replace('.', "").parse().unwrap();
+    for digits in [-1, 0, 1, 2, 3, 20, 400, 800] {
+      check_rounded_float::<G2>(x, &exact, digits);
+      check_rounded_float::<G4096>(x, &exact, digits);
+    }
+    let value = G4096::exact_from_f64(x).unwrap();
+    let (_, places) = text.trim_end_matches('0').split_once('.').unwrap();
+    assert_eq!(value.scale(), places.len() as i32, "{x:e}");
+    assert_eq!(value, value_of::<G4096>(&exact, false, 1074), "{x:e}");
+  }
+
+  // The ends of the scales.
+  let least = G4096::round_from_f64(f64::MAX, i32::MIN, RoundingMode::Up).unwrap();
+  assert_eq!(parts_of(&least), (false, BigUint::from(1_u32), i32::MIN));
+  assert_eq!(
+    G4096::round_from_f64(5e-324, i32::MAX, RoundingMode::Down),
+    Err(DynamicDecimalError::OutOfRange)
+  );
 }

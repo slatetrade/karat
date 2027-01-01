@@ -1,11 +1,18 @@
 //! Tests for [`Digits`](crate::float::digits::Digits) against `num-bigint`: exact decimal digits
-//! across chunk sizes, buffer limits, `compare_half`, and constant evaluation.
+//! across chunk sizes, buffer limits, the room for the digits of a decimal, `compare_half`, and
+//! constant evaluation.
 
 use core::{cmp::Ordering, fmt::Write as _};
 use num_bigint::BigUint;
 use std::{string::String, vec::Vec};
 
 use super::{BF16, Class, F4E2M1, F6E2M3, F6E3M2, F8E4M3, F8E5M2, F16, Model, small_encodings};
+#[cfg(any(feature = "std", feature = "alloc"))]
+use crate::{
+  DynamicDecimalError,
+  float::dynamic::{binary_digits_room, read_binary_digits},
+  int::float::FloatParts,
+};
 use crate::{
   bigint::{Tier, tier},
   float::digits::{CHUNK, Digits, LONG_LIMBS, SHORT_EXPONENT, SHORT_LIMBS},
@@ -205,6 +212,46 @@ fn digits_buffer_ends() {
   ];
   for (sig, exp, with_half) in extremes {
     check_entry(&mut long, sig, exp, with_half);
+  }
+}
+
+/// Next to a power of two a bit length tells least about the number of digits.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn digits_of_every_f64_exponent_fit_their_room() {
+  let step = if tier().is_miri() { 101 } else { 1 };
+  let mut out = [0; 800];
+  for exponent in (-1074..=971).step_by(step) {
+    for significand in [1, (1 << 52) + 1, (1 << 53) - 1] {
+      let (integer, places) = oracle_integer(significand, exponent);
+      let text = integer.to_str_radix(10);
+      let parts = FloatParts {
+        negative: false,
+        significand,
+        exponent,
+        precision: 53,
+      };
+      // All of the digits, the first of them, and none.
+      for cut in [0, text.len() - 1, text.len()] {
+        let scale = places as i32 - cut as i32;
+        let digits = text.len() - cut;
+        for most in [digits, digits + 1] {
+          let room = binary_digits_room(parts, scale, most as u32);
+          assert!(
+            room <= digits + 1,
+            "({significand:#x}, {exponent}) at {scale}"
+          );
+          let read = read_binary_digits(parts, scale, most as u32, true, &mut out[..room]).unwrap();
+          assert_eq!(read.total_digits, digits);
+          assert!(text.as_bytes().starts_with(&out[..read.written]));
+        }
+        // With a digit too many nothing is written.
+        if digits > 0 {
+          let read = read_binary_digits(parts, scale, digits as u32 - 1, true, &mut []);
+          assert_eq!(read, Err(DynamicDecimalError::OutOfRange));
+        }
+      }
+    }
   }
 }
 

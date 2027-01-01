@@ -5,10 +5,12 @@
 use karat::{
   Decimal, DynamicDecimal, DynamicDecimalError, Growable, Int, RoundingMode, Scaled, Uint,
   aliases::{D18, D76, f128},
-  traits::FixedInteger,
-  typenum::{U1, U2, U4, U6, U18, U309, U750, U751, U4096},
+  i127, i255, i4096,
+  traits::{DecimalInteger, FixedInteger},
+  typenum::{U1, U2, U4, U6, U8, U18, U300, U309, U750, U751, U4096},
+  u127, u255, u1024, u4096,
 };
-use num_bigint::BigUint;
+use num_bigint::{BigInt, BigUint, Sign};
 
 #[test]
 fn to_precision_fixed_decimal_and_scaled_refusal_order() {
@@ -85,6 +87,159 @@ fn to_precision_fixed_decimal_and_scaled_refusal_order() {
   let g4 = G4::from_scaled(&scaled_exact).unwrap();
   assert_eq!(g4.scale(), 2);
   assert_eq!(g4.to_string(), "12.34");
+}
+
+/// Checks `magnitude` at `scale` as a number of 300 digits before the point and eight behind it.
+#[inline(never)]
+fn check_fixed(magnitude: &BigUint, scale: i32) {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let unit = BigUint::from(10_u32).pow(scale.abs_diff(8));
+  let (value, rest) = if scale > 8 {
+    (magnitude / &unit, magnitude % &unit)
+  } else {
+    (magnitude * &unit, BigUint::ZERO)
+  };
+  let expected = if value >= BigUint::from(10_u32).pow(308) {
+    Err(DynamicDecimalError::OutOfRange)
+  } else if rest != BigUint::ZERO {
+    Err(DynamicDecimalError::Inexact)
+  } else {
+    Ok(value.to_string())
+  };
+  let words = magnitude.to_u64_digits();
+  let x = G4096::from_le_words(&words, false, scale).unwrap();
+  let got = x
+    .to_decimal::<U300, U8, u1024>()
+    .map(|fixed| fixed.as_repr().to_string());
+  assert_eq!(got, expected, "{x:?}");
+  let x = G4096::from_le_words(&words, true, scale).unwrap();
+  let got = x.to_decimal::<U300, U8, u1024>();
+  assert_eq!(got, Err(DynamicDecimalError::Negative), "{x:?}");
+}
+
+#[test]
+fn fixed_decimals_agree_with_exact_integers() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let (one, ten) = (BigUint::from(1_u32), BigUint::from(10_u32));
+  let limit = ten.pow(308);
+  // Zeros up to the last digit that fits, and to the next one.
+  for zeros in [0, 1, 20, 300] {
+    let most = &limit / ten.pow(zeros);
+    check_fixed(&(&most - 1_u32), 8 - zeros as i32);
+    check_fixed(&most, 8 - zeros as i32);
+  }
+  check_fixed(&one, 8 - 308);
+  // Cuts that leave a number next to the limit or to sixteen words, and one that leaves nothing.
+  for cut in [1, 20, 400] {
+    let (unit, scale) = (ten.pow(cut), 8 + cut as i32);
+    for whole in [
+      &limit - 1_u32,
+      limit.clone(),
+      (&one << 1024_u32) - 1_u32,
+      &one << 1024_u32,
+    ] {
+      let padded = whole * &unit;
+      check_fixed(&padded, scale);
+      check_fixed(&(padded + 1_u32), scale);
+    }
+    check_fixed(&one, scale);
+  }
+
+  // Sixteen words, and more with the zeros.
+  let most = Decimal::<U300, U8, u1024>::MAX;
+  let padded = G4096::from_scaled(&Scaled::new(most, 60)).unwrap();
+  assert_eq!(padded.scale(), 60);
+  assert_eq!(padded, G4096::from_decimal(&most).unwrap());
+  assert_eq!(padded.to_decimal::<U300, U8, u1024>().unwrap(), most);
+}
+
+/// Checks `coefficient * 10^-scale` as an integer.
+#[inline(never)]
+fn check_integer<U: DecimalInteger + FixedInteger>(coefficient: &BigInt, scale: i32) {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let limit = BigInt::from(1_u32) << (U::BITS - u32::from(U::SIGNED));
+  let unit = BigInt::from(10_u32).pow(scale.unsigned_abs());
+  // The quotient is cut toward zero.
+  let (value, rest) = if scale > 0 {
+    (coefficient / &unit, coefficient % &unit)
+  } else {
+    (coefficient * &unit, BigInt::ZERO)
+  };
+  let negative = coefficient.sign() == Sign::Minus;
+  let expected = if negative && !U::SIGNED {
+    Err(DynamicDecimalError::Negative)
+  } else if value >= limit || value < -limit {
+    Err(DynamicDecimalError::OutOfRange)
+  } else if rest != BigInt::ZERO {
+    Err(DynamicDecimalError::Inexact)
+  } else {
+    Ok(value.to_string())
+  };
+  let words = coefficient.magnitude().to_u64_digits();
+  let x = G4096::from_le_words(&words, negative, scale).unwrap();
+  let got = x.to_integer::<U>().map(|integer| integer.to_string());
+  assert_eq!(got, expected, "{x:?} in {} bits", U::BITS);
+}
+
+/// Checks the numbers next to both ends of `U`: with zeros that the scale adds, with zeros that it
+/// takes, and with a digit that is lost.
+#[inline(never)]
+fn check_ends<U: DecimalInteger + FixedInteger>() {
+  let end = BigInt::from(1_u32) << (U::BITS - u32::from(U::SIGNED));
+  let counts: &[u32] = if cfg!(miri) {
+    &[1, 20]
+  } else {
+    &[0, 1, 19, 20, 38, 39]
+  };
+  for end in [-&end, end] {
+    for &zeros in counts {
+      let (unit, scale) = (BigInt::from(10_u32).pow(zeros), zeros as i32);
+      for step in -2_i32..=2 {
+        check_integer::<U>(&(&end / &unit + step), -scale);
+        let padded = (&end + step) * &unit;
+        check_integer::<U>(&padded, scale);
+        check_integer::<U>(&(padded + 1_i32), scale);
+      }
+    }
+  }
+}
+
+#[test]
+fn ends_of_integers_agree_with_exact_integers() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  check_ends::<u64>();
+  check_ends::<i64>();
+  check_ends::<u127>();
+  check_ends::<i127>();
+  check_ends::<u128>();
+  check_ends::<i128>();
+  check_ends::<u255>();
+  check_ends::<i255>();
+  check_ends::<u4096>();
+  check_ends::<i4096>();
+  check_ends::<Uint<U4096, Box<[u64; 64]>>>();
+  check_ends::<Int<U4096, Box<[u64; 64]>>>();
+
+  // The ends of the scales, whose powers of ten no memory holds.
+  let [huge, tiny] =
+    [i32::MIN, i32::MAX].map(|scale| G4096::from_le_words(&[1], true, scale).unwrap());
+  assert_eq!(
+    huge.to_integer::<u128>(),
+    Err(DynamicDecimalError::Negative)
+  );
+  assert_eq!(
+    huge.to_integer::<i4096>(),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+  assert_eq!(
+    tiny.to_integer::<u4096>(),
+    Err(DynamicDecimalError::Negative)
+  );
+  assert_eq!(tiny.to_integer::<i128>(), Err(DynamicDecimalError::Inexact));
 }
 
 #[test]
