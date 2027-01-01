@@ -1574,8 +1574,8 @@
 //! little-endian, [`FixedBytes`] and [`FixedHash`] big-endian. A [`Scaled`] decimal appends its
 //! two-byte little-endian scale, fixed-width [`DynamicDecimal`] appends its four-byte
 //! little-endian `i32` scale, and `GrowingDecimal` uses the canonical variable-length Borsh byte
-//! encoding (reading in chunks of at most 4 KiB and validating before allocating). [`Float`] is
-//! excluded because `Encode` cannot reject a NaN.
+//! encoding (validating headers before allocating, so a false length allocates at most 4 KiB
+//! before its bytes arrive). [`Float`] is excluded because `Encode` cannot reject a NaN.
 //! There is no `Compact` implementation. Convert an unsigned value of at most 128 bits to a
 //! native unsigned integer first for compact encoding.
 //!
@@ -1681,7 +1681,7 @@
 //!     last byte, and zero encoded as `sign = 0, len = 0`), the magnitude bytes, and `scale: i32`
 //!     little-endian; decoding refuses invalid signs, sign `1` on zero, trailing zero bytes,
 //!     lengths above what `DIGITS` requires before allocating, and out-of-range magnitudes as
-//!     `InvalidData`, reading magnitudes in chunks of at most 4 KiB.
+//!     `InvalidData`, and a false length allocates at most 4 KiB before its bytes arrive.
 //!   - [`Float`] encodes as the `ceil(BITS / 8)` little-endian bytes of its encoding, as `borsh`
 //!     writes an `f32`. A NaN is refused in both directions, as that of an `f32` is, so a value has
 //!     one encoding: a pseudo-denormal of [`f80`] is written as the normal number of its value, and
