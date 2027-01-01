@@ -13,7 +13,7 @@ use typenum::{U2, U8, U9, U10, U18, U28, U38, U76, U96, U256};
 #[cfg(any(feature = "std", feature = "alloc"))]
 use std::boxed::Box;
 #[cfg(any(feature = "std", feature = "alloc"))]
-use typenum::{U60, U320, U4096};
+use typenum::{U60, U100, U320, U4096};
 
 use super::{DynamicDecimalStrategy, DynamicDecimalValueTree, ScaledStrategy, ScaledValueTree};
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -195,5 +195,134 @@ fn scaled_proptest_shrinks_value_then_scale() {
     let strat = any::<Scaled<Decimal<U60, U18, Uint<U320, Box<[u64; 5]>>>>>();
     let val = strat.new_tree(&mut r).unwrap().current();
     assert!(val.scale() <= 26);
+  }
+}
+
+fn tuple_runner() -> TestRunner {
+  TestRunner::new_with_rng(
+    Config {
+      cases: 1024,
+      failure_persistence: None,
+      ..Config::default()
+    },
+    TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+  )
+}
+
+#[test]
+fn dynamic_proptest_tuple_shrinks_both() {
+  type D18 = DynamicDecimal<U18, i64>;
+
+  // Restoring the parent after the last passing candidate must return `true` from `complicate`
+  // so `proptest` re-tests the parent and lets a tuple advance to the next field.
+  let mut tree = DynamicDecimalValueTree::new(D18::from_parts(123, 0).unwrap());
+  assert!(tree.simplify());
+  assert_eq!(tree.current().into_parts(), (0, 0));
+  assert!(tree.complicate());
+  assert_eq!(tree.current().into_parts(), (1, -2));
+  assert!(tree.complicate());
+  assert_eq!(tree.current().into_parts(), (12, -1));
+  assert!(tree.complicate());
+  assert_eq!(tree.current().into_parts(), (123, 0));
+  assert!(!tree.simplify());
+  assert!(!tree.complicate());
+  assert_eq!(tree.current().into_parts(), (123, 0));
+
+  let err = tuple_runner()
+    .run(&(any::<D18>(), any::<D18>()), |(a, b)| {
+      if a.coefficient_digits() >= 3 && b.coefficient_digits() >= 3 {
+        Err(TestCaseError::fail("both have at least 3 digits"))
+      } else {
+        Ok(())
+      }
+    })
+    .expect_err("must find a failing DynamicDecimal pair");
+
+  match err {
+    TestError::Fail(_, (a, b)) => {
+      assert_eq!(a.coefficient_digits(), 3);
+      assert!(!a.is_negative());
+      assert_eq!(a.scale(), 0);
+      assert_eq!(b.coefficient_digits(), 3);
+      assert!(!b.is_negative());
+      assert_eq!(b.scale(), 0);
+    }
+    TestError::Abort(reason) => panic!("unexpected abort: {reason}"),
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    type G100 = GrowingDecimal<U100>;
+
+    let err = tuple_runner()
+      .run(&(any::<G100>(), any::<G100>()), |(a, b)| {
+        if a.coefficient_digits() >= 3 && b.coefficient_digits() >= 3 {
+          Err(TestCaseError::fail("both have at least 3 digits"))
+        } else {
+          Ok(())
+        }
+      })
+      .expect_err("must find a failing GrowingDecimal pair");
+
+    match err {
+      TestError::Fail(_, (a, b)) => {
+        assert_eq!(a.coefficient_digits(), 3);
+        assert!(!a.is_negative());
+        assert_eq!(a.scale(), 0);
+        assert_eq!(b.coefficient_digits(), 3);
+        assert!(!b.is_negative());
+        assert_eq!(b.scale(), 0);
+      }
+      TestError::Abort(reason) => panic!("unexpected abort: {reason}"),
+    }
+  }
+}
+
+#[test]
+fn scaled_proptest_tuple_shrinks_both() {
+  type D = Decimal<U10, U8>;
+  type S = Scaled<D>;
+
+  // Restoring `prev` when `scale_lo >= prev` must return `true` from `complicate` so `proptest`
+  // re-tests the last failing scale and lets a tuple advance to the next field.
+  let mut tree = ScaledValueTree::new(super::super::DecimalValueTree::<U10, U8, i64>::new(0), 5);
+  assert!(tree.simplify());
+  assert_eq!(tree.current().scale(), 0);
+  assert!(tree.complicate());
+  assert_eq!(tree.current().scale(), 3);
+  assert!(tree.complicate());
+  assert_eq!(tree.current().scale(), 4);
+  assert!(tree.complicate());
+  assert_eq!(tree.current().scale(), 5);
+  assert!(!tree.simplify());
+  assert!(!tree.complicate());
+  assert_eq!(tree.current().scale(), 5);
+
+  // Fails when both values have at least 3 coefficient digits and both scales are at least
+  // `bound`, so neither value nor scale can go to zero.
+  for bound in [3_u16, 4, 5] {
+    let err = tuple_runner()
+      .run(&(any::<S>(), any::<S>()), |(a, b)| {
+        if a.value().into_repr().unsigned_abs() >= 100
+          && b.value().into_repr().unsigned_abs() >= 100
+          && a.scale() >= bound
+          && b.scale() >= bound
+        {
+          Err(TestCaseError::fail("both exceed value and scale bounds"))
+        } else {
+          Ok(())
+        }
+      })
+      .expect_err("must find a failing Scaled pair");
+
+    match err {
+      TestError::Fail(_, (a, b)) => {
+        assert!((100..1_000).contains(&a.value().into_repr()), "{a:?}");
+        assert_eq!(a.scale(), bound);
+        assert!((100..1_000).contains(&b.value().into_repr()), "{b:?}");
+        assert_eq!(b.scale(), bound);
+      }
+      TestError::Abort(reason) => panic!("unexpected abort: {reason}"),
+    }
   }
 }

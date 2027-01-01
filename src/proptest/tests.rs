@@ -343,6 +343,30 @@ fn a_failing_run_shrinks_to_six_digits() {
   }
 }
 
+#[test]
+fn a_failing_tuple_run_shrinks_both_decimals() {
+  type D = Decimal<U10, U8, i64>;
+  let mut r = TestRunner::new_with_rng(
+    Config {
+      cases: 1024,
+      failure_persistence: None,
+      ..Config::default()
+    },
+    TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+  );
+  let result = r.run(&(any::<D>(), any::<D>()), |(a, b)| {
+    prop_assert!(a.into_repr().unsigned_abs() < 100_000 || b.into_repr().unsigned_abs() < 100_000);
+    Ok(())
+  });
+  match result {
+    Err(TestError::Fail(_, (a, b))) => {
+      assert!((100_000..1_000_000).contains(&a.into_repr()), "{a:?}");
+      assert!((100_000..1_000_000).contains(&b.into_repr()), "{b:?}");
+    }
+    result => panic!("expected a failure, got {result:?}"),
+  }
+}
+
 /// A type with none of the traits that derived impls would require of a parameter.
 struct Bare;
 
