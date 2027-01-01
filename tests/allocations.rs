@@ -9700,6 +9700,256 @@ fn short_growable_differences_keep_no_long_block() {
   assert_eq!(one.magnitude_len(), 1);
 }
 
+/// A number is rounded in the block that its value keeps. Beside that, one block of working space
+/// holds the long power of ten with which nines are compared.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growable_decimals_are_rounded_in_one_block() {
+  use core::num::NonZeroU32;
+
+  use karat::{
+    Decimal, DynamicDecimalError, GrowableDecimal,
+    RoundingMode::{self, Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, Up, Up05},
+    Scaled,
+    typenum::{U4, U8192},
+  };
+
+  const MODES: [RoundingMode; 8] = [Up, Down, Ceiling, Floor, HalfUp, HalfDown, HalfEven, Up05];
+  const INEXACT: DynamicDecimalError = DynamicDecimalError::Inexact;
+  const OUT_OF_RANGE: DynamicDecimalError = DynamicDecimalError::OutOfRange;
+
+  type Grown = GrowableDecimal<U8192>;
+  let parse = |text: &str| black_box(Grown::parse(text).expect("a decimal"));
+  let nonzero = |digits| NonZeroU32::new(digits).expect("not zero");
+
+  // The digits of a number, and the blocks that are freed where one digit stays: a value that is
+  // much shorter than a long number gets a block of its own.
+  for (digits, freed) in [(2_i32, 0), (300, 0), (1000, 1), (6000, 1)] {
+    let sevens = "7".repeat(digits as usize);
+    let (whole, half) = (parse(&sevens), parse(&format!("{sevens}e-{}", digits / 2)));
+    for mode in MODES {
+      let kept = nonzero(digits as u32 / 2);
+      for value in [
+        blocks!(1, 0, 1; half.round_integer(mode)),
+        blocks!(1, 0, 1; half.round_dp(1, mode)),
+        blocks!(1, 0, 1; half.round_significant(kept, mode)),
+        blocks!(1 + freed, freed, 1 + freed; whole.rescale(1 - digits, mode)),
+      ] {
+        assert!(value.is_ok());
+      }
+    }
+
+    // Zeros, as many as the budget holds, and one more.
+    let zeros = Grown::DIGITS as i32 - digits;
+    assert!(blocks!(1, 0, 1; whole.rescale(zeros, HalfEven)).is_ok());
+    assert!(blocks!(1, 0, 1; whole.rescale_exact(zeros)).is_ok());
+    for refused in [
+      blocks!(0, 0, 0; whole.rescale(zeros + 1, HalfEven)),
+      blocks!(0, 0, 0; whole.rescale_exact(zeros + 1)),
+    ] {
+      assert_eq!(refused, Err(OUT_OF_RANGE));
+    }
+
+    // All of the digits go, or one that is not zero and so refuses an exact shift.
+    let zero = blocks!(1, 1, 1; whole.rescale(-digits, Down));
+    assert!(zero.expect("zero").is_zero());
+    let one = blocks!(1 + freed, freed, 1 + freed; whole.rescale(-digits, Up));
+    assert!(one.is_ok());
+    assert_eq!(blocks!(1, 1, 1; whole.rescale_exact(-1)), Err(INEXACT));
+
+    // The digits tell that the number is below a tenth of a unit, and that its first digit alone
+    // would need a scale below the least one.
+    let zero = blocks!(0, 0, 0; whole.rescale(-digits - 1, Down));
+    assert!(zero.expect("zero").is_zero());
+    assert!(blocks!(1, 0, 1; whole.rescale(-digits - 1, Up)).is_ok());
+    let inexact = blocks!(0, 0, 0; whole.rescale_exact(-digits - 1));
+    assert_eq!(inexact, Err(INEXACT));
+    let coarsest = parse(&format!("{sevens}e2147483648"));
+    let refused = blocks!(0, 0, 0; coarsest.round_significant(nonzero(1), HalfEven));
+    assert_eq!(refused, Err(DynamicDecimalError::ScaleOutOfRange));
+  }
+
+  // Nines are counted by a comparison with the power of ten above them, and a carry is found by one
+  // with the power that it gives. Up to `10^693` the power stands on the stack.
+  let one = parse("1");
+  for (digits, kept, count, carry) in [(300, 299, 0, 0), (2000, 693, 1, 0), (2000, 694, 1, 1)] {
+    let (nines, kept) = (parse(&"9".repeat(digits)), nonzero(kept));
+    let space = count + carry;
+    let power = blocks!(1 + space, space, 1 + carry; nines.round_significant(kept, HalfEven));
+    assert_eq!(power.expect("a power of ten").significant_digits(), 1);
+    assert!(blocks!(1 + count, count, 1; nines.round_significant(kept, Down)).is_ok());
+    // A division compares its operands at one length first, and then it divides.
+    let space = 3 * count + carry;
+    let power = blocks!(
+      1 + space, space, 1 + count; nines.div_significant(&one, kept, HalfEven)
+    );
+    assert_eq!(power.expect("a power of ten").significant_digits(), 1);
+  }
+
+  // A fixed decimal, `12.3400`, at another scale.
+  let fixed = Decimal::<U4, U4, i64>::parse("12.34").expect("a decimal");
+  let at = |scale| black_box(Scaled::new(fixed, scale));
+  assert!(blocks!(1, 0, 1; Grown::from_scaled(&at(2))).is_ok());
+  assert!(blocks!(1, 0, 1; Grown::from_scaled(&at(5000))).is_ok());
+  assert_eq!(
+    blocks!(0, 0, 0; Grown::from_scaled(&at(9000))),
+    Err(OUT_OF_RANGE)
+  );
+  assert_eq!(blocks!(1, 1, 1; Grown::from_scaled(&at(1))), Err(INEXACT));
+}
+
+/// The digits of a number are written in working space, and its last zeros are taken off there: in
+/// one block at a time for a long number, and in none for a short one. A number that does not end
+/// in a zero is not copied.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growable_zeros_and_text_hold_one_block_of_working_space() {
+  use core::fmt::Write as _;
+  use std::hash::{DefaultHasher, Hash, Hasher};
+
+  use karat::{GrowableDecimal, RoundingMode::HalfEven, typenum::U8192};
+
+  type Grown = GrowableDecimal<U8192>;
+  let parse = |text: &str| black_box(Grown::parse(text).expect("a decimal"));
+
+  for (digits, space) in [(300, 0), (1000, 1), (6000, 1)] {
+    for (zeros, stripped) in [(0, 0), (20, space)] {
+      let text = format!("{}{}", "7".repeat(digits - zeros), "0".repeat(zeros));
+      let source = black_box(format!("{text}e-20"));
+      let value = blocks!(1, 0, 1; Grown::parse(&source)).expect("a decimal");
+
+      blocks!(stripped, stripped, stripped; {
+        let mut hasher = DefaultHasher::new();
+        value.hash(&mut hasher);
+        hasher.finish()
+      });
+      let significant = blocks!(stripped, stripped, stripped; value.significant_digits());
+      assert_eq!(significant as usize, digits - zeros);
+      let whole = blocks!(stripped, stripped, stripped; value.is_integer());
+      assert_eq!(whole, zeros == 20);
+      assert_eq!(blocks!(1, 0, 1; value.normalize()), value);
+
+      let mut out = String::with_capacity(digits + 10);
+      blocks!(space, space, space; write!(out, "{value}")).expect("text");
+      out.clear();
+      blocks!(space, space, space; write!(out, "{value:e}")).expect("text");
+      out.clear();
+      let (coefficient, _) = value.into_parts();
+      blocks!(space, space, space; write!(out, "{coefficient:?}")).expect("text");
+      assert_eq!(out, text);
+    }
+  }
+  // A value that is much shorter than the number gets a block of its own.
+  let seven = parse(&format!("7{}", "0".repeat(1000)));
+  assert_eq!(blocks!(2, 1, 2; seven.normalize()).magnitude_len(), 1);
+
+  // A float is read from the text. Its shortest digits are compared with the number without zeros.
+  for (zeros, space) in [(0, 0), (300, 0), (1000, 1)] {
+    let value = parse(&format!("1.5{}", "0".repeat(zeros)));
+    for float in [
+      blocks!(space, space, space; value.exact_to_f64()),
+      blocks!(space, space, space; value.round_to_f64(HalfEven)),
+      blocks!(2 * space, 2 * space, space; value.shortest_to_f64()),
+    ] {
+      assert_eq!(float, Ok(1.5));
+    }
+    for float in [
+      blocks!(space, space, space; value.exact_to_float::<f32>()),
+      blocks!(space, space, space; value.round_to_float::<f32>(HalfEven)),
+      blocks!(2 * space, 2 * space, space; value.shortest_to_float::<f32>()),
+    ] {
+      assert_eq!(float, Ok(1.5));
+    }
+  }
+}
+
+/// A conversion holds one block of working space beside its value, and none where the number and
+/// what it is at the other scale are short.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growable_conversions_hold_one_block_of_working_space() {
+  use karat::{
+    DynamicDecimal, DynamicDecimalError, GrowableDecimal,
+    RoundingMode::HalfEven,
+    typenum::{U2, U4, U20, U38, U4096, U8192},
+    u4096,
+  };
+
+  const INEXACT: DynamicDecimalError = DynamicDecimalError::Inexact;
+  const OUT_OF_RANGE: DynamicDecimalError = DynamicDecimalError::OutOfRange;
+
+  type Boxed = Uint<U4096, Box<[u64; 64]>>;
+  type Grown = GrowableDecimal<U8192>;
+  let parse = |text: &str| black_box(Grown::parse(text).expect("a decimal"));
+
+  // An integer and a fixed decimal of a number whose last digits go.
+  for (zeros, space) in [(3, 0), (300, 0), (1000, 1)] {
+    let zeros = "0".repeat(zeros);
+    let (five, more) = (parse(&format!("5.{zeros}")), parse(&format!("5.{zeros}1")));
+    assert_eq!(
+      blocks!(space, space, space; five.to_integer::<u64>()),
+      Ok(5)
+    );
+    assert_eq!(
+      blocks!(space, space, space; five.to_integer::<i128>()),
+      Ok(5)
+    );
+    assert!(blocks!(space, space, space; five.to_integer::<u4096>()).is_ok());
+    assert!(blocks!(1 + space, space, 1 + space; five.to_integer::<Boxed>()).is_ok());
+    let inexact = blocks!(space, space, space; more.to_integer::<Boxed>());
+    assert_eq!(inexact, Err(INEXACT));
+
+    assert!(blocks!(space, space, space; five.to_decimal::<U4, U2, i64>()).is_ok());
+    assert!(blocks!(space, space, space; five.to_scaled::<U4, U2, i64>()).is_ok());
+    let inexact = blocks!(space, space, space; more.to_decimal::<U4, U2, i64>());
+    assert_eq!(inexact, Err(INEXACT));
+  }
+
+  // An integer of a number that its scale gives zeros.
+  for (text, space) in [("5e3", 0), ("5e300", 0), ("5e1000", 1)] {
+    let value = parse(text);
+    assert!(blocks!(space, space, space; value.to_integer::<u4096>()).is_ok());
+    assert!(blocks!(1 + space, space, 1 + space; value.to_integer::<Boxed>()).is_ok());
+  }
+  let thousands = parse("5e3");
+  assert_eq!(blocks!(0, 0, 0; thousands.to_integer::<u64>()), Ok(5000));
+  assert_eq!(blocks!(0, 0, 0; thousands.to_integer::<i128>()), Ok(5000));
+  assert!(blocks!(0, 0, 0; thousands.to_decimal::<U4, U2, i64>()).is_ok());
+  let inline = black_box(DynamicDecimal::<U38, i128>::parse("5e3").expect("a decimal"));
+  assert!(blocks!(1, 0, 1; inline.to_integer::<Boxed>()).is_ok());
+  // The bits of the number and of the power tell that the integer is too long, or only the integer
+  // does: `1.05 * 10^1233` has as many bits as `2^4096`.
+  for (text, space) in [("5e1300", 0), ("105e1231", 1)] {
+    let value = parse(text);
+    let refused = blocks!(space, space, space; value.to_integer::<u4096>());
+    assert_eq!(refused, Err(OUT_OF_RANGE), "{text}");
+    let refused = blocks!(space, space, space; value.to_integer::<Boxed>());
+    assert_eq!(refused, Err(OUT_OF_RANGE), "{text}");
+  }
+
+  // `0.1` has 55 digits as an `f64`, and the least `f64` has 751.
+  let (tenth, narrow, least) = (black_box(0.1), black_box(0.1_f32), black_box(5e-324));
+  for value in [
+    blocks!(1, 0, 1; Grown::exact_from_f64(tenth)),
+    blocks!(1, 0, 1; Grown::round_from_f64(tenth, 20, HalfEven)),
+    blocks!(1, 0, 1; Grown::shortest_from_f64(tenth)),
+    blocks!(1, 0, 1; Grown::exact_from_float(narrow)),
+    blocks!(1, 0, 1; Grown::round_from_float(narrow, 20, HalfEven)),
+    blocks!(1, 0, 1; Grown::shortest_from_float(narrow)),
+    blocks!(2, 1, 2; Grown::exact_from_f64(least)),
+    blocks!(2, 1, 2; Grown::round_from_f64(least, 1000, HalfEven)),
+    blocks!(1, 0, 1; Grown::shortest_from_f64(least)),
+  ] {
+    assert!(value.is_ok());
+  }
+  for (float, scale) in [(tenth, 0), (least, 323)] {
+    let zero = blocks!(0, 0, 0; Grown::round_from_f64(float, scale, HalfEven));
+    assert!(zero.expect("zero").is_zero());
+  }
+  let refused = blocks!(0, 0, 0; GrowableDecimal::<U20>::exact_from_f64(least));
+  assert_eq!(refused, Err(OUT_OF_RANGE));
+}
+
 /// Above the 512-byte staging limit (`U4160` = 520 bytes and `U8192` = 1024 bytes), every
 /// late-failing operation across `Box`, `Rc`, and `Arc` allocates at most one temporary block on
 /// failure (and no result), and at most one temporary block plus the result on success, at every
