@@ -9,10 +9,11 @@ use std::{
 };
 
 use karat::{
-  DecimalLimits, DynamicDecimal, DynamicDecimalError, Growable,
+  DecimalLimits, DynamicDecimal, DynamicDecimalError, Growable, RoundingMode,
   aliases::{D18, D76, D307},
   typenum::{U1, U18, U76, U307, U309, U4096, U1048576},
 };
+use num_bigint::BigUint;
 
 fn hash_of<T: Hash>(value: &T) -> u64 {
   let mut h = DefaultHasher::new();
@@ -232,4 +233,118 @@ fn ordering_normalization_hashing_and_is_integer_at_extremes() {
   assert_eq!(left.compare(&right_eq), Ordering::Equal);
   assert_eq!(left.compare(&right_gt), Ordering::Less);
   assert_eq!(hash_of(&left), hash_of(&right_eq));
+}
+
+/// Checks `rest * 10^zeros` at `scale`, with both signs. `rest` does not end in a zero.
+#[inline(never)]
+fn check_zeros(rest: &BigUint, zeros: u32, scale: i32) {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let value_of = |zeros: u32, negative: bool, scale: i32| {
+    let magnitude = rest * BigUint::from(10_u32).pow(zeros);
+    G4096::from_le_words(&magnitude.to_u64_digits(), negative, scale).unwrap()
+  };
+  // No scale is below `i32::MIN`.
+  let gone = zeros.min(scale.abs_diff(i32::MIN));
+  for negative in [false, true] {
+    let value = value_of(zeros, negative, scale);
+    let digits = rest.to_string().len() as u32;
+    assert_eq!(value.coefficient_digits(), digits + zeros, "{value:?}");
+    assert_eq!(value.significant_digits(), digits, "{value:?}");
+    let whole = i64::from(scale) <= i64::from(zeros);
+    assert_eq!(value.is_integer(), whole, "{value:?}");
+
+    let expected = value_of(zeros - gone, negative, scale - gone as i32);
+    let normalized = value.normalize();
+    assert_eq!(normalized.scale(), expected.scale(), "{value:?}");
+    assert_eq!(normalized, expected, "{value:?}");
+    assert_eq!(hash_of(&value), hash_of(&expected), "{value:?}");
+  }
+}
+
+/// A number ends in as many zeros as it has twos or fives, whichever are fewer.
+#[test]
+fn zeros_agree_with_exact_integers() {
+  let one = BigUint::from(1_u32);
+  let rests = [
+    one.clone(),
+    BigUint::from(3_u32) << 70_u32,
+    BigUint::from(5_u32).pow(40),
+    (one << 2400_u32) + 1_u32,
+  ];
+  let counts: &[u32] = if cfg!(miri) {
+    &[0, 19, 65]
+  } else {
+    &[0, 1, 18, 19, 26, 27, 28, 54, 63, 64, 65, 300]
+  };
+  for rest in &rests {
+    for &zeros in counts {
+      // As many places as zeros, one more, and room for twenty zeros and for none.
+      for scale in [zeros as i32, zeros as i32 + 1, i32::MIN + 20, i32::MIN] {
+        check_zeros(rest, zeros, scale);
+      }
+    }
+  }
+}
+
+/// Checks the text of `magnitude` and the float that it gives, with both signs.
+#[inline(never)]
+fn check_text(magnitude: &BigUint) {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let (words, digits) = (magnitude.to_u64_digits(), magnitude.to_string());
+  for (negative, sign) in [(false, ""), (true, "-")] {
+    let text = format!("{sign}{digits}");
+    let value = G4096::from_le_words(&words, negative, 0).unwrap();
+    assert_eq!(value.to_string(), text);
+    assert_eq!(G4096::parse(&text).unwrap(), value);
+
+    // Between a tenth and one.
+    let value = G4096::from_le_words(&words, negative, digits.len() as i32).unwrap();
+    let float: f64 = format!("{sign}0.{digits}").parse().unwrap();
+    assert_eq!(value.round_to_f64(RoundingMode::HalfEven), Ok(float));
+  }
+}
+
+#[test]
+fn text_agrees_with_exact_integers() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let (one, ten) = (BigUint::from(1_u32), BigUint::from(10_u32));
+  for bits in [64_u32, 65, 128, 1024, 1025] {
+    check_text(&(&one << (bits - 1)));
+    check_text(&((&one << bits) - 1_u32));
+  }
+  // Chunks of nineteen digits, and the lengths at which the digits leave the stack.
+  let lengths: Vec<u32> = if cfg!(miri) {
+    vec![19, 38, 317, 329]
+  } else {
+    (1..=20)
+      .map(|chunks| 19 * chunks)
+      .chain(306..=330)
+      .chain([4095])
+      .collect()
+  };
+  for &length in &lengths {
+    let power = ten.pow(length);
+    check_text(&(&power - 1_u32));
+    check_text(&power);
+  }
+  let exponents: &[u32] = if cfg!(miri) { &[645] } else { &[40, 645, 8000] };
+  for &exponent in exponents {
+    check_text(&BigUint::from(3_u32).pow(exponent));
+  }
+
+  // The longest exponents, `e2147483648` and `e-2147483647`.
+  for length in [1, 308] {
+    let nines = (ten.pow(length) - 1_u32).to_u64_digits();
+    for (scale, error) in [
+      (i32::MIN, DynamicDecimalError::OutOfRange),
+      (i32::MAX, DynamicDecimalError::Inexact),
+    ] {
+      let value = G4096::from_le_words(&nines, true, scale).unwrap();
+      assert_eq!(value.exact_to_f64(), Err(error), "{value:?}");
+      assert_eq!(value.shortest_to_f64(), Err(error), "{value:?}");
+    }
+  }
 }

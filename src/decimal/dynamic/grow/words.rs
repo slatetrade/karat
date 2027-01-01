@@ -231,15 +231,10 @@ pub(crate) fn with_scaled<T>(
   })
 }
 
-/// Builds the exact value `10^exp` in guarded `u64` words and returns `(buf, used)`.
+/// Returns `10^exp` and its length.
 #[cfg(test)]
 pub(crate) fn pow10_words(exp: u32) -> Result<(WorkBuf<u64>, usize), DynamicDecimalError> {
-  let cap = room_u64(u64::from(exp) + 1)?;
-  let mut buf = space(cap)?;
-  buf[0] = 1;
-  let mut used = 1;
-  mul_pow10_assign(&mut buf, &mut used, exp)?;
-  Ok((buf, used))
+  scale_up(&[1], exp, scaled_bits(&[1], exp))
 }
 
 /// Returns the bit length of `10^digits`, exact for every `u32`.
@@ -389,7 +384,7 @@ pub(crate) fn fits_decimal(words: &[u64], max_digits: u32) -> Result<bool, Dynam
 mod tests {
   use num_bigint::BigUint;
 
-  use super::*;
+  use super::{super::text::with_digits, *};
 
   fn sub_one(words: &[u64]) -> std::vec::Vec<u64> {
     let mut out = words.to_vec();
@@ -441,12 +436,10 @@ mod tests {
       assert!(!fits_decimal(exact, d).unwrap(), "10^{d} must not fit");
       assert!(!fits_decimal(&above, d).unwrap(), "10^{d} + 1 must not fit");
 
-      let (b_text, b_start) = format_mag_digits(&below).unwrap();
-      assert_eq!(b_text.len() - b_start, d as usize);
-      let (e_text, e_start) = format_mag_digits(exact).unwrap();
-      assert_eq!(e_text.len() - e_start, d as usize + 1);
-      let (a_text, a_start) = format_mag_digits(&above).unwrap();
-      assert_eq!(a_text.len() - a_start, d as usize + 1);
+      let digits = |words: &[u64]| with_digits(words, 0, |text, start| text.len() - start).unwrap();
+      assert_eq!(digits(&below), d as usize);
+      assert_eq!(digits(exact), d as usize + 1);
+      assert_eq!(digits(&above), d as usize + 1);
 
       // Values with the same bit length as 10^d on both sides of the boundary.
       let mut probe = exact.to_vec();
@@ -571,9 +564,10 @@ mod tests {
   #[test]
   fn pow10_bits_is_the_bit_length_of_the_power() {
     let last = if cfg!(miri) { 60 } else { 5000 };
-    let (mut pow, mut used) = pow10_words(0).unwrap();
+    // Ten has four bits.
+    let (mut pow, mut used) = scale_up(&[1], 0, 4 * u64::from(last)).unwrap();
     for d in 1..=last {
-      mul_pow10_assign(&mut pow, &mut used, 1).unwrap();
+      used = mul_pow10_in_place(&mut pow, used, 1);
       assert_eq!(pow10_bits(d), bit_length(&pow[..used]), "10^{d}");
     }
     assert_eq!(pow10_bits(1_048_576), 3_483_295);
