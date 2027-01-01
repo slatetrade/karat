@@ -11,14 +11,6 @@ on:
       - '**.md'
       - '**.txt'
       - 'art'
-  pull_request:
-    paths-ignore:
-      - 'README.md'
-      - 'COPYRIGHT'
-      - 'LICENSE*'
-      - '**.md'
-      - '**.txt'
-      - 'art'
   workflow_dispatch:
 
 concurrency:
@@ -48,7 +40,7 @@ jobs:
         run: |
           tokeit
       - name: Upload total loc to GitHub Gist
-        if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.LOC_GIST_ID != '' && env.HAS_GIST_PAT == 'true' }}
+        if: ${{ vars.LOC_GIST_ID != '' && env.HAS_GIST_PAT == 'true' }}
         env:
           LOC_GIST_ID: ${{ vars.LOC_GIST_ID }}
         uses: actions/github-script@v9

@@ -34,47 +34,45 @@ permissions:
 
 concurrency:
   # Only the newest commit is checked. A run started by hand has a group of its own.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_number) || '' }}-${{ github.event.label.name }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_number) || '' }}-${{ github.event.label.name != 'stack-full' && github.event.label.name || '' }}
   cancel-in-progress: true
 
 jobs:
+  # A pull request measures only with the label `stack-full`, and not because it gets another label.
   measure:
     name: stack (${{ matrix.target }}, opt-level ${{ matrix.opt }})
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'stack-full') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'stack-full'))
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: thumbv6m-none-eabi, opt: s, pr: true }
-          - { target: thumbv6m-none-eabi, opt: z, pr: false }
-          - { target: thumbv6m-none-eabi, opt: "3", pr: false }
-          - { target: thumbv6m-none-eabi, opt: "0", pr: false }
-          - { target: thumbv7em-none-eabihf, opt: s, pr: true }
-          - { target: thumbv7em-none-eabihf, opt: z, pr: false }
-          - { target: thumbv7em-none-eabihf, opt: "3", pr: false }
-          - { target: riscv32imc-unknown-none-elf, opt: s, pr: true }
-          - { target: riscv32imc-unknown-none-elf, opt: z, pr: false }
-          - { target: riscv32imc-unknown-none-elf, opt: "3", pr: false }
-          - { target: x86_64-unknown-linux-gnu, opt: "3", pr: true }
-          - { target: x86_64-unknown-linux-gnu, opt: "0", pr: true }
+          - { target: thumbv6m-none-eabi, opt: s }
+          - { target: thumbv6m-none-eabi, opt: z }
+          - { target: thumbv6m-none-eabi, opt: "3" }
+          - { target: thumbv6m-none-eabi, opt: "0" }
+          - { target: thumbv7em-none-eabihf, opt: s }
+          - { target: thumbv7em-none-eabihf, opt: z }
+          - { target: thumbv7em-none-eabihf, opt: "3" }
+          - { target: riscv32imc-unknown-none-elf, opt: s }
+          - { target: riscv32imc-unknown-none-elf, opt: z }
+          - { target: riscv32imc-unknown-none-elf, opt: "3" }
+          - { target: x86_64-unknown-linux-gnu, opt: "3" }
+          - { target: x86_64-unknown-linux-gnu, opt: "0" }
     env:
       CARGO_TERM_COLOR: always
-      # A pull request measures the cells marked `pr`, or every cell with the label `stack-full`;
-      # every other event measures every cell. A job's own `if` cannot read the matrix, so the
-      # steps of a cell that does not measure are skipped.
-      RUN: ${{ github.event_name != 'pull_request' || matrix.pr || contains(github.event.pull_request.labels.*.name, 'stack-full') }}
     steps:
       - uses: actions/checkout@v7
-        if: env.RUN == 'true'
       - name: Install Rust
-        if: env.RUN == 'true'
         run: |
           rustup update stable --no-self-update && rustup default stable
           rustup component add rust-src llvm-tools
       # A build with fat LTO and one codegen unit can need more memory than the runner has.
       - name: Add swap space
-        if: env.RUN == 'true'
         run: |
           free -h
           sudo fallocate -l 16G /mnt/karat-swap
@@ -83,15 +81,13 @@ jobs:
           sudo swapon /mnt/karat-swap
           free -h
       - name: Test the analysis
-        if: env.RUN == 'true'
         run: python3 ci/stack/stack.py selftest
       - name: Build and measure
-        if: env.RUN == 'true'
         env:
           STACK_RUSTFLAGS: ${{ inputs.rustflags }}
         run: ci/stack/measure.sh ${{ matrix.target }} ${{ matrix.opt }}
       - name: Upload the measurements
-        if: ${{ !cancelled() && env.RUN == 'true' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: stack-cell-${{ matrix.target }}-${{ matrix.opt }}
@@ -102,7 +98,7 @@ jobs:
   report:
     name: stack report
     needs: measure
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.measure.result != 'skipped' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
