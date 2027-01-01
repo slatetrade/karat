@@ -1577,3 +1577,346 @@ fn detached_integer_sign_preserves_range_and_syntax_errors() {
   }
   assert!(rejection::<NonZeroU256>(Value::String("-0x0".into())).ends_with(&invalid.to_string()));
 }
+
+fn agree<T: ScalarType>(values: &[Value]) {
+  for value in values {
+    assert_eq!(
+      <T as ScalarType>::is_valid(value),
+      <T as ScalarType>::parse(value.clone()).is_ok(),
+      "{} on {}",
+      core::any::type_name::<T>(),
+      format!("{value:?}").chars().take(160).collect::<String>()
+    );
+  }
+}
+
+/// A value of each kind, whatever the scalar reads.
+fn values_of_every_kind() -> Vec<Value> {
+  let mut values = [
+    "", " ", "-", "+", "0", "-0", "+0", "00", "1", "-1", "+1", "0x", "0X", "0x0", "0X0", "-0x0",
+    "+0x0", "+0x1", "-0x1", "0x-1", "0x+1", "-0x", "0x_1", "0xg", "x1", "0b1", " 1", "1 ", "_1",
+    "1_0", "1.5", "-1.5", ".5", "1.", "1e3", "1e-3", "NaN", "inf", "a",
+  ]
+  .map(|text| Value::String(text.into()))
+  .to_vec();
+  values.extend(
+    [0, 1, 127, 128, 255, 256, i64::MAX as u64, u64::MAX]
+      .map(|literal| Value::Number(Number::from(literal))),
+  );
+  values
+    .extend([-1, -128, -129, i64::MIN].map(|literal: i64| Value::Number(Number::from(literal))));
+  values.extend([
+    float_val(1.0),
+    float_val(1.5),
+    Value::Null,
+    Value::Boolean(true),
+    Value::List(Vec::new()),
+    binary(&[]),
+    binary(&[0]),
+  ]);
+  values
+}
+
+/// `2^exponent - 1`, `2^exponent` and `2^exponent + 1`, in decimal.
+fn decimal_near_power_of_two(exponent: u32) -> [String; 3] {
+  const BASE: u64 = 1_000_000_000;
+  // Limbs of nine digits, the lowest first.
+  let mut limbs = vec![1_u64];
+  let mut left = exponent;
+  while left > 0 {
+    let step = left.min(29);
+    let mut carry = 0;
+    for limb in &mut limbs {
+      let shifted = (*limb << step) + carry;
+      *limb = shifted % BASE;
+      carry = shifted / BASE;
+    }
+    while carry > 0 {
+      limbs.push(carry % BASE);
+      carry /= BASE;
+    }
+    left -= step;
+  }
+  let mut text = limbs.pop().unwrap().to_string();
+  text.extend(limbs.iter().rev().map(|limb| format!("{limb:09}")));
+  // A power of two ends in 1, 2, 4, 6 or 8, so its neighbours differ from it in that digit alone.
+  let last = text.pop().unwrap().to_digit(10).unwrap();
+  [last - 1, last, last + 1].map(|digit| format!("{text}{digit}"))
+}
+
+/// `2^exponent - 1`, `2^exponent` and `2^exponent + 1`, in hexadecimal.
+fn hex_near_power_of_two(exponent: u32) -> [String; 3] {
+  let zeros = (exponent / 4) as usize;
+  let top = 1_u32 << (exponent % 4);
+  let below = match (top - 1, "f".repeat(zeros)) {
+    (0, digits) if digits.is_empty() => "0".into(),
+    (0, digits) => digits,
+    (first, digits) => format!("{first:x}{digits}"),
+  };
+  let above = match zeros.checked_sub(1) {
+    None => format!("{:x}", top + 1),
+    Some(between) => format!("{top:x}{}1", "0".repeat(between)),
+  };
+  [below, format!("{top:x}{}", "0".repeat(zeros)), above]
+}
+
+/// The values at the edges of the integers of `bits` bits, signed and unsigned.
+fn integer_values(bits: u32) -> Vec<Value> {
+  let mut texts = Vec::new();
+  for exponent in [bits.saturating_sub(1), bits] {
+    for text in decimal_near_power_of_two(exponent) {
+      texts.extend(["", "+", "-", "0"].map(|prefix| format!("{prefix}{text}")));
+    }
+    for digits in hex_near_power_of_two(exponent) {
+      texts.extend(["0x", "0X0", "+0x", "-0x"].map(|prefix| format!("{prefix}{digits}")));
+    }
+  }
+  let zeros = "0".repeat(70_000);
+  texts.extend([
+    "9".repeat(70_000),
+    format!("{}z", "9".repeat(20_000)),
+    format!("{zeros}1"),
+    format!("0x{zeros}"),
+    format!("-0x{zeros}1"),
+    zeros,
+  ]);
+  let mut values = values_of_every_kind();
+  values.extend(texts.into_iter().map(Value::String));
+  values
+}
+
+/// The texts and the byte strings at the edges of a byte sequence of `bits` bits.
+fn byte_values(bits: u32) -> Vec<Value> {
+  let bytes = bits.div_ceil(8) as usize;
+  let rem = bits % 8;
+  let mut values = values_of_every_kind();
+  let mut texts = Vec::new();
+  for length in [
+    (2 * bytes).saturating_sub(2),
+    (2 * bytes).saturating_sub(1),
+    2 * bytes,
+    2 * bytes + 1,
+    2 * bytes + 2,
+  ] {
+    for digit in ["0", "f"] {
+      texts.extend(["", "0x", "0X"].map(|prefix| format!("{prefix}{}", digit.repeat(length))));
+    }
+  }
+  for length in [bytes.saturating_sub(1), bytes, bytes + 1] {
+    for byte in [0, 0xff] {
+      values.push(binary(&vec![byte; length]));
+    }
+  }
+  if bytes > 0 {
+    let zeros = "0".repeat(2 * bytes - 1);
+    texts.extend([
+      format!("g{zeros}"),
+      format!("{zeros}g"),
+      format!("+{zeros}"),
+      format!("-{zeros}"),
+    ]);
+    // The largest first byte, and the smallest one with an unused bit.
+    let largest = if rem == 0 { 0xff } else { (1_u8 << rem) - 1 };
+    let beyond = (rem != 0).then(|| 1_u8 << rem);
+    for first in [Some(largest), beyond].into_iter().flatten() {
+      texts.push(format!("0x{first:02x}{}", "f".repeat(2 * bytes - 2)));
+      let mut wire = vec![0; bytes];
+      wire[0] = first;
+      values.push(binary(&wire));
+    }
+  }
+  values.extend(texts.into_iter().map(Value::String));
+  values
+}
+
+#[test]
+fn integer_is_valid_agrees_with_parse() {
+  use karat::typenum::{U1, U7, U2048, U65536};
+
+  macro_rules! four {
+    ($values:expr, $($args:ty),+) => {{
+      agree::<Uint<$($args),+>>($values);
+      agree::<Int<$($args),+>>($values);
+      agree::<NonZeroUint<$($args),+>>($values);
+      agree::<NonZeroInt<$($args),+>>($values);
+    }};
+  }
+  macro_rules! widths {
+    ($($bits:ty: $width:literal, $limbs:literal;)+) => {$({
+      let values = integer_values($width);
+      // The default storage is inline.
+      four!(&values, $bits);
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      {
+        four!(&values, $bits, Box<[u64; $limbs]>);
+        four!(&values, $bits, Arc<[u64; $limbs]>);
+      }
+      #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+      four!(&values, $bits, triomphe::Arc<[u64; $limbs]>);
+    })+};
+  }
+
+  widths!(
+    U0: 0, 0;
+    U1: 1, 1;
+    U7: 7, 1;
+    U8: 8, 1;
+    U64: 64, 1;
+    U256: 256, 4;
+    U2048: 2048, 32;
+    U65536: 65536, 1024;
+  );
+
+  // The same in a storage above the 512 bytes up to which a text is read in place.
+  #[cfg(any(
+    feature = "std",
+    feature = "alloc",
+    all(feature = "triomphe", target_has_atomic = "ptr")
+  ))]
+  {
+    use karat::typenum::{U128, U130};
+
+    macro_rules! long {
+      ($($bits:ty: $width:literal;)+) => {$({
+        let values = integer_values($width);
+        #[cfg(any(feature = "std", feature = "alloc"))]
+        four!(&values, $bits, Box<[u64; 65]>);
+        #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+        four!(&values, $bits, triomphe::Arc<[u64; 65]>);
+      })+};
+    }
+
+    long!(
+      U0: 0;
+      U1: 1;
+      U8: 8;
+      U64: 64;
+      U128: 128;
+      U130: 130;
+      U256: 256;
+    );
+  }
+}
+
+/// A scan of the digits decides these checks. They take no array of the width of the type, so a
+/// small stack is enough.
+#[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+#[test]
+fn wide_integers_are_checked_on_a_small_stack() {
+  use karat::typenum::{U1, U67108864};
+
+  type Wide = NonZeroUint<U67108864, triomphe::Arc<[u64; 1_048_576]>>;
+  // One bit, in a storage above the 512 bytes up to which a text is read in place.
+  type Bit = Uint<U1, triomphe::Arc<[u64; 65]>>;
+
+  let checks = || {
+    let text = |text: &str| Value::String(text.to_string());
+    let long = format!("1{}", "0".repeat(40));
+    assert!(!<Wide as ScalarType>::is_valid(&Value::Number(
+      Number::from(0)
+    )));
+    assert!(<Wide as ScalarType>::is_valid(&Value::Number(
+      Number::from(1)
+    )));
+    assert!(!<Wide as ScalarType>::is_valid(&text("0")));
+    assert!(<Wide as ScalarType>::is_valid(&text("1")));
+    assert!(<Wide as ScalarType>::is_valid(&text(&long)));
+    assert!(!<Wide as ScalarType>::is_valid(&text(&format!("{long}!"))));
+    assert!(<Bit as ScalarType>::is_valid(&text("1")));
+    assert!(!<Bit as ScalarType>::is_valid(&text("2")));
+    assert!(!<Bit as ScalarType>::is_valid(&text("10")));
+  };
+  let thread = thread::Builder::new().stack_size(256 * 1024);
+  thread.spawn(checks).unwrap().join().unwrap();
+}
+
+#[test]
+fn byte_is_valid_agrees_with_parse() {
+  use karat::typenum::{U1, U7, U2048, U65536};
+
+  macro_rules! three {
+    ($values:expr, $($args:ty),+) => {{
+      agree::<FixedHash<$($args),+>>($values);
+      agree::<FixedBytes<$($args),+>>($values);
+      agree::<FixedBits<$($args),+>>($values);
+    }};
+  }
+  macro_rules! widths {
+    ($($bits:ty: $width:literal, $limbs:literal;)+) => {$({
+      let values = byte_values($width);
+      three!(&values, $bits, [u64; $limbs]);
+      #[cfg(any(feature = "std", feature = "alloc"))]
+      {
+        three!(&values, $bits, Box<[u64; $limbs]>);
+        three!(&values, $bits, Arc<[u64; $limbs]>);
+      }
+      #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+      three!(&values, $bits, triomphe::Arc<[u64; $limbs]>);
+    })+};
+  }
+
+  widths!(
+    U0: 0, 0;
+    U1: 1, 1;
+    U7: 7, 1;
+    U8: 8, 1;
+    U64: 64, 1;
+    U256: 256, 4;
+    U2048: 2048, 32;
+    U65536: 65536, 1024;
+  );
+}
+
+#[test]
+fn decimal_is_valid_agrees_with_parse() {
+  use karat::typenum::U38;
+
+  let mut values = values_of_every_kind();
+  let mut texts = Vec::new();
+  for count in [1, 2, 3, 4, 5, 8, 9, 10, 11, 18, 19, 38, 39, 76, 77, 78] {
+    let nines = "9".repeat(count);
+    texts.extend([
+      format!("-{nines}"),
+      format!("0.{nines}"),
+      format!("{nines}.{nines}"),
+      nines,
+    ]);
+  }
+  for places in [65_535, 65_536] {
+    let zeros = "0".repeat(places);
+    texts.extend([
+      format!("0.{zeros}"),
+      format!("1.{zeros}"),
+      format!("0.{zeros}1"),
+      format!("0e-{places}"),
+    ]);
+  }
+  values.extend(texts.into_iter().map(Value::String));
+
+  macro_rules! both {
+    ($($decimal:ty),+ $(,)?) => {$(
+      agree::<$decimal>(&values);
+      agree::<Scaled<$decimal>>(&values);
+    )+};
+  }
+
+  both!(
+    Decimal<U2, U2>,
+    Decimal<U10, U8, i64>,
+    Decimal<U10, U2, u64>,
+    Decimal<U38, U38, Int<U256, [u64; 4]>>,
+    Decimal<U38, U38, Uint<U256, [u64; 4]>>,
+  );
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  both!(
+    Decimal<U38, U38, Int<U256, Box<[u64; 4]>>>,
+    Decimal<U38, U38, Uint<U256, Box<[u64; 4]>>>,
+    Decimal<U38, U38, Int<U256, Arc<[u64; 4]>>>,
+    Decimal<U38, U38, Uint<U256, Arc<[u64; 4]>>>,
+  );
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  both!(
+    Decimal<U38, U38, Int<U256, triomphe::Arc<[u64; 4]>>>,
+    Decimal<U38, U38, Uint<U256, triomphe::Arc<[u64; 4]>>>,
+  );
+}

@@ -937,7 +937,8 @@ jobs:
         cargo test --test alloy_primitives --no-default-features --features alloc,alloy-primitives
         cargo test --test alloy_primitives --no-default-features --features alloy-primitives,triomphe
         cargo test --test async_graphql --features async-graphql,triomphe
-        cargo test --test allocations --features async-graphql,triomphe -- graphql_signed_text
+        cargo test --test allocations --features async-graphql,triomphe -- graphql_
+        cargo test --test allocations --features async-graphql,zeroize,triomphe -- graphql_checks_build
         cargo test --test async_graphql --no-default-features --features async-graphql
         cargo test --test async_graphql --no-default-features --features alloc,async-graphql
         cargo test --test async_graphql --no-default-features --features async-graphql,triomphe
