@@ -6854,6 +6854,33 @@ mod with_rand {
     }
   }
 
+  /// A draw takes one block for its value, and a zero does not keep it.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn a_growable_zero_that_is_drawn_keeps_no_block() {
+    use karat::GrowableDecimal;
+
+    type Sampler = <GrowableDecimal as SampleUniform>::Sampler;
+    let parse = |text: &str| black_box(<GrowableDecimal>::parse(text).expect("a decimal"));
+    let (low, high) = (parse("-1"), parse("1"));
+    let range = Uniform::<GrowableDecimal>::new_inclusive(&low, &high).expect("a range");
+    let mut rng = black_box(Congruential(42));
+    let mut zeros = 0;
+    for _ in 0..16 {
+      let drawn = counted(|| range.sample(&mut rng));
+      let single = counted(|| {
+        <Sampler as UniformSampler>::sample_single_inclusive(&low, &high, &mut rng)
+          .expect("a range")
+      });
+      for (value, counts) in [drawn, single] {
+        let zero = usize::from(value.is_zero());
+        assert_eq!(counts, [1, zero]);
+        zeros += zero;
+      }
+    }
+    assert!((1..32).contains(&zeros));
+  }
+
   macro_rules! heap_rand {
     ($module:ident, $pointer:ident) => {
       mod $module {
@@ -9235,6 +9262,39 @@ fn growable_decimal_storage_allocations_and_reuse() {
     allocs_checked <= 4,
     "checked_sum allocated {allocs_checked} blocks (max 4)"
   );
+}
+
+/// A growable zero that an operation computes keeps no block: what the operation took, it freed.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn computed_growable_zeros_keep_no_block() {
+  use karat::{GrowableDecimal, RoundingMode};
+
+  fn check(operation: impl FnOnce() -> GrowableDecimal) {
+    let (zero, [allocations, frees]) = counted(operation);
+    assert!(zero.is_zero());
+    assert_ne!(allocations, 0);
+    assert_eq!(allocations, frees);
+  }
+  let parse = |text: &str| black_box(<GrowableDecimal>::parse(text).expect("a decimal"));
+
+  // Less than half a unit, in one word and in six.
+  for text in ["0.4".to_string(), format!("0.{}", "4".repeat(100))] {
+    let value = parse(&text);
+    check(|| {
+      value
+        .rescale(0, RoundingMode::HalfEven)
+        .expect("zero at scale 0")
+    });
+  }
+  // A multiple of a divisor of three words, at the scale of the divisor and at a finer one.
+  let divisor = format!("1{}1", "0".repeat(40));
+  let multiples = [format!("{divisor}000"), format!("-{divisor}000.00")];
+  let divisor = parse(&divisor);
+  for multiple in multiples {
+    let multiple = parse(&multiple);
+    check(|| &multiple % &divisor);
+  }
 }
 
 /// Above the 512-byte staging limit (`U4160` = 520 bytes and `U8192` = 1024 bytes), every
