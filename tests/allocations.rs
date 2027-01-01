@@ -6295,12 +6295,69 @@ mod decimal_maths {
 #[cfg(feature = "num-traits")]
 mod with_num_traits {
   use karat::{
-    Decimal, HalfEven, Rounded, Scaled,
-    typenum::{U20, U56},
+    Decimal, DynamicDecimal, HalfEven, Rounded, Scaled,
+    typenum::{U20, U56, U76},
   };
   use num_traits::{CheckedEuclid, Euclid, One, Pow, Saturating as NumSaturating};
 
   use super::*;
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn a_growable_one_is_recognized_without_building_it() {
+    use karat::{
+      GrowableDecimal,
+      typenum::{U2, U4096},
+    };
+
+    let parse = |text: &str| black_box(GrowableDecimal::<U4096>::parse(text).expect("a decimal"));
+
+    // The sign, the scale, the length and the digits at the low end tell, or a power that the stack
+    // holds.
+    for (text, expected) in [
+      ("0".to_string(), false),
+      ("-1".to_string(), false),
+      ("1e1".to_string(), false),
+      ("0.1".to_string(), false),
+      ("1.01".to_string(), false),
+      ("-1.00".to_string(), false),
+      ("2.00".to_string(), false),
+      ("1".to_string(), true),
+      ("1.00".to_string(), true),
+      (format!("1.{}", "0".repeat(38)), true),
+      (format!("1.{}", "0".repeat(39)), true),
+      (format!("1.{}", "0".repeat(326)), true),
+      (format!("1.{}1", "0".repeat(3999)), false),
+      // `10^39 + 2^64` has the length and the low zeros of `10^39`, and `14 * 10^40` and
+      // `14 * 10^4000` have those of `10^41` and `10^4001`.
+      (
+        "1.000000000000000000018446744073709551616".to_string(),
+        false,
+      ),
+      (format!("1.4{}", "0".repeat(40)), false),
+      (format!("1.4{}", "0".repeat(4000)), false),
+    ] {
+      let value = parse(&text);
+      assert_eq!(allocates!(0, 0; One::is_one(&value)), expected, "{text}");
+    }
+    // A longer power is built to be compared with, and freed.
+    let longest = parse(&format!("1.{}", "0".repeat(4000)));
+    assert!(allocates!(1, 1; One::is_one(&longest)));
+    // So is one for a value that differs from it only above the digits that are looked at first,
+    // which are in the words 62 and 63.
+    let mut words = [0; 208];
+    assert_eq!(longest.copy_magnitude_to(&mut words), Ok(208));
+    words[64] ^= 1;
+    let near = GrowableDecimal::<U4096>::from_le_words(&words, false, 4000).expect("a decimal");
+    let near = black_box(near);
+    assert!(!allocates!(1, 1; One::is_one(&near)));
+    // No value is `1` at a negative scale, or at a scale that leaves no room for the digit.
+    for scale in [2, -1] {
+      let value = GrowableDecimal::<U2>::from_le_words(&[1], false, scale).expect("a decimal");
+      let value = black_box(value);
+      assert!(!allocates!(0, 0; One::is_one(&value)));
+    }
+  }
 
   macro_rules! heap_num_traits {
     ($module:ident, $pointer:ident, $replaced:literal) => {
@@ -6384,6 +6441,18 @@ mod with_num_traits {
           let (one, half) = (rounded("1"), rounded("0.5"));
           assert!(allocates!(0, 0; One::is_one(&one)));
           assert!(!allocates!(0, 0; One::is_one(&half)));
+          for (text, expected) in [
+            ("1", true),
+            ("1.00", true),
+            ("1.01", false),
+            ("0.1", false),
+            ("1e1", false),
+            ("-1", false),
+            ("0", false),
+          ] {
+            let value = black_box(DynamicDecimal::<U76, HeapInt>::parse(text).expect("a decimal"));
+            assert_eq!(allocates!(0, 0; One::is_one(&value)), expected, "{text}");
+          }
         }
 
         /// A sum and a difference, also a limit, go into the left operand, and the right one is
@@ -6472,14 +6541,16 @@ mod with_num_traits {
 }
 
 /// The sampling of `rand` builds each value that it returns once, however many trials it takes, a
-/// sampler its two limits, and nothing for an empty range.
+/// sampler its two limits, and nothing for an empty range. A growable range also takes a block for
+/// a bound that it converts.
 #[cfg(feature = "rand")]
 mod with_rand {
   use core::convert::Infallible;
 
   use karat::{
-    Decimal, HalfEven, Rounded,
-    typenum::{U20, U56},
+    Decimal, DynamicDecimal, HalfEven, Rounded,
+    traits::VariableScale,
+    typenum::{U20, U28, U56, U76, U96},
   };
   use rand::{
     Rng, RngExt, TryRng,
@@ -6569,6 +6640,220 @@ mod with_rand {
     assert!(empty.is_err());
   }
 
+  /// Checks that the ranges of a run-time decimal build what they return and nothing beside it,
+  /// where the two bounds have different scales.
+  fn check_dynamic_ranges<T>(low: &str, high: &str)
+  where
+    T: VariableScale + SampleUniform,
+  {
+    let parse = |text: &str| black_box(T::parse(text).expect("a decimal"));
+    let (low, high) = (parse(low), parse(high));
+    let mut rng = black_box(Congruential(42));
+
+    let closed = allocates!(2, 0; Uniform::<T>::new_inclusive(&low, &high)).expect("a range");
+    allocates!(1, 0; closed.sample(&mut rng));
+    let open = allocates!(2, 0; Uniform::<T>::new(&low, &high)).expect("a range");
+    allocates!(1, 0; open.sample(&mut rng));
+    let drawn =
+      allocates!(1, 0; <T::Sampler as UniformSampler>::sample_single(&low, &high, &mut rng));
+    assert!(drawn.is_ok());
+    let drawn = allocates!(
+      1, 0; <T::Sampler as UniformSampler>::sample_single_inclusive(&low, &high, &mut rng)
+    );
+    assert!(drawn.is_ok());
+
+    // One value: its sampler hands out clones.
+    let (_, [cloned, _]) = counted(|| low.clone());
+    let one = allocates!(2, 0; Uniform::<T>::new_inclusive(&low, &low)).expect("a range");
+    allocates!(cloned, 0; one.sample(&mut rng));
+    let drawn = allocates!(
+      1, 0; <T::Sampler as UniformSampler>::sample_single_inclusive(&low, &low, &mut rng)
+    );
+    assert!(drawn.is_ok());
+
+    assert!(allocates!(0, 0; Uniform::<T>::new(&high, &low)).is_err());
+    assert!(allocates!(0, 0; Uniform::<T>::new_inclusive(&high, &low)).is_err());
+    assert!(allocates!(0, 0; Uniform::<T>::new(&low, &low)).is_err());
+    let empty =
+      allocates!(0, 0; <T::Sampler as UniformSampler>::sample_single(&high, &low, &mut rng));
+    assert!(empty.is_err());
+  }
+
+  /// Checks that bounds without a common scale and a generator that panics leave no block behind.
+  /// `large` has too many digits at the scale of `fine`, and `0..large` takes two words.
+  fn check_dynamic_refusals<T>(fine: &str, large: &str)
+  where
+    T: VariableScale + SampleUniform,
+  {
+    let parse = |text: &str| black_box(T::parse(text).expect("a decimal"));
+    let (fine, large, zero) = (parse(fine), parse(large), parse("0"));
+    let mut rng = black_box(Congruential(42));
+    assert!(allocates!(0, 0; Uniform::<T>::new(&fine, &large)).is_err());
+    assert!(allocates!(0, 0; Uniform::<T>::new_inclusive(&fine, &large)).is_err());
+    let refused =
+      allocates!(0, 0; <T::Sampler as UniformSampler>::sample_single(&fine, &large, &mut rng));
+    assert!(refused.is_err());
+
+    let mut rng = black_box(PanicOnSecondWord(0));
+    assert_panics_without_allocating(|| {
+      <T::Sampler as UniformSampler>::sample_single(&zero, &large, &mut rng)
+    });
+    assert_eq!(rng.0, 2);
+    let range = Uniform::<T>::new(&zero, &large).expect("a range");
+    let mut rng = black_box(PanicOnSecondWord(0));
+    assert_panics_without_allocating(|| range.sample(&mut rng));
+    assert_eq!(rng.0, 2);
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn growable_ranges_convert_each_bound_once() {
+    use karat::{
+      GrowableDecimal,
+      typenum::{U2, U4096, U8192},
+    };
+    use rand::distr::uniform::Error;
+
+    type Grown = GrowableDecimal<U4096>;
+    type Sampler = <Grown as SampleUniform>::Sampler;
+    let parse = |text: &str| black_box(Grown::parse(text).expect("a decimal"));
+    let mut rng = black_box(Congruential(42));
+
+    // Bounds of one scale are borrowed: a sampler builds its two limits, and a draw its value.
+    for (low, high) in [("1.50", "2.50"), ("-2.50", "-1.50")] {
+      let (low, high) = (parse(low), parse(high));
+      let closed = allocates!(2, 0; Uniform::<Grown>::new_inclusive(&low, &high));
+      let closed = closed.expect("a range");
+      allocates!(1, 0; closed.sample(&mut rng));
+      let open = allocates!(2, 0; Uniform::<Grown>::new(&low, &high)).expect("a range");
+      allocates!(1, 0; open.sample(&mut rng));
+      let drawn =
+        allocates!(1, 0; <Sampler as UniformSampler>::sample_single(&low, &high, &mut rng));
+      assert!(drawn.is_ok());
+      let drawn = allocates!(
+        1, 0; <Sampler as UniformSampler>::sample_single_inclusive(&low, &high, &mut rng)
+      );
+      assert!(drawn.is_ok());
+    }
+
+    // The low bound is converted, and the sampler keeps it.
+    let (low, high) = (parse("1.5"), parse("2.50"));
+    let closed = allocates!(2, 0; Uniform::<Grown>::new_inclusive(&low, &high));
+    assert!(closed.is_ok());
+    let drawn =
+      allocates!(2, 1; <Sampler as UniformSampler>::sample_single_inclusive(&low, &high, &mut rng));
+    assert!(drawn.is_ok());
+
+    // The high bound is converted, and the sampler keeps it.
+    let (low, high) = (parse("1.50"), parse("2.5"));
+    let closed = allocates!(2, 0; Uniform::<Grown>::new_inclusive(&low, &high));
+    assert!(closed.is_ok());
+    let drawn =
+      allocates!(2, 1; <Sampler as UniformSampler>::sample_single_inclusive(&low, &high, &mut rng));
+    assert!(drawn.is_ok());
+
+    // The last value of an open range is one unit below its high bound: in the block of a bound
+    // that was converted, in one of its own, or in none for zero.
+    for (low, high, blocks) in [("1.50", "2.5", 2), ("-5", "0", 2), ("-5", "1", 1)] {
+      let (low, high) = (parse(low), parse(high));
+      let open = allocates!(blocks, 0; Uniform::<Grown>::new(&low, &high));
+      assert!(open.is_ok());
+    }
+
+    // A range of one value has nothing to draw.
+    let nines = "9".repeat(4096);
+    for text in ["1.50", nines.as_str()] {
+      let value = parse(text);
+      let one = allocates!(2, 0; Uniform::<Grown>::new_inclusive(&value, &value)).expect("a range");
+      allocates!(1, 0; one.sample(&mut rng));
+      let drawn = allocates!(
+        1, 0; <Sampler as UniformSampler>::sample_single_inclusive(&value, &value, &mut rng)
+      );
+      assert!(drawn.is_ok());
+    }
+
+    // That value takes the block of a bound that was converted.
+    let (low, high) = (parse("1.50"), parse("1.5"));
+    let drawn =
+      allocates!(1, 0; <Sampler as UniformSampler>::sample_single_inclusive(&low, &high, &mut rng));
+    assert_eq!(drawn.expect("a range").to_string(), "1.50");
+    let low = parse("1.49");
+    let drawn = allocates!(1, 0; <Sampler as UniformSampler>::sample_single(&low, &high, &mut rng));
+    assert_eq!(drawn.expect("a range").to_string(), "1.49");
+
+    let (low, high) = (parse("1.50"), parse("2.50"));
+    assert!(allocates!(0, 0; Uniform::<Grown>::new(&high, &low)).is_err());
+    assert!(allocates!(0, 0; Uniform::<Grown>::new_inclusive(&high, &low)).is_err());
+    assert!(allocates!(0, 0; Uniform::<Grown>::new(&low, &low)).is_err());
+    assert!(
+      allocates!(0, 0; <Sampler as UniformSampler>::sample_single(&high, &low, &mut rng)).is_err()
+    );
+    assert!(
+      allocates!(0, 0; <Sampler as UniformSampler>::sample_single_inclusive(&high, &low, &mut rng))
+        .is_err()
+    );
+    assert!(
+      allocates!(0, 0; <Sampler as UniformSampler>::sample_single(&low, &low, &mut rng)).is_err()
+    );
+
+    // `99` has too many digits at the scale of `0.1`.
+    type Two = GrowableDecimal<U2>;
+    let parse_two = |text: &str| black_box(Two::parse(text).expect("a decimal"));
+    let (tenth, most) = (parse_two("0.1"), parse_two("99"));
+    assert!(allocates!(0, 0; Uniform::<Two>::new(&tenth, &most)).is_err());
+    assert!(allocates!(0, 0; Uniform::<Two>::new_inclusive(&tenth, &most)).is_err());
+
+    // A span of more than sixteen words takes no block either.
+    let zero = parse("0");
+    let wide = black_box(parse("1e350").rescale_exact(0).expect("a decimal"));
+    let drawn =
+      allocates!(1, 0; <Sampler as UniformSampler>::sample_single(&zero, &wide, &mut rng));
+    assert!(drawn.is_ok());
+    let (low, high) = (parse("1"), parse(&format!("2.{}", "0".repeat(4000))));
+    let closed = allocates!(2, 0; Uniform::<Grown>::new_inclusive(&low, &high));
+    assert!(closed.is_ok());
+    let drawn = allocates!(
+      2, 1; <Sampler as UniformSampler>::sample_single_inclusive(&low, &high, &mut rng)
+    );
+    assert!(drawn.is_ok());
+
+    // An empty range is refused before a bound is converted, unless only the digits of more than
+    // sixteen words tell.
+    for (low, high, blocks) in [
+      ("1".to_string(), "0e-4000".to_string(), 0),
+      ("2".to_string(), format!("1.{}", "0".repeat(4000)), 0),
+      ("1.5".to_string(), "1.50".to_string(), 0),
+      (format!("2.{}", "0".repeat(39)), "2".to_string(), 0),
+      (format!("2.{}", "0".repeat(4000)), "2".to_string(), 1),
+    ] {
+      let (low, high) = (parse(&low), parse(&high));
+      let open = allocates!(blocks, blocks; Uniform::<Grown>::new(&low, &high));
+      assert_eq!(open.err(), Some(Error::EmptyRange));
+      let drawn = allocates!(
+        blocks, blocks; <Sampler as UniformSampler>::sample_single(&low, &high, &mut rng)
+      );
+      assert_eq!(drawn.err(), Some(Error::EmptyRange));
+    }
+
+    // 8192 digits have no room for one more. Their length tells, unless it is that of `10^8191`,
+    // which is then built to compare with.
+    type Longer = GrowableDecimal<U8192>;
+    let parse_longer = |text: &str| black_box(Longer::parse(text).expect("a decimal"));
+    let tenth = parse_longer("0.1");
+    for (high, blocks) in [("9".repeat(8192), 0), (format!("1{}", "0".repeat(8191)), 1)] {
+      let high = parse_longer(&high);
+      let open = allocates!(blocks, blocks; Uniform::<Longer>::new(&tenth, &high));
+      assert_eq!(open.err(), Some(Error::NonFinite));
+      let drawn = allocates!(
+        blocks, blocks;
+        <<Longer as SampleUniform>::Sampler as UniformSampler>::sample_single(
+          &tenth, &high, &mut rng
+        )
+      );
+      assert_eq!(drawn.err(), Some(Error::NonFinite));
+    }
+  }
+
   macro_rules! heap_rand {
     ($module:ident, $pointer:ident) => {
       mod $module {
@@ -6601,6 +6886,17 @@ mod with_rand {
           allocates!(1, 0; rng.random::<NonZeroUint<U256, $pointer<[u64; 4]>>>());
           allocates!(1, 0; rng.random::<FixedBits<U256, $pointer<[u64; 4]>>>());
           allocates!(1, 0; rng.random::<FixedBytes<U256, $pointer<[u8; 32]>>>());
+        }
+
+        #[test]
+        fn ranges_of_run_time_decimals_build_what_they_return() {
+          type Wide = DynamicDecimal<U76, HeapInt>;
+          type Small = DynamicDecimal<U28, Uint<U96, $pointer<[u32; 3]>>>;
+
+          check_dynamic_ranges::<Wide>("-1.5", "2.50");
+          check_dynamic_ranges::<Small>("0.5", "2.50");
+          check_dynamic_refusals::<Wide>("1e-76", "1e24");
+          check_dynamic_refusals::<Small>("1e-28", "1e24");
         }
       }
     };
@@ -7520,6 +7816,24 @@ fn graphql_signed_text_needs_no_joined_buffer() {
   assert!(!allocates!(0, 0; <Signed as ScalarType>::is_valid(&long)));
 }
 
+#[cfg(all(feature = "async-graphql", any(feature = "std", feature = "alloc")))]
+#[test]
+fn graphql_checks_a_run_time_decimal_without_building_it() {
+  use async_graphql::{ScalarType, Value};
+  use karat::{
+    DynamicDecimal, GrowableDecimal,
+    typenum::{U76, U4096},
+  };
+
+  type Boxed = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+  type Long = GrowableDecimal<U4096>;
+  let nines = |digits: usize| black_box(Value::String("9".repeat(digits)));
+  let (short, long) = (nines(76), nines(4096));
+  assert!(allocates!(0, 0; <Boxed as ScalarType>::is_valid(&short)));
+  assert!(!allocates!(0, 0; <Boxed as ScalarType>::is_valid(&long)));
+  assert!(allocates!(0, 0; <Long as ScalarType>::is_valid(&long)));
+}
+
 #[cfg(all(feature = "rkyv", any(feature = "std", feature = "alloc")))]
 #[test]
 fn archive_allocates_only_the_result() {
@@ -7593,6 +7907,20 @@ mod with_scale {
       let mut reader = parity_scale_codec::MemTrackingInput::new(&mut input, 1);
       assert!(allocates!(0, 0; Wide::decode(&mut reader)).is_err());
     }
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn a_growable_decimal_without_its_scale_takes_no_block() {
+    use karat::GrowableDecimal;
+
+    // A sign, the compact length 1 and the magnitude, without the scale and with it.
+    let short = black_box([0_u8, 4, 1]);
+    let result = allocates!(0, 0; GrowableDecimal::<U100>::decode(&mut &short[..]));
+    assert!(result.is_err());
+    let whole = black_box([0_u8, 4, 1, 0, 0, 0, 0]);
+    let value = allocates!(1, 0; GrowableDecimal::<U100>::decode(&mut &whole[..])).unwrap();
+    assert_eq!(value.to_string(), "1");
   }
 }
 
@@ -8099,9 +8427,9 @@ fn dynamic_bigdecimal_adapter_allocations() {
     num_bigint::{BigInt as BdInt, BigUint as BdUint, Sign as BdSign},
   };
   use karat::{
-    DynamicDecimal, DynamicDecimalError,
+    DynamicDecimal, DynamicDecimalError, GrowableDecimal,
     aliases::{D38, D307},
-    typenum::{U76, U256, U308, U1024},
+    typenum::{U76, U256, U308, U1024, U4096, U16384},
     u1024,
   };
 
@@ -8174,6 +8502,37 @@ fn dynamic_bigdecimal_adapter_allocations() {
   assert_eq!(
     exported_small.as_bigint_and_scale(),
     small_bd.as_bigint_and_scale()
+  );
+
+  // A growable value of more than sixteen words keeps the block that the import fills.
+  type Grown = GrowableDecimal<U4096>;
+  let ten = BdUint::from(10_u32);
+  let long_bd = black_box(Bd::new(
+    BdInt::from_biguint(BdSign::Plus, ten.pow(400) - 1_u32),
+    7,
+  ));
+  let too_long_bd = black_box(Bd::new(BdInt::from_biguint(BdSign::Plus, ten.pow(4100)), 0));
+  let long = allocates!(1, 0; Grown::try_from(&long_bd)).unwrap();
+  let exported_long = Bd::try_from(&long).unwrap();
+  assert_eq!(
+    exported_long.as_bigint_and_scale(),
+    long_bd.as_bigint_and_scale()
+  );
+  let small = allocates!(1, 0; Grown::try_from(&small_bd)).unwrap();
+  assert_eq!(small.to_string(), "-12.3400");
+  assert_eq!(
+    allocates!(0, 0; Grown::try_from(&too_long_bd)),
+    Err(DynamicDecimalError::OutOfRange)
+  );
+
+  // `2^54427` has one bit more than `10^16384`, which its length alone tells.
+  let one_over = black_box(Bd::new(
+    BdInt::from_biguint(BdSign::Plus, BdUint::from(1_u32) << 54_427_u32),
+    0,
+  ));
+  assert_eq!(
+    allocates!(0, 0; GrowableDecimal::<U16384>::try_from(&one_over)),
+    Err(DynamicDecimalError::OutOfRange)
   );
 }
 
@@ -8453,7 +8812,11 @@ fn dynamic_decimal_serde_allocations() {
 #[test]
 fn dynamic_decimal_postgres_types_allocations() {
   use ::postgres_types::{FromSql, ToSql, Type, private::BytesMut};
-  use karat::{DynamicDecimal, aliases::D18, typenum::U76};
+  use karat::{
+    DynamicDecimal, GrowableDecimal,
+    aliases::D18,
+    typenum::{U76, U4096, U8192},
+  };
 
   type BoxWide = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
 
@@ -8478,6 +8841,215 @@ fn dynamic_decimal_postgres_types_allocations() {
   let len_before = out.len();
   assert!(allocates!(1, 0; neg_scale.to_sql(&Type::NUMERIC, &mut out)).is_err());
   assert_eq!(out.len(), len_before);
+
+  type Grown = GrowableDecimal<U4096>;
+  let mut out = BytesMut::with_capacity(1024);
+  let short = allocates!(1, 0; Grown::from_sql(&Type::NUMERIC, black_box(&wire))).unwrap();
+  allocates!(0, 0; short.to_sql(&Type::NUMERIC, &mut out).unwrap());
+  assert_eq!(out.as_ref(), &wire);
+
+  // More than sixteen words are written by way of two buffers, and read into the one kept.
+  let long = format!("{}.1234500", "9".repeat(393));
+  let long = black_box(Grown::parse(&long).unwrap());
+  out.clear();
+  allocates!(2, 2; long.to_sql(&Type::NUMERIC, &mut out).unwrap());
+  let back = allocates!(1, 0; Grown::from_sql(&Type::NUMERIC, black_box(&out[..]))).unwrap();
+  assert_eq!(back.as_parts(), long.as_parts());
+
+  // Sixteen words of ones have 309 digits, which the groups on the stack hold.
+  for scale in 0..4 {
+    let most = black_box(Grown::from_le_words(&[u64::MAX; 16], false, scale).unwrap());
+    out.clear();
+    allocates!(0, 0; most.to_sql(&Type::NUMERIC, &mut out).unwrap());
+    let back = allocates!(1, 0; Grown::from_sql(&Type::NUMERIC, black_box(&out[..]))).unwrap();
+    assert_eq!(back.as_parts(), most.as_parts(), "scale {scale}");
+  }
+
+  // 2048 groups of 9999 and the weight 2047: 8192 nines, the most that the budget holds.
+  type Longest = GrowableDecimal<U8192>;
+  let mut wire = vec![0x08_u8, 0x00, 0x07, 0xff, 0x00, 0x00, 0x00, 0x00];
+  wire.extend(std::iter::repeat_n(9999_u16.to_be_bytes(), 2048).flatten());
+  let most = allocates!(1, 0; Longest::from_sql(&Type::NUMERIC, black_box(&wire))).unwrap();
+  assert_eq!(most.to_string(), "9".repeat(8192));
+
+  // 128 nines have the leading bits of `10^128`, which is compared with them on the stack.
+  type Most = GrowableDecimal<U128>;
+  let mut wire = vec![0x00_u8, 0x20, 0x00, 0x1f, 0x00, 0x00, 0x00, 0x00];
+  wire.extend(std::iter::repeat_n(9999_u16.to_be_bytes(), 32).flatten());
+  let most = allocates!(1, 0; Most::from_sql(&Type::NUMERIC, black_box(&wire))).unwrap();
+  assert_eq!(most.to_string(), "9".repeat(128));
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growable_decimals_at_two_scales_compare_in_place() {
+  use core::cmp::Ordering::{self, Equal, Greater, Less};
+
+  use karat::{GrowableDecimal, typenum::U4096};
+
+  type Grown = GrowableDecimal<U4096>;
+  let parse = |text: &str| black_box(Grown::parse(text).expect("a decimal"));
+  let one = |zeros| format!("1.{}", "0".repeat(zeros));
+  let (short, long) = (one(39), one(4000));
+
+  let told: [(&str, &str, Ordering); 8] = [
+    ("1.5", "1.50", Equal),
+    ("1.5", "1.49", Greater),
+    ("0.99", "1.5", Less),
+    ("-1.5", "-1.50", Equal),
+    ("1", "-1.0", Greater),
+    ("0", "0.00", Equal),
+    ("2", &short, Greater),
+    ("9", &long, Greater),
+  ];
+  for (a, b, order) in told {
+    let (a, b) = (parse(a), parse(b));
+    assert_eq!(allocates!(0, 0; a.cmp(&b)), order, "{a} and {b}");
+    assert_eq!(allocates!(0, 0; b.cmp(&a)), order.reverse(), "{b} and {a}");
+  }
+
+  // Two that nearly agree are compared at one scale: on the stack up to sixteen words, and in one
+  // block above that.
+  for (text, blocks) in [(short, 0), (one(308), 0), (long, 1)] {
+    let (one, long) = (parse("1"), parse(&text));
+    assert_eq!(allocates!(blocks, blocks; one.cmp(&long)), Equal);
+    assert_eq!(allocates!(blocks, blocks; long.cmp(&one)), Equal);
+  }
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growable_sums_are_built_in_one_block() {
+  use karat::{
+    DynamicDecimalError, GrowableDecimal,
+    typenum::{U2, U308, U4096, U8192, U16384},
+  };
+
+  const OUT_OF_RANGE: DynamicDecimalError = DynamicDecimalError::OutOfRange;
+
+  // Up to sixteen words a sum is computed on the stack, and its value alone takes a block.
+  type Grown = GrowableDecimal<U4096>;
+  let parse = |text: &str| black_box(Grown::parse(text).expect("a decimal"));
+  let (a, b) = (parse("1.5"), parse("0.25"));
+  assert_eq!(allocates!(1, 0; a.try_add(&b)).unwrap().to_string(), "1.75");
+  let (a, b) = (parse("1.50"), parse("1.5"));
+  assert_eq!(allocates!(0, 0; a.try_sub(&b)).unwrap().to_string(), "0.00");
+  assert_eq!(allocates!(0, 0; &a - &b).to_string(), "0.00");
+  let (mut a, b) = (parse("1.5"), parse("0.000"));
+  allocates!(0, 0; a += &b);
+  assert_eq!(a.to_string(), "1.500");
+  let (mut a, b) = (parse(&"9".repeat(300)), parse("0.01"));
+  allocates!(0, 0; a += &b);
+  assert_eq!(a.to_string(), format!("{}.01", "9".repeat(300)));
+
+  // The sum of two values of sixteen words has one word more.
+  let most = black_box(Grown::from_le_words(&[u64::MAX; 16], false, 0).expect("a decimal"));
+  let one = parse("1");
+  let mut less = most.clone();
+  allocates!(0, 0; less -= &one);
+  assert!(less < most);
+  assert_eq!(allocates!(1, 0; &most + &most).magnitude_len(), 17);
+
+  // So are the digits of a value counted, and compared with the budget.
+  for digits in [77, 300] {
+    let nines = parse(&"9".repeat(digits));
+    assert_eq!(
+      allocates!(0, 0; nines.coefficient_digits()) as usize,
+      digits
+    );
+  }
+  macro_rules! most_digits {
+    ($digits:ty) => {{
+      type Most = GrowableDecimal<$digits>;
+      let text = "9".repeat(Most::DIGITS as usize);
+      let mut words = [0; 16];
+      let used = parse(&text).copy_magnitude_to(&mut words).expect("at most sixteen words");
+      let value = allocates!(1, 0; Most::from_le_words(&words[..used], false, 0));
+      assert_eq!(value.expect("a decimal").to_string(), text);
+    }};
+  }
+  most_digits!(U128);
+  most_digits!(U308);
+
+  // A longer sum is computed in the block that it keeps, whichever operand is the larger one.
+  type Long = GrowableDecimal<U16384>;
+  let parse = |text: &str| black_box(Long::parse(text).expect("a decimal"));
+  let (nines, tenth) = (parse(&"9".repeat(8192)), parse("0.1"));
+  let sum = allocates!(1, 0; nines.try_add(&tenth)).unwrap();
+  assert_eq!(sum.to_string(), format!("{}.1", "9".repeat(8192)));
+  let rest = allocates!(1, 0; nines.try_sub(&tenth)).unwrap();
+  assert_eq!(rest.to_string(), format!("{}8.9", "9".repeat(8191)));
+  let rest = allocates!(1, 0; tenth.try_sub(&nines)).unwrap();
+  assert_eq!(rest.to_string(), format!("-{}8.9", "9".repeat(8191)));
+  let mut assigned = nines.clone();
+  allocates!(1, 1; assigned += &tenth);
+  assert_eq!(assigned.as_parts(), sum.as_parts());
+
+  // At one scale a difference and a sum with zero are values, and need no check.
+  type Longest = GrowableDecimal<U8192>;
+  let parse = |text: &str| black_box(Longest::parse(text).expect("a decimal"));
+  let (nines, zero) = (parse(&"9".repeat(8192)), parse("0"));
+  let (one, tenth) = (parse("1"), parse("0.1"));
+  assert_eq!(allocates!(1, 0; zero.try_add(&nines)).unwrap(), nines);
+  let less = allocates!(1, 0; nines.try_sub(&one)).unwrap();
+  assert_eq!(less.to_string(), format!("{}8", "9".repeat(8191)));
+  assert!(allocates!(0, 0; nines.try_sub(&nines)).unwrap().is_zero());
+  assert_eq!(allocates!(1, 0; nines.rescale_exact(0)).unwrap(), nines);
+  // A sum of the length of `10^8192` is compared with that power. What its length refuses takes no
+  // block.
+  assert_eq!(allocates!(2, 2; nines.try_add(&one)), Err(OUT_OF_RANGE));
+  assert_eq!(allocates!(0, 0; nines.try_add(&tenth)), Err(OUT_OF_RANGE));
+  assert_eq!(allocates!(0, 0; nines.rescale_exact(1)), Err(OUT_OF_RANGE));
+
+  type Two = GrowableDecimal<U2>;
+  let parse = |text: &str| black_box(Two::parse(text).expect("a decimal"));
+  let most = parse("99");
+  for text in ["1", "0.1"] {
+    let small = parse(text);
+    assert_eq!(allocates!(0, 0; most.try_add(&small)), Err(OUT_OF_RANGE));
+  }
+}
+
+/// A sum that is too long by the digits of one operand is refused before it is computed.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growable_sums_that_cannot_fit_are_not_computed() {
+  use karat::{
+    DynamicDecimalError, GrowableDecimal,
+    typenum::{U16384, U1048576},
+  };
+
+  const OUT_OF_RANGE: DynamicDecimalError = DynamicDecimalError::OutOfRange;
+
+  type Most = GrowableDecimal<U1048576>;
+  let parse = |text: &str| black_box(Most::parse(text).expect("a decimal"));
+  let (one, zero) = (parse("1"), parse("0"));
+  let long = format!("1{}e1048226", "2".repeat(350));
+  for text in ["1e1048576", "10e1048575", long.as_str()] {
+    let (value, negative) = (parse(text), parse(&format!("-{text}")));
+    for refused in [
+      allocates!(0, 0; value.try_add(&one)),
+      allocates!(0, 0; one.try_add(&value)),
+      allocates!(0, 0; negative.try_sub(&one)),
+      allocates!(0, 0; value.try_sub(&zero)),
+    ] {
+      assert_eq!(refused, Err(OUT_OF_RANGE), "{text}");
+    }
+  }
+
+  // One digit less fits, and is not checked again.
+  type Long = GrowableDecimal<U16384>;
+  let parse = |text: &str| black_box(Long::parse(text).expect("a decimal"));
+  let (nine, ten, one) = (parse("9e16383"), parse("10e16383"), parse("1"));
+  let sum = allocates!(1, 0; nine.try_add(&one)).unwrap();
+  assert_eq!(sum.to_string(), format!("9{}1", "0".repeat(16382)));
+
+  // A difference can fit where the sum does not, and a long operand can carry: these are computed
+  // and then compared with the power.
+  let rest = allocates!(2, 1; ten.try_sub(&one)).unwrap();
+  assert_eq!(rest.to_string(), "9".repeat(16384));
+  let carry = parse(&format!("1{}", "0".repeat(16383)));
+  assert_eq!(allocates!(2, 2; nine.try_add(&carry)), Err(OUT_OF_RANGE));
 }
 
 #[cfg(any(feature = "std", feature = "alloc"))]
