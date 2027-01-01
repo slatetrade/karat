@@ -859,6 +859,11 @@ mod dynamic_bench {
     div_exact_a: &'static str,
     div_exact_b: &'static str,
     div_exact_q: &'static str,
+    div_odd_a: &'static str,
+    div_odd_b: &'static str,
+    div_odd_q: &'static str,
+    div_zeros_a: String,
+    div_zeros_b: String,
     div_third_q: String,
     rem_a: &'static str,
     rem_b: &'static str,
@@ -893,6 +898,9 @@ mod dynamic_bench {
       let mul_dense_a = format!("2{}.45", "3".repeat(half - 3));
       let mul_dense_b = format!("3{}.567", "4".repeat(half - 4));
 
+      let div_zeros_a = format!("3{}", "0".repeat(d - 1));
+      let div_zeros_b = format!("2{}", "0".repeat(d - 1));
+
       let div_third_q = format!("0.{}", "3".repeat(d));
 
       let norm_zeros = format!("123456{}.0000", "0".repeat(d - 10));
@@ -917,6 +925,11 @@ mod dynamic_bench {
         div_exact_a: "123456789.00",
         div_exact_b: "125",
         div_exact_q: "987654.312",
+        div_odd_a: "6913580250.5",
+        div_odd_b: "7",
+        div_odd_q: "987654321.5",
+        div_zeros_a,
+        div_zeros_b,
         div_third_q,
         rem_a: "123456789.125",
         rem_b: "0.75",
@@ -947,6 +960,10 @@ mod dynamic_bench {
     mul_short_b: Option<ReprSnapshot>,
     div_exact_a: Option<ReprSnapshot>,
     div_exact_b: Option<ReprSnapshot>,
+    div_odd_a: Option<ReprSnapshot>,
+    div_odd_b: Option<ReprSnapshot>,
+    div_zeros_a: Option<ReprSnapshot>,
+    div_zeros_b: Option<ReprSnapshot>,
     div_third_q: Option<ReprSnapshot>,
     rem_a: Option<ReprSnapshot>,
     rem_b: Option<ReprSnapshot>,
@@ -1076,6 +1093,30 @@ mod dynamic_bench {
     assert_eq!(de_q.scale(), 3);
     assert_eq!(de_q.to_string(), texts.div_exact_q);
 
+    // A divisor with a factor other than two and five takes a real division.
+    let odd_a: T = parse_checked(texts.div_odd_a, d, expected_signed, &mut refs.div_odd_a);
+    let odd_b: T = parse_checked(texts.div_odd_b, d, expected_signed, &mut refs.div_odd_b);
+    let odd_q = odd_a.div_exact(&odd_b).unwrap();
+    assert_eq!(odd_q.scale(), 1);
+    assert_eq!(odd_q.to_string(), texts.div_odd_q);
+
+    // Operands that fill the storage and share their trailing zeros.
+    let zeros_a: T = parse_checked(
+      &texts.div_zeros_a,
+      d,
+      expected_signed,
+      &mut refs.div_zeros_a,
+    );
+    let zeros_b: T = parse_checked(
+      &texts.div_zeros_b,
+      d,
+      expected_signed,
+      &mut refs.div_zeros_b,
+    );
+    let zeros_q = zeros_a.div_exact(&zeros_b).unwrap();
+    assert_eq!(zeros_q.scale(), 1);
+    assert_eq!(zeros_q.to_string(), "1.5");
+
     let third = one
       .div_round(&three, d as i32, RoundingMode::HalfEven)
       .unwrap();
@@ -1192,6 +1233,26 @@ mod dynamic_bench {
       g.bench_function(&tag, |b| {
         b.iter(|| {
           let r = black_box(&de_a).div_exact(black_box(&de_b)).unwrap();
+          black_box(&r);
+        });
+      });
+      g.finish();
+    }
+    {
+      let mut g = c.benchmark_group("dynamic_linear/div_exact_odd");
+      g.bench_function(&tag, |b| {
+        b.iter(|| {
+          let r = black_box(&odd_a).div_exact(black_box(&odd_b)).unwrap();
+          black_box(&r);
+        });
+      });
+      g.finish();
+    }
+    {
+      let mut g = c.benchmark_group("dynamic_linear/div_exact_zeros");
+      g.bench_function(&tag, |b| {
+        b.iter(|| {
+          let r = black_box(&zeros_a).div_exact(black_box(&zeros_b)).unwrap();
           black_box(&r);
         });
       });
