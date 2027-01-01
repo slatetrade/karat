@@ -150,8 +150,10 @@
 //! `OrderedBytes` or as `CanonicalText`. For [`DynamicDecimal`](crate::DynamicDecimal), fixed
 //! storages above 65 digits do not compile; `GrowingDecimal` compiles and checks the 65-digit
 //! ceiling at run time, and both reject negative scales with [`DbError::Scale`] and scales above
-//! 30 with [`DbError::ScaleTooLarge`]. On a `DECIMAL` column SQL compares, sorts and adds as the
-//! values do.
+//! 30 with [`DbError::ScaleTooLarge`]. These servers have no `DECIMAL` column without a scale:
+//! every value takes the scale of its column on read, and a finer value is rounded on write
+//! without an error, so write no value whose scale is above that of the column. On a `DECIMAL`
+//! column SQL compares, sorts and adds as the values do.
 //!
 //! - The server converts every value to the type of its column, in strict mode too. A decimal that
 //!   is written to an integer column is rounded to a whole number, and one that is written to a

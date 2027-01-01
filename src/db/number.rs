@@ -6,6 +6,7 @@
 //! | | `Int`, `Uint` | `Numeric`, `Text` | `Real`, `Double` |
 //! |---|---|---|---|
 //! | `Decimal`, `Scaled` | refused | the number itself | refused |
+//! | `DynamicDecimal`, `GrowingDecimal` | refused | the number itself | refused |
 //! | `Rounded` | refused | the number, rounded once | the shortest text of the float, rounded once |
 //! | `Uint`, `Int`, `NonZeroUint`, `NonZeroInt` | the number itself | the number itself | refused |
 //! | `Coefficient` | the coefficient | the coefficient, if the number shows no scale; else refused | refused |
@@ -26,13 +27,14 @@ use super::{
   Coefficient, CoefficientValue, DbError,
   pg_numeric::{
     self, decode_decimal, decode_int_numeric, decode_uint_numeric,
-    dynamic::{decode_dynamic, map_dynamic_text_err},
+    dynamic::{decode_dynamic, map_dynamic_err, map_dynamic_text_err},
   },
   text::{check_integer, decimal_error},
 };
 use crate::{
-  CheckedCastFrom, Decimal, DynamicDecimal, Float, FloatLayout, FloatRepr, FromFloatError, Int,
-  NonZeroInt, NonZeroUint, Rounded, RoundingMode, RoundingPolicy, Scaled, Uint, VariableScale,
+  CheckedCastFrom, Decimal, DynamicDecimal, DynamicDecimalError, Float, FloatLayout, FloatRepr,
+  FromFloatError, Int, NonZeroInt, NonZeroUint, Rounded, RoundingMode, RoundingPolicy, Scaled,
+  Uint, VariableScale,
   decimal::parse::{self, Reading},
   integer::Parts,
   layout::{Layout, Storage, Token},
@@ -164,6 +166,38 @@ where
   }
 }
 
+/// Reads a plain decimal text longer than [`VariableScale::parse`]'s byte ceiling.
+///
+/// PostgreSQL's text form (`raw_sql`) writes small values such as `1 @ 5000` as `0.` followed by
+/// thousands of zeros, which exceeds `parse`'s default byte limit while fitting the type.
+fn read_long_dynamic_text<T: VariableScale>(text: &str) -> Result<T, DbError> {
+  let (negative, rest) = match text.strip_prefix('-') {
+    Some(rest) => (true, rest),
+    None => (false, text.strip_prefix('+').unwrap_or(text)),
+  };
+  let Some(frac) = rest.strip_prefix("0.") else {
+    return Err(DbError::OutOfRange);
+  };
+  let scale = i32::try_from(frac.len()).map_err(|_| DbError::OutOfRange)?;
+  let digits = frac.trim_start_matches('0');
+  if !digits.bytes().all(|b| b.is_ascii_digit()) {
+    return Err(DbError::Malformed);
+  }
+  if negative && !T::SIGNED {
+    return Err(DbError::Negative);
+  }
+  if digits.is_empty() {
+    return T::from_parts(T::zero().into_parts().0, scale).map_err(map_dynamic_err);
+  }
+  let (coeff, _) = T::parse(digits).map_err(map_dynamic_err)?.into_parts();
+  let value = T::from_parts(coeff, scale).map_err(map_dynamic_err)?;
+  if negative {
+    value.try_neg().map_err(map_dynamic_err)
+  } else {
+    Ok(value)
+  }
+}
+
 impl<D, R> FromNumber for DynamicDecimal<D, R>
 where
   Self: VariableScale,
@@ -174,7 +208,11 @@ where
   fn from_number(number: Number<'_>) -> Result<Self, DbError> {
     match number {
       Number::Numeric(raw) => decode_dynamic(raw),
-      Number::Text(text) => Self::parse(text).map_err(|err| map_dynamic_text_err(err, text)),
+      Number::Text(text) => match Self::parse(text) {
+        Ok(value) => Ok(value),
+        Err(DynamicDecimalError::LimitExceeded) => read_long_dynamic_text(text),
+        Err(err) => Err(map_dynamic_text_err(err, text)),
+      },
       Number::Int(_) | Number::Uint(_) | Number::Real(_) | Number::Double(_) => {
         Err(DbError::UnexpectedType)
       }

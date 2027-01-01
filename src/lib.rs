@@ -2008,8 +2008,8 @@
 //!   - [`Decimal`] (`Decimal_{I}_{F}` / `UnsignedDecimal_{I}_{F}`) and [`Scaled`]
 //!     (`ScaledDecimal_{I}_{F}` / `UnsignedScaledDecimal_{I}_{F}`): accept exact `Value::String`
 //!     and exact integer `Value::Number` (rejecting floats) and always emit exact `Value::String`.
-//!   - [`DynamicDecimal`] (`DynamicDecimal_{D}` / `UnsignedDynamicDecimal_{D}`) and
-//!     `GrowingDecimal` (`GrowableDecimal_{D}`): accept `Value::String` only (rejecting all
+//!   - [`DynamicDecimal`] (including `GrowingDecimal`; `DynamicDecimal_{D}` /
+//!     `UnsignedDynamicDecimal_{D}`): accept `Value::String` only (rejecting all
 //!     `Value::Number`) and always emit exact `Value::String`.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`]: delegate transparently to their inner type,
 //!     with its name and its `Description`.
