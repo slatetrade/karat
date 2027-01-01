@@ -17,6 +17,7 @@
 use core::cell::RefCell;
 #[cfg(feature = "proptest")]
 use core::cmp::Ordering;
+use core::convert::Infallible;
 #[cfg(any(feature = "proptest", feature = "quickcheck"))]
 use core::marker::PhantomData;
 
@@ -502,57 +503,17 @@ where
 /// Consumes `byte_at` in the exact big-endian order `0, 1, ..., byte_len - 1` so `FixedBits`
 /// agrees with `FixedBytes` on identical `Source` output.
 fn bits_from_be_fn<V: UintCore>(bits: u32, mut byte_at: impl FnMut(usize) -> u8) -> V {
-  let byte_len = byte_count(bits);
-  if byte_len == 0 {
-    return V::zero(Token::new());
-  }
-  let top_mask = u8::MAX >> (bits.wrapping_neg() % 8);
-  // Build word-by-word without allocating for widths up to 64 bytes; for wider types, draw into a
-  // small inline buffer or directly compute each word from big-endian bytes drawn once.
-  let words = word_count(bits);
-  if words <= 16 {
-    let mut table = [0u64; 16];
-    for index in 0..byte_len {
-      let mut byte = byte_at(index);
-      if index == 0 {
-        byte &= top_mask;
-      }
-      let le_index = byte_len - 1 - index;
-      table[le_index / 8] |= u64::from(byte) << (8 * (le_index % 8));
+  let fill = |bytes: &mut [u8]| {
+    for (index, byte) in bytes.iter_mut().enumerate() {
+      *byte = byte_at(index);
     }
-    return V::from_words(|i| if i < words { table[i] } else { 0 }, bits, Token::new());
-  }
-  bits_from_be_wide::<V>(bits, byte_len, top_mask, byte_at)
-}
-
-/// Wide-width path of [`bits_from_be_fn`] (`bits > 1024`): fills `V` in big-endian byte order
-/// using `V`'s own inline storage, never putting a large byte array on the stack.
-fn bits_from_be_wide<V: UintCore>(
-  bits: u32,
-  byte_len: usize,
-  top_mask: u8,
-  mut byte_at: impl FnMut(usize) -> u8,
-) -> V {
-  let mut acc = V::zero(Token::new());
-  let mut pending = 0u64;
-  let mut count = 0u32;
-  for index in 0..byte_len {
-    let mut byte = byte_at(index);
-    if index == 0 {
-      byte &= top_mask;
+    if let Some(first) = bytes.first_mut() {
+      *first &= u8::MAX >> (bits.wrapping_neg() % 8);
     }
-    pending = (pending << 8) | u64::from(byte);
-    count += 1;
-    if count == 8 || index + 1 == byte_len {
-      let shift = count * 8;
-      acc = acc.unbounded_shl_bits(shift, bits, Token::new());
-      let chunk = V::from_words(|i| if i == 0 { pending } else { 0 }, bits, Token::new());
-      acc = acc.or(&chunk, Token::new());
-      pending = 0;
-      count = 0;
-    }
-  }
-  acc
+    Ok::<_, Infallible>(())
+  };
+  let Ok(value) = V::try_from_be_bytes_with(bits, fill, Token::new());
+  value
 }
 
 /// Draws a structured boundary value of `bits >= 1` bits for [`FixedBits`](crate::FixedBits),
