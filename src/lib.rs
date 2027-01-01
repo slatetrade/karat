@@ -1111,18 +1111,38 @@
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
 //! The `arbitrary`, `proptest` and `quickcheck` features implement the `Arbitrary` trait of each
-//! crate for [`Decimal`], [`Rounded`], [`Float`], [`RoundingMode`], [`FixedBytes`], and
-//! [`FixedHash`], for fuzzing and property tests. All three draw a decimal the same way. With
-//! probability 1/8 it is an
-//! edge value: zero, one unit in the last place, one when `Integral` is nonzero, `MAX`, or a
-//! coefficient of `10^k`, `10^k - 1`, `5 * 10^k` or `15 * 10^k` for a uniform `k`, the last two
-//! being rounding ties. Otherwise the number of
+//! crate for [`Decimal`], [`Scaled`], [`DynamicDecimal`] (including `GrowingDecimal`), [`Rounded`],
+//! [`Float`], [`RoundingMode`], [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`],
+//! [`FixedBytes`], [`FixedHash`], [`Wrapping`], and [`Saturating`], for fuzzing and property tests.
+//! All three draw each family the same way.
+//!
+//! A fixed [`Decimal`] is an edge value with probability 1/8: zero, one unit in the last place,
+//! one when `Integral` is nonzero, `MAX`, or a coefficient of `10^k`, `10^k - 1`, `5 * 10^k` or
+//! `15 * 10^k` for a uniform `k`, the last two being rounding ties. Otherwise the number of
 //! digits of its coefficient is uniform between one and `Integral + Fraction`, and the coefficient
 //! is uniform among the numbers with that many digits, so small amounts, values with few fraction
 //! digits and values of full width are all common. With probability 1/4, a uniform number of its
 //! trailing digits, fewer than all of them, is then zero, which makes values on a coarser step,
 //! such as `64250.50`, frequent. A signed storage gives a nonzero value either sign with equal
-//! probability.
+//! probability. A [`Scaled`] draws its inner decimal together with a displayed scale uniform in
+//! `0..=FRACTION` with probability 7/8, else in `FRACTION..=FRACTION + 8` (capped at `u16::MAX`).
+//! A [`DynamicDecimal`] draws digits the same way (for `GrowingDecimal`, capped at `min(DIGITS,
+//! 100)`, or `min(DIGITS, 1000)` with probability 1/8) with a scale uniform in `0..=DIGITS` with
+//! probability 7/8 and in `-DIGITS..=2 * DIGITS` otherwise (for `GrowingDecimal`, with
+//! `min(DIGITS, 100)` in place of `DIGITS`); extreme `i32` scales are left to
+//! [`from_parts`](traits::VariableScale::from_parts) so two drawn values can still be added without
+//! immediately hitting `OutOfRange`.
+//!
+//! [`Uint`] and [`Int`] draw zero at 0 bits with no choices read. Otherwise, with probability 1/8
+//! they draw an edge value uniform among those that fit (`0`, `1`, `MAX`, plus `MIN` and `-1` for
+//! [`Int`], and `2^k`, `2^k - 1`, `2^k + 1`, picking a multiple of 64 for `k` half of the time
+//! above 64 bits where one fits, and either sign for [`Int`] where both fit); with probability 1/8
+//! above 64 bits they draw each 64-bit word independently as zero, all ones, or uniform (one third
+//! each) to exercise long carries; and otherwise they pick a uniform bit length in `1..=Bits`
+//! (`1..=Bits - 1` for the magnitude of an [`Int`] of two bits or more, then either sign) with the
+//! top bit set and lower bits uniform. [`NonZeroUint`] and [`NonZeroInt`] use the same draw and map
+//! zero to `1` (or `-1` at one signed bit). [`Wrapping<T>`](Wrapping) and
+//! [`Saturating<T>`](Saturating) delegate to `T`.
 //!
 //! A float, too, is drawn the same way by all three. With probability 1/8 it is an edge value of
 //! its format, with either sign: zero, the smallest or the largest subnormal number, the smallest
@@ -1133,11 +1153,14 @@
 //! would be encodings that the x87 does not support; seven in eight patterns get the integer bit
 //! that their exponent asks for, and a pseudo-denormal is one of the edge values.
 //!
-//! The `arbitrary` feature reads each choice through `Unstructured::int_in_range`: one byte, or two
-//! for a choice among more than 256 values, which only a type of more than 256 digits makes. It
-//! maps the bytes to a choice by their remainder, which makes the choices only nearly uniform. As
-//! for `arbitrary` itself, which bytes give which value is not stable and may change in any
-//! release.
+//! The `arbitrary` feature reads each choice through `Unstructured::int_in_range`: zero bytes for
+//! one value, one byte for up to 256 values, two bytes for up to 65,536 values, and so on. Once
+//! the input runs out, every choice is the first one, so empty data gives zero (or `1` / `-1` for
+//! non-zero integers, `+0` for floats, `Down` for `RoundingMode`). The same holds for the
+//! `proptest` feature under `RngAlgorithm::PassThrough`, whose generator returns zeros once its
+//! seed is used up. `int_in_range` maps the bytes to a choice by their remainder, which makes the
+//! choices only nearly uniform. As for `arbitrary` itself, which bytes give which value is not
+//! stable and may change in any release.
 //!
 //! ```
 //! # #[cfg(feature = "arbitrary")]
@@ -1157,17 +1180,34 @@
 //! # }
 //! ```
 //!
-//! The `proptest` and `quickcheck` features shrink a failing decimal by decimal truncation: they
-//! try zero, then the magnitude of a negative value, then the value truncated toward zero to its
-//! first digit, its first two digits, and so on, and continue from the first candidate that fails.
-//! They stop at a failing value none of whose candidates fail, which is not necessarily the
-//! smallest failing value. A rounding mode shrinks toward [`RoundingMode::Down`], which truncates.
-//! [`FixedBytes`] and [`FixedHash`] draw structured boundary values (`ZERO`, `!ZERO`, single-bit
-//! flags, `0x55..`/`0xaa..`, and leading/trailing zero-byte prefixes) with probability 1/8 and
-//! uniform canonical bytes with probability 7/8, shrinking by clearing trailing non-zero bytes and
-//! bits toward zero. The `proptest` feature enables the `std` feature of `proptest` and adds the
-//! module `karat::proptest`, with the strategies and value trees for decimals, [`Rounded`], floats,
-//! `FixedBytes`, and `FixedHash`.
+//! The `proptest` and `quickcheck` features shrink a failing fixed decimal by decimal truncation:
+//! they try zero, then the magnitude of a negative value, then the value truncated toward zero to
+//! its first digit, its first two digits, and so on, and continue from the first candidate that
+//! fails. They stop at a failing value none of whose candidates fail, which is not necessarily the
+//! smallest failing value. [`Scaled`] shrinks its inner decimal first and then its displayed scale
+//! toward zero. [`DynamicDecimal`] and `GrowingDecimal` try zero at scale 0, the positive
+//! magnitude of a negative value, the same coefficient at scale 0, and then prefixes of `1, 2, ...`
+//! digits with the scale lowered by the dropped digits. A rounding mode shrinks toward
+//! [`RoundingMode::Down`], which truncates.
+//!
+//! For [`Uint`] and [`Int`], `quickcheck` yields `quickcheck`'s own integer sequence (`0`, then
+//! `|x|` for a value below `-1` when it fits, then `x - x/2`, `x - x/4`, ... toward `x`,
+//! terminating cleanly at `MIN`), while `proptest` performs an overflow-free binary search toward
+//! zero (by magnitude for [`Int`], keeping its sign), converging to the exact failing threshold.
+//! Each step halves what is left, and `proptest` stops after `max_shrink_iters` steps, 1,024 by
+//! default, so integers of more than about a thousand bits need a higher limit to get there.
+//! `quickcheck` has no such limit and starts over from each value that fails: a test that fails
+//! from some value on runs about `Bits² / 4` more times, 16,000 at 256 bits and 4 million at 4,096,
+//! so `proptest` is the better choice for very wide integers.
+//! [`NonZeroUint`] and [`NonZeroInt`] use the same shrinking without zero, toward `1` or `-1`, and
+//! [`Wrapping`] and [`Saturating`] delegate to their inner type.
+//! [`FixedBits`], [`FixedBytes`], and [`FixedHash`] draw structured boundary values (`ZERO`,
+//! `!ZERO`, single-bit flags, `0x55..`/`0xaa..`, and leading/trailing zero-byte prefixes) with
+//! probability 1/8 and uniform canonical bits or bytes with probability 7/8, shrinking by clearing
+//! trailing non-zero bytes and bits toward zero. The `proptest` feature enables the `std` feature
+//! of `proptest` and adds the module `karat::proptest`, with the strategies and value trees for
+//! decimals (`Decimal`, `Scaled`, `DynamicDecimal`, `Rounded`), integers (`Uint`, `Int`), bits,
+//! bytes, hashes, and floats.
 //!
 //! They shrink a failing float toward zero, and a number toward few significant bits and toward
 //! one. They try `+0`; for a NaN the default NaN, and for an infinity `+∞` and the largest number
@@ -1784,17 +1824,18 @@
 //!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`DynamicDecimal`] (over
 //!     mutable inline, `Box`, and `Growing` storages, zeroizing both coefficient and `scale` in
 //!     place to `0 @ 0`, with `Growing` wiping its guarded buffer on replacement, error, unwind,
-//!     and drop), [`Rounded`], [`Wrapping`], and [`Saturating`] (whenever their inner type
-//!     implements `zeroize::Zeroize`).
+//!     and drop), [`Rounded`], [`Wrapping`], [`Saturating`], [`db::OrderedBytes`],
+//!     [`db::CanonicalText`], and [`db::Coefficient`] (whenever their inner type implements
+//!     `zeroize::Zeroize`).
 //!   - [`Float`] in every storage, which becomes `+0`, and a slice of floats: `weights.zeroize()`.
 //!   - [`Atomic`], through an exclusive reference. The write is not atomic, and need not be: the
 //!     reference proves that no other thread has the atomic.
 //!   - Every implementing type automatically works with `zeroize::Zeroizing<T>` for automatic
 //!     zeroization on drop (`ZeroizeOnDrop`).
-//! - [`NonZeroUint`], [`NonZeroInt`], and shared immutable heap storages (`Rc`, `Arc`, and
-//!   `triomphe::Arc`) intentionally do not implement `zeroize::Zeroize`: zero is no value of a
-//!   non-zero integer, and a shared block can be written only by its sole owner, which a value of
-//!   the type cannot promise to be.
+//! - [`NonZeroUint`], [`NonZeroInt`], shared immutable heap storages (`Rc`, `Arc`, and
+//!   `triomphe::Arc`), [`MontyParams`], and [`RoundingMode`] intentionally do not implement
+//!   `zeroize::Zeroize`: zero is no value of a non-zero integer or a modulus, a shared block can
+//!   be written only by its sole owner, and `RoundingMode` holds no secret data.
 //! - A heap block that karat allocates for itself is zeroed before it is freed, on return and on
 //!   unwinding, without another allocation: the working space of wide arithmetic, where it is on
 //!   the heap (see [Working space](#working-space)), temporary integer byte buffers in serde,
@@ -1847,6 +1888,8 @@
 //! | [`NonZeroUint`], [`NonZeroInt`] | - | every width | - |
 //! | The `Option` of these two over a native storage | a width that fills the storage | - | every width |
 //! | [`Scaled`] | - | - | yes |
+//! | [`DynamicDecimal`] over `i32`, `u32` or `[u32; N]` | with a check of the range: `CheckedBitPattern`, `NoUninit` | - | yes |
+//! | [`DynamicDecimal`] over another inline storage | - | - | yes |
 //! | [`Wrapping`], [`Saturating`] | as the type inside | - | as the type inside |
 //! | [`Rounded`] | with the check of the type inside: `CheckedBitPattern`, `NoUninit` | - | as the type inside |
 //!
@@ -1868,6 +1911,11 @@
 //!   without a check. They lend the bytes in place too, and refuse them, as
 //!   `CheckedCastError::InvalidBitPattern`, if the coefficient, or one of a slice, is out of the
 //!   range of the type. A [`Rounded`] is read with the check of the type inside.
+//! - **A [`DynamicDecimal`] is its coefficient and then its scale, an `i32`.** Over `i32`, `u32` and
+//!   `[u32; N]` the two fill its memory, so a slice of them is cast in place, 16 bytes for each
+//!   value of 28 digits over `[u32; 3]`. Over the other storages it has padding, whose bytes cannot
+//!   be lent: write its text, or the two parts that
+//!   [`into_parts`](traits::VariableScale::into_parts) returns.
 //! - **Read the other types through their storage.** Some bytes are no value of theirs: the byte
 //!   `0x80` is no [`u7`]. Cast the bytes to the storage and check each value: with
 //!   [`Uint::try_new`] or [`Uint::checked_from_limbs`] at a width below that of the storage, with
@@ -1881,8 +1929,8 @@
 //! # #[cfg(feature = "bytemuck")]
 //! # {
 //! use karat::{
-//!   Decimal, H160, dec,
-//!   typenum::{U8, U10},
+//!   Decimal, DynamicDecimal, H160, Int, dec,
+//!   typenum::{U8, U10, U28, U96},
 //!   u256,
 //! };
 //!
@@ -1906,6 +1954,13 @@
 //! assert_eq!(read, Ok(&prices[..]));
 //! // `i64::MAX` has 19 digits, and a price has 18.
 //! assert!(bytemuck::checked::try_cast::<i64, Price>(i64::MAX).is_err());
+//!
+//! // A run-time decimal over limbs of 32 bits is its coefficient and then its scale.
+//! type Compact = DynamicDecimal<U28, Int<U96, [u32; 3]>>;
+//! let amounts: [Compact; 2] = ["1.50".parse().unwrap(), "3".parse().unwrap()];
+//! let words: &[u32] = bytemuck::cast_slice(&amounts);
+//! assert_eq!(words, [150, 0, 0, 2, 3, 0, 0, 0]);
+//! assert!(bytemuck::checked::try_cast_slice::<u32, Compact>(words).is_ok());
 //! # }
 //! ```
 //!
@@ -1920,6 +1975,10 @@
 //!   [`Rounded`], [`Wrapping`] and [`Saturating`] have `IntoBytes`, `Immutable` and `KnownLayout`
 //!   over every inline storage and at every width, and `Unaligned` over `u8`, `i8` and `[u8; N]`.
 //!   So a `#[repr(C)]` struct with such fields can derive them.
+//! - [`DynamicDecimal`] (over inline storages) and [`Scaled`] derive `Immutable` and `KnownLayout`,
+//!   and do **not** implement `IntoBytes`: `zerocopy`'s derive refuses a generic struct that may
+//!   have padding. For byte-slice access over padding-free `DynamicDecimal` storages, use
+//!   [`bytemuck`](#optional-bytemuck-integration).
 //! - **No type of this crate has `FromBytes`, `FromZeros` or `TryFromBytes`.** `zerocopy` has its
 //!   traits implemented by its derives alone, and a derive cannot ask that the width fill the
 //!   storage: it would read the byte `0x80` as a [`u7`] of 128. Read the storage, and make the
@@ -2209,6 +2268,10 @@ pub use aliases::root::*;
 #[cfg(feature = "rkyv")]
 #[cfg_attr(docsrs, doc(cfg(feature = "rkyv")))]
 pub use archive::{ArchiveError, ArchivedValue, CheckedValue};
+
+#[cfg(feature = "bytemuck")]
+#[cfg_attr(docsrs, doc(cfg(feature = "bytemuck")))]
+pub use self::bytemuck::DynamicDecimalBits;
 
 #[cfg(any(
   target_has_atomic = "8",
