@@ -46,7 +46,7 @@ pub(super) const FAST_BITS: u64 = 64 * FAST_WORDS as u64;
 
 /// The words of working space that an operation takes on the stack before it takes a block: for a
 /// division of two numbers of 1,024 bits, with the words for their shift and for a carry.
-const SPACE_WORDS: usize = 36;
+pub(super) const SPACE_WORDS: usize = 36;
 
 /// The bits of [`SPACE_WORDS`] words.
 pub(super) const SPACE_BITS: u64 = 64 * SPACE_WORDS as u64;

@@ -44,30 +44,6 @@ pub(crate) fn full_product(
   Ok((product, used))
 }
 
-/// Multiplies two trimmed unsigned magnitudes and enforces `< 10^max_digits`, rejecting proven
-/// digit-count overflow before allocating product scratch.
-pub(crate) fn checked_mul_mag(
-  a: &[u64],
-  b: &[u64],
-  max_digits: u32,
-) -> Result<(WorkBuf<u64>, usize), DynamicDecimalError> {
-  let a = trim_slice(a);
-  let b = trim_slice(b);
-  if a.is_empty() || b.is_empty() {
-    return Ok((WorkBuf::default(), 0));
-  }
-  let la = count_digits(a)?;
-  let lb = count_digits(b)?;
-  if u64::from(la) + u64::from(lb) - 1 > u64::from(max_digits) {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  let (prod, used) = full_product(a, b)?;
-  if !fits_decimal(&prod[..used], max_digits)? {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  Ok((prod, used))
-}
-
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
 impl<D> DynamicDecimal<D, Growable>
 where
