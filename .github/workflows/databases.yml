@@ -85,20 +85,20 @@ jobs:
           done
       - name: Apply clippy lints to the tests of the drivers
         run: |
-          cargo clippy --lib --test postgres_types --test allocations --features postgres-types,triomphe
-          cargo clippy --lib --test postgres_types --no-default-features --features postgres-types
-          cargo clippy --lib --test postgres_types --no-default-features --features alloc,postgres-types
+          cargo clippy --lib --test postgres_types --test dynamic_pg --test allocations --features postgres-types,triomphe
+          cargo clippy --lib --test postgres_types --test dynamic_pg --no-default-features --features postgres-types
+          cargo clippy --lib --test postgres_types --test dynamic_pg --no-default-features --features alloc,postgres-types
           cargo clippy --lib --test allocations --features postgres-types,zeroize,small-stack,triomphe
           cargo check --bench callers --features serde,async-graphql,postgres-types
       - name: Run the tests of the drivers that need no server
         run: |
           ci/test-parts.sh storage cargo test --lib --features postgres-types,diesel-postgres,diesel-mysql,diesel-mariadb -- db::
           ci/test-parts.sh storage cargo test --lib --no-default-features --features postgres-types -- db::
-          cargo test --test postgres_types --features postgres-types,triomphe
-          cargo test --test postgres_types --no-default-features --features postgres-types
-          cargo test --test postgres_types --no-default-features --features alloc,postgres-types
-          cargo test --test postgres_types --no-default-features --features postgres-types,triomphe
-          cargo test --test allocations --features postgres-types,triomphe -- with_postgres_types
+          cargo test --test postgres_types --test dynamic_pg --features postgres-types,triomphe
+          cargo test --test postgres_types --test dynamic_pg --no-default-features --features postgres-types
+          cargo test --test postgres_types --test dynamic_pg --no-default-features --features alloc,postgres-types
+          cargo test --test postgres_types --test dynamic_pg --no-default-features --features postgres-types,triomphe
+          cargo test --test allocations --features postgres-types,triomphe -- postgres_types
           cargo test --test allocations --features postgres-types,zeroize,triomphe -- zeroize_allocations
           ci/test-parts.sh storage cargo test --lib --features sqlx-postgres -- db::
           ci/test-parts.sh storage cargo test --lib --no-default-features --features sqlx-postgres -- db::
