@@ -9,6 +9,7 @@
 //! |---|---|---|
 //! | `Uint`, `Int`, `NonZeroUint`, `NonZeroInt` | `int` | an object with `__index__` |
 //! | `Decimal`, `Scaled` | `decimal.Decimal`, keeping the zeros of `Scaled` | `int` |
+//! | `DynamicDecimal`, `GrowableDecimal` | `decimal.Decimal`, with the same coefficient and exponent | `int` |
 //! | `Rounded`, `Wrapping`, `Saturating` | as the value | as the value |
 //! | `FixedBytes`, `FixedBits` | `bytes`, most significant first | `bytearray` |
 //! | `FixedHash` | `str` with `0x` and lowercase hex | either case or exact-length `bytes` |
@@ -34,8 +35,16 @@
 //! The scale of a `Scaled` is a minimum. Writing keeps all the digits the value needs and pads
 //! with zeros up to the scale. Reading back gives the number of fractional places Python shows,
 //! so `1.25` at scale 1 reads back at scale 2. A positive exponent gives a scale of zero.
-//! With `_pydecimal`, writing a long coefficient can raise `ValueError` at Python's
-//! integer digit limit, just as `decimal.Decimal(text)` does.
+//!
+//! A `DynamicDecimal` keeps the coefficient and the exponent of the Python value:
+//! `Decimal("1.50")` has the scale 2 and `Decimal("1E+3")` the scale -3, and both are written
+//! back as they were; an `int` is read at the scale 0.
+//!
+//! Where Python has no compiled `_decimal`, its `decimal` is `_pydecimal`, which passes numbers
+//! through `int`. Beyond the digits that Python allows the text of an `int`, 4300 unless
+//! `sys.set_int_max_str_digits` changes it, that module raises `ValueError`, and so do these
+//! conversions: on writing a longer coefficient, with the zeros that its text has in front, on
+//! reading a longer `int`, and on reading a `Decimal` whose exponent has more digits.
 //! Reading calls `Decimal.__str__` on the base class, but in `_pydecimal` a subclass can still
 //! intercept access to the private attributes that hold its value.
 //!
@@ -45,7 +54,10 @@
 //!
 //! A wrong type gives `TypeError`, including a missing `__index__` or a non-integer result.
 //! A number outside the range or a scale above 65535 for `Scaled` gives `OverflowError`, even
-//! for zero with 65536 places. Other invalid values, including inexact ones, give `ValueError`.
+//! for zero with 65536 places, as do more digits than a `DynamicDecimal` holds and a scale
+//! outside `i32`. On a 32-bit Python, whose exponents are shorter, a value that Python cannot
+//! hold is an `OverflowError` on writing. Other invalid values, including inexact ones, give
+//! `ValueError`.
 //!
 //! Exceptions raised in Python by `__index__` keep their tracebacks, even for `TypeError`.
 //! Warnings turned into errors also propagate. A native index method that raises a plain
@@ -53,8 +65,10 @@
 //! gets the same fixed message.
 //!
 //! For a fixed exponent, reading a decimal takes linear time and Python space in its coefficient
-//! digits. Karat's temporary heap buffers are wiped with `zeroize`. This excludes the stack and
-//! all Python objects, including temporary integers, bytes and strings.
+//! digits. The time of a `GrowableDecimal` grows with their square, as for a text.
+//!
+//! Karat's temporary heap buffers are wiped with `zeroize`. This excludes the stack and all Python
+//! objects, including temporary integers, bytes and strings.
 //!
 //! The extension needs CPython 3.9 or later at build time. PyO3 0.30 supports a single
 //! interpreter per extension. Its threads share the cached `decimal.Decimal` and `_operator.index`.

@@ -44,6 +44,9 @@
 //!   [`Scaled`](crate::Scaled) keeps the scale of the text, including trailing zeros, up to
 //!   65535 places. The scale is a minimum. Writing always includes all the fraction digits
 //!   the value needs, so `1.25` at scale 0 writes `"1.25"` and reads back at scale 2.
+//! - [`DynamicDecimal`](crate::DynamicDecimal) uses a primitive string in the syntax of its
+//!   `parse` and writes its `Display` text: `"1.50"` keeps its zero, and a negative scale is
+//!   written with an exponent, `"1e3"`.
 //! - [`Rounded`](crate::Rounded), [`Wrapping`](crate::Wrapping) and
 //!   [`Saturating`](crate::Saturating) delegate to their inner type. Reading never rounds,
 //!   wraps or saturates.
@@ -77,7 +80,8 @@
 //!   The reader compares a bigint with the limits of its type before formatting any digit.
 //! - A decimal with `I` integral and `F` fraction digits takes at most `max(I, 1) + F + 9`
 //!   UTF-16 units. The allowance covers a sign, a point and an exponent such as `e-65535`.
-//!   For `Scaled` replace `F` with 65535. A longer spelling fails even when its value fits.
+//!   For `Scaled` replace `F` with 65535. A `DynamicDecimal` takes at most
+//!   `max(4096, DIGITS + 32)` UTF-16 units. A longer spelling fails even when its value fits.
 //!   Strings are checked for length before any character read. Inside the limit an unpaired
 //!   surrogate is [`InvalidUtf16`](WasmError::InvalidUtf16). All accepted strings are ASCII.
 //! - A byte view must be in bounds, attached and backed by an unshared buffer outside this
