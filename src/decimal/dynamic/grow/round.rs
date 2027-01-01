@@ -8,7 +8,7 @@ use super::{
   Growable,
   order::{count_digits, divisible_by_5_slice},
   text::take19,
-  words::{POW10_U64, ensure, fits_decimal, mul_pow10_assign, room, space, trim_slice},
+  words::{POW10_U64, ensure, fits_decimal, scale_up, scaled_bits, space, trim_slice},
 };
 use crate::{
   DynamicDecimal, DynamicDecimalError, RoundingMode, int::work::WorkBuf, rounding, width::Canonical,
@@ -66,22 +66,17 @@ pub(crate) fn shift_growable_diff(
     return Ok(Growable::from_parts_raw(negative, words.len(), out));
   }
 
-  let len = count_digits(words)?;
-
   if diff > 0 {
-    let gap = diff as u64;
-    if u64::from(len) + gap > u64::from(max_digits) {
+    let gap = u32::try_from(diff).unwrap_or(u32::MAX);
+    // At least one digit stands before the zeros, and the digits are below the power that is left.
+    if gap >= max_digits || !fits_decimal(words, max_digits - gap)? {
       return Err(DynamicDecimalError::OutOfRange);
     }
-    let target_digits = len + gap as u32;
-    let cap = room(target_digits)?.max(words.len());
-    let mut out = space(cap)?;
-    out[..words.len()].copy_from_slice(words);
-    let mut used = words.len();
-    mul_pow10_assign(&mut out, &mut used, gap as u32)?;
+    let (out, used) = scale_up(words, gap, scaled_bits(words, gap))?;
     return Ok(Growable::from_parts_raw(negative, used, out));
   }
 
+  let len = count_digits(words)?;
   let drop = diff.unsigned_abs();
   if drop > u64::from(len) {
     let Some(m) = mode else {
@@ -179,6 +174,9 @@ where
   /// Returns [`DynamicDecimalError::Inexact`] if lowering the scale would discard nonzero digits,
   /// or [`DynamicDecimalError::OutOfRange`] if raising the scale would exceed `DIGITS` digits.
   pub fn rescale_exact(&self, scale: i32) -> Result<Self, DynamicDecimalError> {
+    if scale == self.scale {
+      return Ok(self.clone());
+    }
     let coeff = shift_growable(
       self.coefficient.is_negative(),
       self.coefficient.live(),
@@ -197,6 +195,9 @@ where
   /// Returns [`DynamicDecimalError::OutOfRange`] if raising the scale would exceed `DIGITS`
   /// coefficient digits.
   pub fn rescale(&self, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
+    if scale == self.scale {
+      return Ok(self.clone());
+    }
     let coeff = shift_growable(
       self.coefficient.is_negative(),
       self.coefficient.live(),
@@ -230,9 +231,6 @@ where
     } else {
       places as i32
     };
-    if target == self.scale {
-      return Ok(self.clone());
-    }
     self.rescale(target, mode)
   }
 

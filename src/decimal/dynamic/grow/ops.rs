@@ -15,11 +15,15 @@ use core::{
 
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
+#[cfg(feature = "num-traits")]
+use super::words::is_pow10;
 use super::{
   Growable,
-  add::combine_growable,
-  order::count_digits,
-  words::{POW10_U64, cmp_mag, fits_decimal, room_u64, trimmed_len},
+  add::add_in_place,
+  words::{
+    FAST_BITS, FAST_WORDS, bit_length, fits_decimal, mul_pow10_in_place, pow10_bits, scale_up,
+    scaled_bits, trimmed_len, wipe_stack,
+  },
 };
 use crate::{
   BinaryFloat, Decimal, DecimalLimits, DynamicDecimal, DynamicDecimalError, RoundingMode, Scaled,
@@ -33,10 +37,6 @@ use crate::{
   layout::{Layout, Storage},
   width::Canonical,
 };
-
-/// Maximum words staged on the stack to validate and commit owned operations without allocating
-/// a fresh heap block when an existing [`Growable`] buffer already has sufficient capacity.
-pub(super) const FAST_WORDS: usize = 16;
 
 /// Words that a caller lends to a stage for a result that fits in them.
 pub(super) type StagedWords = [u64; FAST_WORDS];
@@ -62,15 +62,6 @@ pub(super) enum StagedResult {
   Owned(StagedOwned),
 }
 
-/// Wipes a temporary stack word array when `zeroize` is enabled.
-#[inline]
-fn wipe_stack(words: &mut [u64; FAST_WORDS]) {
-  #[cfg(feature = "zeroize")]
-  ::zeroize::Zeroize::zeroize(&mut words[..]);
-  #[cfg(not(feature = "zeroize"))]
-  let _ = words;
-}
-
 /// Commits a validated [`StagedResult`] into `dst`, reusing `dst`'s guarded allocation whenever
 /// its capacity holds the result.
 pub(super) fn commit_staged<D>(
@@ -94,61 +85,6 @@ pub(super) fn commit_staged<D>(
   }
 }
 
-/// Adds unsigned `a` and `b` into `out` (`out.len() >= a.len().max(b.len()) + 1`) and returns
-/// the trimmed used word count.
-fn add_mag_into(a: &[u64], b: &[u64], out: &mut [u64]) -> usize {
-  let max_len = a.len().max(b.len());
-  let mut carry = false;
-  for (i, slot) in out.iter_mut().enumerate().take(max_len) {
-    let av = a.get(i).copied().unwrap_or(0);
-    let bv = b.get(i).copied().unwrap_or(0);
-    let (s1, c1) = av.overflowing_add(bv);
-    let (s2, c2) = s1.overflowing_add(u64::from(carry));
-    *slot = s2;
-    carry = c1 || c2;
-  }
-  let limit = if carry {
-    out[max_len] = 1;
-    max_len + 1
-  } else {
-    max_len
-  };
-  trimmed_len(&out[..limit])
-}
-
-/// Subtracts unsigned `smaller` from `larger` (`larger >= smaller`) into `out` and returns the
-/// trimmed used word count.
-fn sub_mag_into(larger: &[u64], smaller: &[u64], out: &mut [u64]) -> usize {
-  let mut borrow = false;
-  for (i, slot) in out.iter_mut().enumerate().take(larger.len()) {
-    let av = larger[i];
-    let bv = smaller.get(i).copied().unwrap_or(0);
-    let (d1, b1) = av.overflowing_sub(bv);
-    let (d2, b2) = d1.overflowing_sub(u64::from(borrow));
-    *slot = d2;
-    borrow = b1 || b2;
-  }
-  debug_assert!(!borrow);
-  trimmed_len(&out[..larger.len()])
-}
-
-/// Multiplies `buf[..*used]` in place by `10^exp` inside a fixed-capacity stack buffer.
-fn mul_pow10_stack(buf: &mut [u64; FAST_WORDS], used: &mut usize, mut exp: u32) -> bool {
-  while exp > 0 {
-    let step = exp.min(19);
-    let carry = int::unsigned::b64::scale_assign(&mut buf[..*used], POW10_U64[step as usize]);
-    if carry != 0 {
-      if *used >= FAST_WORDS {
-        return false;
-      }
-      buf[*used] = carry;
-      *used += 1;
-    }
-    exp -= step;
-  }
-  true
-}
-
 /// Validates and stages exact `lhs + rhs` (or `lhs - rhs` when `subtract` is `true`) without
 /// mutating any operand.
 pub(super) fn stage_add_sub<D>(
@@ -160,134 +96,69 @@ pub(super) fn stage_add_sub<D>(
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
-  let a = lhs.coefficient.live();
-  let b = rhs.coefficient.live();
-  let a_neg = lhs.coefficient.is_negative();
-  let b_neg = if subtract {
-    !rhs.coefficient.is_negative()
+  let a = (lhs.coefficient.is_negative(), lhs.coefficient.live());
+  let b = (
+    rhs.coefficient.is_negative() != subtract,
+    rhs.coefficient.live(),
+  );
+  let ((coarse_neg, coarse), (fine_neg, fine)) = if lhs.scale <= rhs.scale {
+    (a, b)
   } else {
-    rhs.coefficient.is_negative()
+    (b, a)
   };
-  let target = lhs.scale.max(rhs.scale);
-
-  if a.is_empty() && b.is_empty() {
-    return Ok(StagedResult::Words(StagedHead {
-      negative: false,
-      used: 0,
-      scale: target,
-    }));
-  }
-
-  // Zero + nonzero (or nonzero + zero) at equal scale needs no scaling and fits the stack fast
-  // path whenever the live slice is at most FAST_WORDS words.
-  if a.is_empty() && rhs.scale == target && b.len() <= FAST_WORDS {
-    words[..b.len()].copy_from_slice(b);
-    return Ok(StagedResult::Words(StagedHead {
-      negative: b_neg,
-      used: b.len(),
-      scale: target,
-    }));
-  }
-  if b.is_empty() && lhs.scale == target && a.len() <= FAST_WORDS {
-    words[..a.len()].copy_from_slice(a);
-    return Ok(StagedResult::Words(StagedHead {
-      negative: a_neg,
-      used: a.len(),
-      scale: target,
-    }));
-  }
-
-  if !a.is_empty() && !b.is_empty() {
-    let (coarse_neg, coarse, coarse_scale, fine_neg, fine, fine_scale) = if lhs.scale <= rhs.scale {
-      (a_neg, a, lhs.scale, b_neg, b, rhs.scale)
-    } else {
-      (b_neg, b, rhs.scale, a_neg, a, lhs.scale)
-    };
-    let gap = (i64::from(fine_scale) - i64::from(coarse_scale)) as u64;
-    let same_sign = coarse_neg == fine_neg;
-
-    if gap == 0 {
-      if coarse.len().max(fine.len()) < FAST_WORDS {
-        return finish_aligned_stack(coarse_neg, coarse, fine_neg, fine, target, D::U32, words);
-      }
-    } else {
-      let coarse_len = count_digits(coarse)?;
-      let max_aligned = if same_sign {
-        u64::from(D::U32)
-      } else {
-        u64::from(D::U32) + 1
-      };
-      if u64::from(coarse_len) + gap > max_aligned {
-        return Err(DynamicDecimalError::OutOfRange);
-      }
-      let scaled_cap = room_u64(u64::from(coarse_len) + gap)?.max(coarse.len());
-      if scaled_cap < FAST_WORDS && fine.len() < FAST_WORDS {
-        let mut scaled = [0_u64; FAST_WORDS];
-        scaled[..coarse.len()].copy_from_slice(coarse);
-        let mut scaled_used = coarse.len();
-        if mul_pow10_stack(&mut scaled, &mut scaled_used, gap as u32)
-          && scaled_used.max(fine.len()) < FAST_WORDS
-        {
-          let res = finish_aligned_stack(
-            coarse_neg,
-            &scaled[..scaled_used],
-            fine_neg,
-            fine,
-            target,
-            D::U32,
-            words,
-          );
-          wipe_stack(&mut scaled);
-          return res;
-        }
-        wipe_stack(&mut scaled);
-      }
-    }
-  }
-
-  let (coeff, scale) = combine_growable(
-    (
-      lhs.coefficient.is_negative(),
-      lhs.coefficient.live(),
-      lhs.scale,
-    ),
-    (
-      rhs.coefficient.is_negative(),
-      rhs.coefficient.live(),
-      rhs.scale,
-    ),
-    subtract,
-    D::U32,
-  )?;
-  Ok(StagedResult::Owned(StagedOwned { coeff, scale }))
-}
-
-/// Combines two already-aligned nonzero magnitudes into a [`StagedResult::Words`] after checking
-/// `fits_decimal`.
-fn finish_aligned_stack(
-  a_neg: bool,
-  a: &[u64],
-  b_neg: bool,
-  b: &[u64],
-  scale: i32,
-  max_digits: u32,
-  out: &mut StagedWords,
-) -> Result<StagedResult, DynamicDecimalError> {
-  let (res_neg, used) = if a_neg == b_neg {
-    (a_neg, add_mag_into(a, b, out))
+  let scale = lhs.scale.max(rhs.scale);
+  // A zero has the same digits at every scale.
+  let gap = if coarse.is_empty() {
+    0
   } else {
-    match cmp_mag(a, b) {
-      Ordering::Equal => (false, 0),
-      Ordering::Greater => (a_neg, sub_mag_into(a, b, out)),
-      Ordering::Less => (b_neg, sub_mag_into(b, a, out)),
-    }
+    lhs.scale.abs_diff(rhs.scale)
   };
-  if !fits_decimal(&out[..used], max_digits)? {
-    wipe_stack(out);
+  // One bit more than the longer operand holds the sum.
+  let bits = scaled_bits(coarse, gap).max(bit_length(fine)) + 1;
+  // With more bits the scaled operand is above `2 * 10^D`, and the other one is below `10^D`.
+  if bits > pow10_bits(D::U32) + 3 {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  if bits > FAST_BITS {
+    let opposed = coarse_neg != fine_neg;
+    if gap == 0 && opposed && coarse == fine {
+      return Ok(StagedResult::Words(StagedHead {
+        negative: false,
+        used: 0,
+        scale,
+      }));
+    }
+    // Where `fine` takes nothing away and is below `10^gap`, the sum fits exactly if `coarse` has
+    // at most `D - gap` digits. So this is checked before the sum is computed, and not after it.
+    let checked = gap != 0 && (!opposed || fine.is_empty()) && bit_length(fine) < pow10_bits(gap);
+    if checked && !fits_decimal(coarse, D::U32.saturating_sub(gap))? {
+      return Err(DynamicDecimalError::OutOfRange);
+    }
+    let (mut sum, _) = scale_up(coarse, gap, bits)?;
+    let negative = add_in_place(coarse_neg, &mut sum, fine_neg, fine);
+    let used = trimmed_len(&sum);
+    // At one scale a difference of two values is a value, and so is a sum with a zero.
+    let closed = gap == 0 && (opposed || coarse.is_empty() || fine.is_empty());
+    if !checked && !closed && !fits_decimal(&sum[..used], D::U32)? {
+      return Err(DynamicDecimalError::OutOfRange);
+    }
+    let coeff = Growable::from_parts_raw(negative, used, sum);
+    return Ok(StagedResult::Owned(StagedOwned { coeff, scale }));
+  }
+  let sum = &mut words[..bits.div_ceil(64) as usize];
+  // The lent words can hold an earlier sum.
+  let (low, high) = sum.split_at_mut(coarse.len());
+  low.copy_from_slice(coarse);
+  high.fill(0);
+  mul_pow10_in_place(sum, coarse.len(), gap);
+  let negative = add_in_place(coarse_neg, sum, fine_neg, fine);
+  let used = trimmed_len(sum);
+  if !fits_decimal(&sum[..used], D::U32)? {
+    wipe_stack(words);
     return Err(DynamicDecimalError::OutOfRange);
   }
   Ok(StagedResult::Words(StagedHead {
-    negative: res_neg,
+    negative,
     used,
     scale,
   }))
@@ -643,6 +514,103 @@ where
 {
   #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
   const IS_GROWABLE: bool = true;
+
+  #[cfg(feature = "num-traits")]
+  fn is_one_row(&self) -> bool {
+    // `1` at the scale `s` has the coefficient `10^s`, of `s + 1` digits.
+    match u32::try_from(self.scale) {
+      Ok(scale) if scale < D::U32 && !self.coefficient.is_negative() => {
+        is_pow10(self.coefficient.live(), scale).expect("a power that the type holds fits memory")
+      }
+      _ => false,
+    }
+  }
+
+  #[inline]
+  fn from_growable(
+    coefficient: Growable,
+    scale: i32,
+    _: crate::layout::Token,
+  ) -> Result<Self, DynamicDecimalError> {
+    Ok(Self::from_valid_parts(coefficient, scale))
+  }
+
+  #[cfg(feature = "borsh")]
+  #[inline]
+  fn borsh_serialize_row<W: ::borsh::io::Write>(&self, writer: &mut W) -> ::borsh::io::Result<()> {
+    crate::borsh::dynamic::serialize_growable(self, writer)
+  }
+
+  #[cfg(feature = "borsh")]
+  #[inline]
+  fn borsh_deserialize_row<Rd: ::borsh::io::Read>(reader: &mut Rd) -> ::borsh::io::Result<Self> {
+    crate::borsh::dynamic::deserialize_growable(reader)
+  }
+
+  #[cfg(feature = "parity-scale-codec")]
+  #[inline]
+  fn scale_fixed_size() -> Option<usize> {
+    None
+  }
+
+  #[cfg(feature = "parity-scale-codec")]
+  #[inline]
+  fn scale_encoded_size(&self) -> usize {
+    crate::scale::dynamic::encoded_size_growable(self)
+  }
+
+  #[cfg(feature = "parity-scale-codec")]
+  #[inline]
+  fn scale_encode_to<O: ::parity_scale_codec::Output + ?Sized>(&self, out: &mut O) {
+    crate::scale::dynamic::encode_to_growable(self, out);
+  }
+
+  #[cfg(feature = "parity-scale-codec")]
+  #[inline]
+  fn scale_using_encoded<T, F: FnOnce(&[u8]) -> T>(&self, f: F) -> T {
+    crate::scale::dynamic::using_encoded_growable(self, f)
+  }
+
+  #[cfg(feature = "parity-scale-codec")]
+  #[inline]
+  fn scale_decode_row<I: ::parity_scale_codec::Input>(
+    input: &mut I,
+  ) -> Result<Self, ::parity_scale_codec::Error> {
+    crate::scale::dynamic::decode_growable(input)
+  }
+
+  #[cfg(feature = "rand")]
+  #[inline]
+  fn rand_bounds(
+    low: &Self,
+    high: &Self,
+    inclusive: bool,
+  ) -> Result<(Self, Self, u32), ::rand::distr::uniform::Error> {
+    crate::rand::dynamic::bounds_growable(low, high, inclusive)
+  }
+
+  #[cfg(feature = "rand")]
+  #[inline]
+  fn rand_sample<RngT: ::rand::Rng + ?Sized>(
+    low: &Self,
+    high: &Self,
+    span_bits: u32,
+    rng: &mut RngT,
+    _: crate::layout::Token,
+  ) -> Self {
+    crate::rand::dynamic::sample_growable(low, high, span_bits, rng)
+  }
+
+  #[cfg(feature = "rand")]
+  #[inline]
+  fn rand_sample_single<RngT: ::rand::Rng + ?Sized>(
+    low: &Self,
+    high: &Self,
+    inclusive: bool,
+    rng: &mut RngT,
+  ) -> Result<Self, ::rand::distr::uniform::Error> {
+    crate::rand::dynamic::sample_single_growable(low, high, inclusive, rng)
+  }
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]

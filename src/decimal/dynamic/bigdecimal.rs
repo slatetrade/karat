@@ -1,15 +1,21 @@
 //! Exact coefficient-and-scale interchange with `bigdecimal::BigDecimal`.
 //!
 //! Both conversions borrow their input and preserve every decimal digit and signed `i32` scale
-//! without rounding, normalizing, or going through text. All fixed-capacity storages use stack
-//! scratch buffers exclusively, even when `std` or `alloc` is enabled; only the returned foreign
-//! `BigDecimal` allocation escapes on export.
+//! without rounding, normalizing, or going through text. Convert values through `TryFrom`, never
+//! raw bytes. All fixed-capacity storages use stack scratch buffers exclusively, even when `std`
+//! or `alloc` is enabled; only the returned foreign `BigDecimal` allocation escapes on export.
+//! An import of more than sixteen words fills the block that the growable value keeps.
 
 use ::bigdecimal::num_bigint::{BigInt, BigUint, Sign};
 
 use super::{DynamicDecimal, DynamicDecimalError, VariableScale};
 #[cfg(any(feature = "std", feature = "alloc"))]
-use crate::int::work::WorkBuf;
+use super::{
+  grow::words::{fits_decimal, pow10_bits},
+  traits::sealed::Sealed,
+};
+#[cfg(any(feature = "std", feature = "alloc"))]
+use crate::{Growable, int::work::WorkBuf, layout::Token};
 
 /// Maximum little-endian `u64` magnitude words staged on the stack (1024 bits, covering all fixed
 /// storages through `u1024`).
@@ -38,6 +44,18 @@ fn with_words<T>(
   {
     Err(DynamicDecimalError::OutOfRange)
   }
+}
+
+/// Copies the words of `magnitude` into `dst`, which has as many.
+fn copy_words(magnitude: &BigUint, dst: &mut [u64]) -> Result<(), DynamicDecimalError> {
+  let words = magnitude.iter_u64_digits();
+  if words.len() != dst.len() {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  for (slot, word) in dst.iter_mut().zip(words) {
+    *slot = word;
+  }
+  Ok(())
 }
 
 /// Splits little-endian `u64` words into little-endian `u32` limbs filling `dst`.
@@ -161,19 +179,25 @@ where
     }
     let word_count =
       usize::try_from(bits.div_ceil(64)).map_err(|_| DynamicDecimalError::OutOfRange)?;
-    with_words(word_count, |words| {
-      let mut written = 0_usize;
-      for word in magnitude.iter_u64_digits() {
-        let Some(slot) = words.get_mut(written) else {
-          return Err(DynamicDecimalError::OutOfRange);
-        };
-        *slot = word;
-        written += 1;
-      }
-      if written != words.len() {
+    // Only a growable row holds so many words, and it keeps the block.
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    if word_count > STACK_WORDS {
+      let digits = <Self as VariableScale>::DIGITS;
+      // `max_bits` is a little more than the length of `10^digits`.
+      if bits > pow10_bits(digits) {
         return Err(DynamicDecimalError::OutOfRange);
       }
-      <Self as VariableScale>::from_le_words(&words[..written], negative, scale)
+      let mut words = WorkBuf::new(std::vec![0_u64; word_count]);
+      copy_words(magnitude, &mut words)?;
+      if !fits_decimal(&words, digits)? {
+        return Err(DynamicDecimalError::OutOfRange);
+      }
+      let coefficient = Growable::from_parts_raw(negative, word_count, words);
+      return <Self as Sealed>::from_growable(coefficient, scale, Token::new());
+    }
+    with_words(word_count, |words| {
+      copy_words(magnitude, words)?;
+      <Self as VariableScale>::from_le_words(words, negative, scale)
     })
   }
 }
