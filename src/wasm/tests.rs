@@ -85,7 +85,7 @@ fn messages_and_predicates() {
     (
       E::ScaleTooLarge,
       E::is_scale_too_large,
-      "the decimal scale exceeds 65535",
+      "the decimal scale is out of range",
     ),
     (
       E::Length,

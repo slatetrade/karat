@@ -29,7 +29,7 @@ const errors = {
   range: 'the value is outside the range of the type',
   inexact: 'the type cannot hold the value exactly',
   zero: 'a nonzero integer is required',
-  scale: 'the decimal scale exceeds 65535',
+  scale: 'the decimal scale is out of range',
   length: 'the length does not match the type',
   high: 'bits above the width must be zero',
   hex: 'invalid hexadecimal prefix, digits or case',
