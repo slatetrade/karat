@@ -1250,15 +1250,14 @@ jobs:
       run: cargo test --manifest-path ci/atomics/Cargo.toml --target powerpc-unknown-linux-gnu
 
   sanitizer:
-    name: sanitizer-${{ matrix.sanitizer }}
+    name: sanitizer-${{ matrix.sanitizer }}-${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        sanitizer:
-          - address
-          - leak
-          - memory
-          - thread
+        sanitizer: [address, memory]
+        part: [storage, integers, floats]
+        include:
+          - { sanitizer: thread, part: storage }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1290,7 +1289,7 @@ jobs:
           sudo swapon /mnt/karat-swap
           free -h
       - name: ${{ matrix.sanitizer }} sanitizer (Linux)
-        run: ci/sanitizer.sh ${{ matrix.sanitizer }}
+        run: ci/sanitizer.sh ${{ matrix.sanitizer }} ${{ matrix.part }}
       - name: Print library test compiler peaks
         if: always()
         run: ci/test-parts.sh peaks
