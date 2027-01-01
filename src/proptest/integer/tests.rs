@@ -152,7 +152,7 @@ fn uint_and_int_binary_search_converges_to_exact_threshold() {
   ) {
     let tree = IntValueTree::<B, R>::new(*start.repr.inline(crate::layout::Token::new()));
     let max_steps = (B::U32 as usize + 4) * 4;
-    let neg = threshold < Int::<B, R>::zero();
+    let neg = start < Int::<B, R>::zero();
     let end = drive_tree(tree, max_steps, |v| {
       if neg {
         *v <= threshold
