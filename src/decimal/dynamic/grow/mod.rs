@@ -145,7 +145,8 @@ impl Growable {
   }
 
   /// Wraps `(negative, used, words)`, trimming high zero words. Zero has no sign and keeps no
-  /// block: `words` is freed.
+  /// block, and a value that is much shorter than its block gets one of its own length: `words` is
+  /// freed then.
   #[inline]
   pub(crate) fn from_parts_raw(negative: bool, used: usize, words: WorkBuf<u64>) -> Self {
     let mut out = Self {
@@ -154,8 +155,10 @@ impl Growable {
       words,
     };
     out.trim();
-    if out.used == 0 {
-      return Self::zero();
+    // What is copied is less than a quarter of what was computed. A block of at most sixteen words
+    // stays as it is: it has little to give back.
+    if out.used == 0 || (out.words.len() > 16 && out.used < out.words.len() / 4) {
+      return Self::from_words(negative, out.live());
     }
     out
   }
@@ -204,21 +207,11 @@ impl Growable {
   /// Replaces `self` with a validated owned `next`, retaining `self`'s larger guarded reserve when
   /// shrinking and moving `next`'s block directly when growing.
   pub(crate) fn assign_from_owned(&mut self, next: Self) {
-    let old_used = self.used;
-    if next.used == 0 {
-      self.clear_range(0, old_used);
-      self.used = 0;
-      self.negative = false;
-      return;
-    }
     if self.words.len() >= next.used {
-      self.words[..next.used].copy_from_slice(next.live());
-      self.clear_range(next.used, old_used);
-      self.used = next.used;
-      self.negative = next.negative;
-      return;
+      self.store_live(next.negative, next.live());
+    } else {
+      *self = next;
     }
-    *self = next;
   }
 
   /// Removes logical high zero words without shrinking physical capacity, and clears `negative`
@@ -462,14 +455,14 @@ impl Growable {
     ))
   }
 
-  /// Returns `words + self` in the block of `words`, which has room for the sum.
+  /// Returns `words + self`, computed in the block of `words`, which has room for the sum.
   #[cfg(feature = "rand")]
   pub(crate) fn add_to(&self, mut words: WorkBuf<u64>) -> Self {
     let negative = add::add_in_place(false, &mut words, self.is_negative(), self.live());
     Self::from_parts_raw(negative, words.len(), words)
   }
 
-  /// Returns `value - 1`, in the block of an owned `value` where that has room.
+  /// Returns `value - 1`, computed in the block of an owned `value` where that has room.
   #[cfg(feature = "rand")]
   pub(crate) fn less_one(value: Cow<'_, Self>) -> Result<Self, DynamicDecimalError> {
     if value.is_positive() && value.live() == [1] {
