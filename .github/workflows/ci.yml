@@ -82,7 +82,7 @@ jobs:
     - name: Install Rust
       run: rustup update stable --no-self-update && rustup default stable
     - name: Install cargo-hack
-      run: cargo install cargo-hack
+      uses: taiki-e/install-action@cargo-hack
     - name: Apply clippy lints
       run: |
         drivers=$(ci/features.sh --drivers)
@@ -381,7 +381,7 @@ jobs:
     - name: Install Rust
       run: rustup update stable --no-self-update && rustup default stable
     - name: Install cargo-hack
-      run: cargo install cargo-hack
+      uses: taiki-e/install-action@cargo-hack
     - name: Cache ~/.cargo
       uses: actions/cache@v6
       with:
@@ -828,7 +828,7 @@ jobs:
     - name: Install Rust
       run: rustup update stable --no-self-update && rustup default stable
     - name: Install cargo-hack
-      run: cargo install cargo-hack
+      uses: taiki-e/install-action@cargo-hack
     - name: Cache ~/.cargo
       uses: actions/cache@v6
       with:
@@ -1125,8 +1125,7 @@ jobs:
         cargo check --lib --features "$features"
 
   # The compile-fail suite, which `cargo test` leaves out: a new Rust release changes the messages
-  # that it compares. No other job has this one in its `needs`, so that a changed message holds up
-  # no other check. The cases differ between the feature sets, so each set runs.
+  # that it compares. The cases differ between the feature sets, so each set runs.
   ui:
     name: ui
     strategy:
@@ -1154,7 +1153,7 @@ jobs:
     - name: Install Rust
       run: rustup update stable --no-self-update && rustup default stable
     - name: Install cargo-hack
-      run: cargo install cargo-hack
+      uses: taiki-e/install-action@cargo-hack
     - name: Run the compile-fail suite
       run: |
         drivers=$(ci/features.sh --drivers)
@@ -1441,13 +1440,6 @@ jobs:
   coverage:
     name: coverage
     runs-on: ubuntu-latest
-    needs:
-      - rustfmt
-      - clippy
-      - build
-      - cross
-      - test
-      - sanitizer
     # Coverage regions do not come from the debug info, so the builds have none. One job keeps the
     # library, its test build and the test binaries from being compiled at once.
     env:
