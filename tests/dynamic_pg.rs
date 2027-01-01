@@ -288,6 +288,18 @@ fn growing_decimal_postgres_types_roundtrip_and_refusals() {
   assert_eq!(DbError::find(err.as_ref()), Some(DbError::ScaleTooLarge));
   assert!(out.is_empty());
 
+  // Exactly 131,072 integral digits (all nines): 32,768 groups and weight 32,767 (`80 00 7F FF`).
+  let max_int_text = "9".repeat(131_072);
+  let max_int = GrowingDecimal::<U1048576>::parse(&max_int_text).unwrap();
+  out.clear();
+  max_int.to_sql_checked(&Type::NUMERIC, &mut out).unwrap();
+  let raw: &[u8] = out.as_ref();
+  assert_eq!(raw.len(), 8 + 2 * 32_768);
+  assert_eq!(&raw[..8], &[0x80, 0x00, 0x7f, 0xff, 0x00, 0x00, 0x00, 0x00]);
+  assert!(raw[8..].chunks_exact(2).all(|group| group == [0x27, 0x0f]));
+  let max_int_back = GrowingDecimal::<U1048576>::from_sql(&Type::NUMERIC, raw).unwrap();
+  assert_eq!(max_int_back.into_parts(), max_int.into_parts());
+
   // More than 131,072 integral digits refused before writing.
   let huge_int_text = format!("1{}", "0".repeat(131_072));
   let huge_int = GrowingDecimal::<U1048576>::parse(&huge_int_text).unwrap();
