@@ -6,19 +6,30 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
-  order::count_digits,
-  round::shift_growable_diff,
-  words::{fits_decimal, space, trim_slice, trimmed_len},
+  ops::{from_stage, stage_mul},
+  order::digits_exceed,
+  round::cut_digits,
+  words::{
+    bit_length, cmp_pow10_in_place, fits_decimal, mul_pow10_in_place, scaled_bits, space,
+    trim_slice, trimmed_len, with_space, words_for,
+  },
 };
 use crate::{
   DynamicDecimal, DynamicDecimalError, RoundingMode,
-  int::{self, work::WorkBuf},
+  int::{unsigned::b64, work::WorkBuf},
   rounding,
   width::Canonical,
 };
 
-/// Computes the exact unsigned product `a * b` in guarded words using `b64::multiply_basecase`,
-/// placing the longer operand first and trimming high zero words.
+/// Writes `a * b` over all of `out`, which has as many words as both together, and returns its
+/// length. Neither is empty.
+pub(crate) fn multiply(out: &mut [u64], a: &[u64], b: &[u64]) -> usize {
+  let (a, b) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+  b64::multiply_basecase(out, a, b);
+  trimmed_len(out)
+}
+
+/// Returns `a * b` and its length in a block that becomes a value, or in none for zero.
 pub(crate) fn full_product(
   a: &[u64],
   b: &[u64],
@@ -28,15 +39,9 @@ pub(crate) fn full_product(
   if a.is_empty() || b.is_empty() {
     return Ok((WorkBuf::default(), 0));
   }
-  let (ap, bp) = if a.len() >= b.len() { (a, b) } else { (b, a) };
-  let prod_len = ap
-    .len()
-    .checked_add(bp.len())
-    .ok_or(DynamicDecimalError::OutOfRange)?;
-  let mut prod = space(prod_len)?;
-  int::unsigned::b64::multiply_basecase(&mut prod, ap, bp);
-  let used = trimmed_len(&prod);
-  Ok((prod, used))
+  let mut product = space(a.len() + b.len())?;
+  let used = multiply(&mut product, a, b);
+  Ok((product, used))
 }
 
 /// Multiplies two trimmed unsigned magnitudes and enforces `< 10^max_digits`, rejecting proven
@@ -76,21 +81,7 @@ where
   /// outside `i32` (including for zero), or [`DynamicDecimalError::OutOfRange`] if the exact
   /// product exceeds `DIGITS` coefficient digits.
   pub fn try_mul(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-    let scale_wide = i64::from(self.scale) + i64::from(rhs.scale);
-    let scale = i32::try_from(scale_wide).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
-    if self.is_zero() || rhs.is_zero() {
-      return Ok(Self::from_valid_parts(Growable::zero(), scale));
-    }
-    let (prod, used) = checked_mul_mag(
-      self.coefficient.live(),
-      rhs.coefficient.live(),
-      Self::DIGITS,
-    )?;
-    let neg = self.coefficient.is_negative() ^ rhs.coefficient.is_negative();
-    Ok(Self::from_valid_parts(
-      Growable::from_parts_raw(neg, used, prod),
-      scale,
-    ))
+    from_stage(|words| stage_mul(self, rhs, words))
   }
 
   /// Returns `Some(self * rhs)` or `None` if exact multiplication fails.
@@ -116,34 +107,44 @@ where
     if self.is_zero() || rhs.is_zero() {
       return Ok(Self::from_valid_parts(Growable::zero(), scale));
     }
-    let a = self.coefficient.live();
-    let b = rhs.coefficient.live();
-    let neg = self.coefficient.is_negative() ^ rhs.coefficient.is_negative();
-    let exact_scale = i64::from(self.scale) + i64::from(rhs.scale);
-    let diff = i64::from(scale) - exact_scale;
-
-    let la = count_digits(a)?;
-    let lb = count_digits(b)?;
-    let min_digits = i64::from(la) + i64::from(lb) - 1;
-    let max_digits_prod = u64::from(la) + u64::from(lb);
-
-    if min_digits + diff > i64::from(Self::DIGITS) {
+    let (a, b) = (self.coefficient.live(), rhs.coefficient.live());
+    let negative = self.coefficient.is_negative() != rhs.coefficient.is_negative();
+    let diff = i64::from(scale) - i64::from(self.scale) - i64::from(rhs.scale);
+    // A product has as many digits as its factors have together, or one less.
+    if digits_exceed(a, b, i64::from(Self::DIGITS) + 1 - diff)? {
       return Err(DynamicDecimalError::OutOfRange);
     }
-    if diff < 0 && diff.unsigned_abs() > max_digits_prod {
-      if rounding::increments(mode, neg, false, Ordering::Less, false, true) {
-        let mut out = space(1)?;
-        out[0] = 1;
-        return Ok(Self::from_valid_parts(
-          Growable::from_parts_raw(neg, 1, out),
-          scale,
-        ));
+    let len = a.len() + b.len();
+    let value = if diff >= 0 {
+      // The product gets its zeros in the block of the result, if they fit.
+      let gap = diff as u32;
+      let bits = bit_length(a) + scaled_bits(b, gap);
+      let mut out = space(words_for(bits)?.max(len))?;
+      let used = multiply(&mut out[..len], a, b);
+      if !fits_decimal(&out[..used], Self::DIGITS - gap)? {
+        return Err(DynamicDecimalError::OutOfRange);
       }
-      return Ok(Self::from_valid_parts(Growable::zero(), scale));
+      let used = mul_pow10_in_place(&mut out, used, gap);
+      Growable::from_parts_raw(negative, used, out)
+    } else if !digits_exceed(a, b, -diff - 1)? {
+      // Below a tenth of a unit.
+      let up = rounding::increments(mode, negative, false, Ordering::Less, false, true);
+      let unit: &[u64] = if up { &[1] } else { &[] };
+      Growable::from_words(negative, unit)
+    } else {
+      with_space(len, |words| {
+        let used = multiply(words, a, b);
+        let (used, _) = cut_digits(negative, words, used, (-diff) as u32, Some(mode));
+        let words = &words[..used];
+        if cmp_pow10_in_place(words, Self::DIGITS).is_some_and(Ordering::is_ge) {
+          return Err(DynamicDecimalError::OutOfRange);
+        }
+        Ok(Growable::from_words(negative, words))
+      })?
+    };
+    if diff < 0 && !fits_decimal(value.live(), Self::DIGITS)? {
+      return Err(DynamicDecimalError::OutOfRange);
     }
-
-    let (prod, used) = full_product(a, b)?;
-    let coeff = shift_growable_diff(neg, &prod[..used], diff, Self::DIGITS, Some(mode))?;
-    Ok(Self::from_valid_parts(coeff, scale))
+    Ok(Self::from_valid_parts(value, scale))
   }
 }
