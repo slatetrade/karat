@@ -51,7 +51,7 @@ macro_rules! strip_powers_of_5 {
 ///
 /// Returns `(stripped_magnitude, stripped)`.
 #[inline]
-const fn strip_fives_u64(mut mag: u64, most: u32) -> (u64, u32) {
+pub(super) const fn strip_fives_u64(mut mag: u64, most: u32) -> (u64, u32) {
   let mut stripped = 0;
   if most != 0 && mag.is_multiple_of(5) {
     strip_powers_of_5!(u64, mag, stripped, most; 16 8 4 2 1);
