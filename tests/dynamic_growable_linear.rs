@@ -7,9 +7,10 @@ use core::num::NonZeroU32;
 use karat::{
   DynamicDecimal, DynamicDecimalError, Growable, RoundingMode,
   aliases::{D18, D76},
-  typenum::{U1, U2, U18, U76, U309, U4096},
+  traits::VariableScale,
+  typenum::{U1, U2, U18, U19, U38, U76, U309, U400, U4096, U8192, U16384},
 };
-use num_bigint::{BigInt, Sign};
+use num_bigint::{BigInt, BigUint, Sign};
 
 const ALL_MODES: [RoundingMode; 8] = [
   RoundingMode::Up,
@@ -246,6 +247,118 @@ fn sums_and_comparisons_agree_with_exact_integers() {
   check!(U309);
   #[cfg(not(miri))]
   check!(U4096);
+}
+
+fn value_of<T: VariableScale>(value: &BigInt, scale: i32) -> T {
+  let words = value.magnitude().to_u64_digits();
+  T::from_le_words(&words, value.sign() == Sign::Minus, scale).unwrap()
+}
+
+fn parts_of<T: VariableScale>(value: &T) -> (bool, BigUint, i32) {
+  let mut words = vec![0_u64; value.magnitude_len()];
+  value.copy_magnitude_to(&mut words).unwrap();
+  let magnitude = words
+    .iter()
+    .rev()
+    .fold(BigUint::ZERO, |number, &word| (number << 64_u32) + word);
+  (value.is_negative(), magnitude, value.scale())
+}
+
+/// Checks the sums and the differences of `coarse * 10^gap` and `fine`, in both orders and with
+/// both signs of `fine`.
+#[inline(never)]
+fn check_sums<T: VariableScale>(coarse: &BigInt, fine: &BigInt, gap: u32) {
+  let scale = 3 + gap as i32;
+  let scaled = coarse * BigInt::from(10_u32).pow(gap);
+  let limit = BigUint::from(10_u32).pow(T::DIGITS);
+  let x: T = value_of(coarse, 3);
+  for fine in [fine.clone(), -fine] {
+    let y: T = value_of(&fine, scale);
+    for (result, exact) in [
+      (x.try_add(&y), &scaled + &fine),
+      (y.try_add(&x), &scaled + &fine),
+      (x.try_sub(&y), &scaled - &fine),
+      (y.try_sub(&x), &fine - &scaled),
+    ] {
+      let (sign, magnitude) = exact.into_parts();
+      let expected = if magnitude < limit {
+        Ok((sign == Sign::Minus, magnitude, scale))
+      } else {
+        Err(DynamicDecimalError::OutOfRange)
+      };
+      let result = result.map(|sum| parts_of(&sum));
+      assert_eq!(result, expected, "{x:?} and {y:?}");
+    }
+  }
+}
+
+/// Checks sums next to `10^DIGITS`. The coarser operand is next to `10^digits` and gets zeros up
+/// to that limit, and the finer one is zero, one, or about as long as these zeros.
+#[inline(never)]
+fn check_sums_at_the_limit<T: VariableScale>(digits: &[u32]) {
+  let (one, ten) = (BigInt::from(1_u32), BigInt::from(10_u32));
+  let limit = ten.pow(T::DIGITS);
+  for &digits in digits {
+    let gap = T::DIGITS - digits;
+    let (power, zeros) = (ten.pow(digits), ten.pow(gap));
+    // The last one of the leading 256 bits.
+    let bit = &one << power.bits().saturating_sub(256);
+    for coarse in [
+      &power - &bit,
+      &power - 1_u32,
+      power.clone(),
+      &power + 1_u32,
+      &power + &bit,
+    ] {
+      for fine in [
+        BigInt::ZERO,
+        one.clone(),
+        &zeros - 1_u32,
+        zeros.clone(),
+        &zeros + 1_u32,
+      ] {
+        if coarse < limit && fine < limit {
+          check_sums::<T>(&coarse, &fine, gap);
+        }
+      }
+    }
+  }
+}
+
+#[test]
+fn sums_at_the_limit_agree_with_exact_integers() {
+  // Sums of more than seventeen words are decided before they are computed, where that is possible.
+  let long: &[u32] = if cfg!(miri) {
+    &[39]
+  } else {
+    &[0, 1, 38, 39, 78, 110, 111, 399, 400]
+  };
+  check_sums_at_the_limit::<DynamicDecimal<U2, Growable>>(&[0, 1, 2]);
+  check_sums_at_the_limit::<DynamicDecimal<U400, Growable>>(long);
+  if !cfg!(miri) {
+    check_sums_at_the_limit::<DynamicDecimal<U19, Growable>>(&[0, 1, 9, 18, 19]);
+    check_sums_at_the_limit::<DynamicDecimal<U38, Growable>>(&[0, 1, 18, 19, 20, 37, 38]);
+    check_sums_at_the_limit::<DynamicDecimal<U8192, Growable>>(&[78, 4967, 4968]);
+    check_sums_at_the_limit::<DynamicDecimal<U16384, Growable>>(&[78]);
+  }
+}
+
+/// A difference of two values of eighty words can have any length.
+#[test]
+fn differences_of_long_neighbours_agree_with_exact_integers() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let one = BigInt::from(1_u32);
+  let long = (&one << 5120_u32) / 7_u32;
+  let lens: &[u32] = if cfg!(miri) {
+    &[64, 1217]
+  } else {
+    &[1, 64, 1024, 1025, 1216, 1217, 1280, 1281, 2560]
+  };
+  for &bits in lens {
+    check_sums::<G4096>(&(&long + (&one << bits) - 1_u32), &long, 0);
+  }
+  check_sums::<G4096>(&long, &long, 0);
 }
 
 /// The words that a sum lends to its next step can hold the longer sum of the step before.
