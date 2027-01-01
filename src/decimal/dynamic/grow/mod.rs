@@ -136,7 +136,8 @@ impl Growable {
     })
   }
 
-  /// Wraps `(negative, used, words)`, trimming high zero words and clearing sign on zero.
+  /// Wraps `(negative, used, words)`, trimming high zero words. Zero has no sign and keeps no
+  /// block: `words` is freed.
   #[inline]
   pub(crate) fn from_parts_raw(negative: bool, used: usize, words: WorkBuf<u64>) -> Self {
     let mut out = Self {
@@ -145,6 +146,9 @@ impl Growable {
       words,
     };
     out.trim();
+    if out.used == 0 {
+      return Self::zero();
+    }
     out
   }
 
