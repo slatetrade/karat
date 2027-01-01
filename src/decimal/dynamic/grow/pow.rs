@@ -1,13 +1,63 @@
 //! Exact nonnegative integer powers for [`DynamicDecimal<D, Growable>`].
 
+use core::cmp::Ordering;
+
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
-  mul::checked_mul_mag,
-  words::{bit_length, space},
+  mul::multiply,
+  order::{count_digits, digit_bounds},
+  words::{
+    SPACE_WORDS, bit_length, cmp_pow10_in_place, fits_decimal, pow10_bits, with_space, words_for,
+  },
 };
 use crate::{DynamicDecimal, DynamicDecimalError, width::Canonical};
+
+/// Raises `base`, which is not zero, to `exponent` between the two halves of `words`. Returns
+/// `None` if a product does not fit in one half.
+///
+/// A power that reaches `10^max_digits` is refused. One that nearly agrees with that limit can
+/// pass: the caller compares it when the working space is free again.
+fn raise(
+  negative: bool,
+  base: &[u64],
+  exponent: u32,
+  max_digits: u32,
+  words: &mut [u64],
+) -> Result<Option<Growable>, DynamicDecimalError> {
+  let (mut power, mut next) = words.split_at_mut(words.len() / 2);
+  let Some(head) = power.get_mut(..base.len()) else {
+    return Ok(None);
+  };
+  head.copy_from_slice(base);
+  let mut used = base.len();
+  // Below the highest bit of the exponent, each bit squares the power, and each that is set then
+  // multiplies it by the base.
+  for bit in (0..exponent.ilog2()).rev() {
+    for times_base in [false, true] {
+      if times_base && (exponent >> bit) & 1 == 0 {
+        continue;
+      }
+      let x = &power[..used];
+      let y = if times_base { base } else { x };
+      // A product has as many bits as its factors have together, or one less.
+      if bit_length(x) + bit_length(y) - 1 > pow10_bits(max_digits) {
+        return Err(DynamicDecimalError::OutOfRange);
+      }
+      let Some(product) = next.get_mut(..x.len() + y.len()) else {
+        return Ok(None);
+      };
+      used = multiply(product, x, y);
+      core::mem::swap(&mut power, &mut next);
+    }
+  }
+  let power = &power[..used];
+  if cmp_pow10_in_place(power, max_digits).is_some_and(Ordering::is_ge) {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  Ok(Some(Growable::from_words(negative, power)))
+}
 
 /// Raises `(neg, live)` at `scale` to `exponent` under digit cap `max_digits` without allocating
 /// on an unchecked exponent.
@@ -22,49 +72,41 @@ fn pow_growable(
     return Ok((Growable::one(), 0));
   }
   let target_scale = i64::from(scale) * i64::from(exponent);
-  let checked_scale =
-    i32::try_from(target_scale).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
-  if live.is_empty() {
-    return Ok((Growable::zero(), checked_scale));
-  }
-  let result_neg = neg && (exponent & 1) != 0;
-  // A power of one has the digits of its base, and so has a first power.
-  if live == [1] || exponent == 1 {
-    return Ok((Growable::from_words(result_neg, live), checked_scale));
+  let scale = i32::try_from(target_scale).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
+  let negative = neg && (exponent & 1) != 0;
+  // A power of zero or of one has the digits of its base, and so has a first power.
+  if live.is_empty() || *live == [1] || exponent == 1 {
+    return Ok((Growable::from_words(negative, live), scale));
   }
 
-  // |c| >= 2^(bits - 1) >= 2, and 10^D < 2^ceil(3322 * D / 1000). Reject guaranteed overflow
-  // before allocating any scratch.
-  let min_bits = bit_length(live) - 1;
-  let max_bits = (u64::from(max_digits) * 3322).div_ceil(1000);
-  if min_bits.saturating_mul(u64::from(exponent)) >= max_bits {
+  let (bits, most) = (bit_length(live), pow10_bits(max_digits));
+  let times = u64::from(exponent);
+  // The base is at least `2^(bits - 1)`, and at least `10^(digits - 1)`. Its digits are counted
+  // only where an upper bound leaves it open, because the count of a long power of ten builds it.
+  let too_long = |digits: u32| u64::from(digits - 1) * times >= u64::from(max_digits);
+  let (_, bound) = digit_bounds(live);
+  if (bits - 1) * times >= most || (too_long(bound) && too_long(count_digits(live)?)) {
     return Err(DynamicDecimalError::OutOfRange);
   }
-
-  let mut base = space(live.len())?;
-  base.copy_from_slice(live);
-  let mut base_used = live.len();
-
-  let mut acc = space(1)?;
-  acc[0] = 1;
-  let mut acc_used = 1_usize;
-
-  let mut exp = exponent;
-  loop {
-    if (exp & 1) != 0 {
-      (acc, acc_used) = checked_mul_mag(&acc[..acc_used], &base[..base_used], max_digits)?;
+  let on_stack = with_space(SPACE_WORDS, |words| {
+    raise(negative, live, exponent, max_digits, words)
+  })?;
+  let value = match on_stack {
+    Some(value) => value,
+    None => {
+      // Two factors that are multiplied have at most `bits * times` bits together, and at most
+      // `most + 1`. Two numbers of `n` bits together have at most `words_for(n - 1) + 1` words.
+      let half = words_for((bits * times).min(most))? + 1;
+      with_space(2 * half, |words| {
+        raise(negative, live, exponent, max_digits, words)
+      })?
+      .ok_or(DynamicDecimalError::OutOfRange)?
     }
-    exp >>= 1;
-    if exp == 0 {
-      break;
-    }
-    (base, base_used) = checked_mul_mag(&base[..base_used], &base[..base_used], max_digits)?;
+  };
+  if !fits_decimal(value.live(), max_digits)? {
+    return Err(DynamicDecimalError::OutOfRange);
   }
-
-  Ok((
-    Growable::from_parts_raw(result_neg, acc_used, acc),
-    checked_scale,
-  ))
+  Ok((value, scale))
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
