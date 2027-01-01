@@ -274,9 +274,10 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedBytes<B, R> {
   /// preserving leading `'1'` characters as leading `0x00` bytes. The text has no checksum, so a
   /// mistyped one of the right length reads as another value.
   ///
-  /// Checks `InvalidCharacter`, `Length`, and `Overflow` in order, performing zero heap
-  /// allocations on error even for heap storages. Over words, the call holds the bytes of the value
-  /// on the stack, also for a heap storage.
+  /// Checks `InvalidCharacter`, `Length`, and `Overflow` in order. A value whose heap storage is
+  /// larger than `min(512, WORK_STACK)` bytes can be decoded in a heap block, which is freed on an
+  /// error. Any other call allocates nothing on an error, and over words it holds the bytes of the
+  /// value on the stack.
   ///
   /// ```
   /// use karat::{B32, ParseBase58Error, b};
@@ -343,9 +344,10 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedHash<B, R> {
   /// preserving leading `'1'` characters as leading `0x00` bytes. The text has no checksum, so a
   /// mistyped one of the right length reads as another value.
   ///
-  /// Checks `InvalidCharacter`, `Length`, and `Overflow` in order, performing zero heap
-  /// allocations on error even for heap storages. Over words, the call holds the bytes of the value
-  /// on the stack, also for a heap storage.
+  /// Checks `InvalidCharacter`, `Length`, and `Overflow` in order. A value whose heap storage is
+  /// larger than `min(512, WORK_STACK)` bytes can be decoded in a heap block, which is freed on an
+  /// error. Any other call allocates nothing on an error, and over words it holds the bytes of the
+  /// value on the stack.
   ///
   /// ```
   /// use karat::{H256, h};

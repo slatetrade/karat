@@ -78,13 +78,13 @@ primitive library.
 - Native integers (`u8`–`u128`, `i8`–`i128`), inline limb arrays (`[u8/u16/u32/u64/u128; N]`), heap
   storages (`Box`, `Rc`, `Arc`, `triomphe::Arc`) under `std` or `alloc`, and guarded on-demand
   `Growable` storage for `DynamicDecimal` (zero allocates nothing).
-- Refused heap operations build no result (sums, products, and powers known not to fit before
-  calculation allocate nothing at all; operations refused only after calculation—such as next
-  multiple, exact division, LCM, inverse, or border products and powers—can take temporary heap
-  working space for the call). Results above `min(512, WORK_STACK)` bytes build directly in place
-  or inside working space; owned operands and compound assignments update `Box` in place without
-  mutating on panic; `Sum` and `Product` keep one accumulator (and products at most one
-  working-space block).
+- A method or an operator of integers or of decimals of a fixed width that fails builds no result
+  (sums, products, and powers known not to fit before calculation allocate nothing at all;
+  operations refused only after calculation—such as next multiple, exact division, LCM, inverse, or
+  border products and powers—can take temporary heap working space for the call). Results above
+  `min(512, WORK_STACK)` bytes build directly in place or inside working space; owned operands and
+  compound assignments update `Box` in place without mutating on panic; `Sum` and `Product` keep one
+  accumulator (and products at most one working-space block).
 - Compile-time `--cfg karat_work_stack="..."` (`WORK_STACK`) and `small-stack` bound temporary
   stack working space across bare-metal and hosted targets.
 
