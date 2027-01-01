@@ -42,6 +42,8 @@ jobs:
         done
     - name: Check the Miri groups against the test sources
       run: bash ci/miri_groups.sh --check
+    - name: Check that the tests of the database drivers run
+      run: ci/test-targets.sh
 
   # The library and its tests with every feature but the drivers, which `databases.yml` builds, and
   # with none, and the benchmarks with every feature.
