@@ -8,7 +8,8 @@
 //!   magnitude byte count, `len` little-endian magnitude bytes (with a non-zero last byte; zero is
 //!   `sign = 0, len = 0`), then `scale: i32` little-endian. Reads reject invalid signs, negative
 //!   zero, trailing zero magnitude bytes, out-of-range coefficients, and lengths exceeding what `D`
-//!   digits can hold before allocating, reading magnitude bytes in chunks of at most 4 KiB.
+//!   digits can hold before allocating; a false length allocates at most 4 KiB before its bytes
+//!   arrive.
 
 use ::borsh::{BorshDeserialize, BorshSerialize, io};
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -21,10 +22,6 @@ use crate::{
 };
 #[cfg(any(feature = "std", feature = "alloc"))]
 use crate::{Growing, width::Canonical};
-
-/// Maximum magnitude read chunk size in bytes for `Growing` decoding (4 KiB, 512 `u64` words).
-#[cfg(any(feature = "std", feature = "alloc"))]
-const GROWING_CHUNK: usize = 4096;
 
 /// Returns an `io::Error` with `ErrorKind::InvalidData`.
 #[cold]
@@ -75,137 +72,28 @@ where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
   W: io::Write,
 {
-  let live = value.as_repr().live();
-  let sign = u8::from(value.as_repr().is_negative());
-  let byte_len = Growing::mag_byte_len(live);
-  let len_le = (byte_len as u32).to_le_bytes();
-  writer.write_all(&[sign, len_le[0], len_le[1], len_le[2], len_le[3]])?;
-  if let Some((&top, init)) = live.split_last() {
-    let mut chunk = [0u8; 256];
-    let mut pos = 0usize;
-    for &word in init {
-      chunk[pos..pos + 8].copy_from_slice(&word.to_le_bytes());
-      pos += 8;
-      if pos == chunk.len() {
-        writer.write_all(&chunk)?;
-        pos = 0;
-      }
-    }
-    let top_bytes = 8 - (top.leading_zeros() / 8) as usize;
-    if pos + top_bytes > chunk.len() {
-      writer.write_all(&chunk[..pos])?;
-      pos = 0;
-    }
-    chunk[pos..pos + top_bytes].copy_from_slice(&top.to_le_bytes()[..top_bytes]);
-    writer.write_all(&chunk[..pos + top_bytes])?;
-  }
-  writer.write_all(&value.scale().to_le_bytes())
+  value
+    .as_repr()
+    .write_wire(value.scale(), |bytes| writer.write_all(bytes))
 }
 
-/// Reads and validates a `Growing` [`DynamicDecimal`] in chunks of at most 4 KiB, rejecting
-/// invalid signs, negative zero, lengths exceeding `D` digits, trailing zero magnitude bytes, and
-/// out-of-range coefficients as `InvalidData`.
+/// Reads and validates a `Growing` [`DynamicDecimal`], rejecting invalid signs, negative zero,
+/// lengths exceeding `D` digits, trailing zero magnitude bytes, and out-of-range coefficients as
+/// `InvalidData`; a false length allocates at most 4 KiB before its bytes arrive.
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub(crate) fn deserialize_growing<D, Rd>(reader: &mut Rd) -> io::Result<DynamicDecimal<D, Growing>>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
   Rd: io::Read,
 {
-  let mut sign_buf = [0u8; 1];
-  read_exact_borsh(reader, &mut sign_buf)?;
-  let sign = sign_buf[0];
-  if sign > 1 {
-    return Err(invalid_data("invalid growing decimal sign"));
-  }
-  let mut len_buf = [0u8; 4];
-  read_exact_borsh(reader, &mut len_buf)?;
-  let len = u32::from_le_bytes(len_buf);
-  if len == 0 {
-    if sign != 0 {
-      return Err(invalid_data("negative sign on zero growing decimal"));
-    }
-    let mut scale_buf = [0u8; 4];
-    read_exact_borsh(reader, &mut scale_buf)?;
-    return Ok(DynamicDecimal::from_validated_growing(
-      Growing::zero(),
-      i32::from_le_bytes(scale_buf),
-    ));
-  }
-  if len > Growing::max_mag_bytes(D::U32) {
-    return Err(invalid_data(
-      "growing decimal length exceeds digit capacity",
-    ));
-  }
-  let byte_len = usize::try_from(len)
-    .map_err(|_| invalid_data("growing decimal length exceeds platform limit"))?;
-  let total_words = byte_len.div_ceil(8);
-
-  if byte_len <= GROWING_CHUNK {
-    let mut buf = [0u8; GROWING_CHUNK];
-    read_exact_borsh(reader, &mut buf[..byte_len])?;
-    if buf[byte_len - 1] == 0 {
-      return Err(invalid_data(
-        "non-canonical trailing zero byte in growing decimal",
-      ));
-    }
-    let mut scale_buf = [0u8; 4];
-    read_exact_borsh(reader, &mut scale_buf)?;
-    let mut words = [0u64; GROWING_CHUNK / 8];
-    Growing::pack_le_bytes(&buf[..byte_len], &mut words[..total_words]);
-    if !Growing::fits_digits(&words[..total_words], D::U32)
-      .map_err(|_| invalid_data("decimal coefficient out of range"))?
-    {
-      return Err(invalid_data("decimal coefficient out of range"));
-    }
-    let mut out = Growing::alloc_words(total_words)
-      .map_err(|_| invalid_data("growing decimal exceeds allocation limits"))?;
-    out.copy_from_slice(&words[..total_words]);
-    return Ok(DynamicDecimal::from_validated_growing(
-      Growing::from_parts_raw(sign == 1, total_words, out),
-      i32::from_le_bytes(scale_buf),
-    ));
-  }
-
-  let mut chunk = [0u8; GROWING_CHUNK];
-  let mut words = Growing::alloc_words(0)
-    .map_err(|_| invalid_data("growing decimal exceeds allocation limits"))?;
-  let mut offset = 0usize;
-  let mut word_offset = 0usize;
-  while offset < byte_len {
-    let take = (byte_len - offset).min(GROWING_CHUNK);
-    read_exact_borsh(reader, &mut chunk[..take])?;
-    if offset + take == byte_len && chunk[take - 1] == 0 {
-      return Err(invalid_data(
-        "non-canonical trailing zero byte in growing decimal",
-      ));
-    }
-    let chunk_words = take.div_ceil(8);
-    let next_words = word_offset + chunk_words;
-    if words.len() < next_words {
-      let next_cap = if words.is_empty() {
-        (GROWING_CHUNK / 8).min(total_words)
-      } else {
-        words.len().saturating_mul(2).min(total_words)
-      }
-      .max(next_words);
-      Growing::ensure_words(&mut words, word_offset, next_cap)
-        .map_err(|_| invalid_data("growing decimal exceeds allocation limits"))?;
-    }
-    Growing::pack_le_bytes(&chunk[..take], &mut words[word_offset..next_words]);
-    offset += take;
-    word_offset = next_words;
-  }
-  let mut scale_buf = [0u8; 4];
-  read_exact_borsh(reader, &mut scale_buf)?;
-  if !Growing::fits_digits(&words[..total_words], D::U32)
-    .map_err(|_| invalid_data("decimal coefficient out of range"))?
-  {
-    return Err(invalid_data("decimal coefficient out of range"));
-  }
-  Ok(DynamicDecimal::from_validated_growing(
-    Growing::from_parts_raw(sign == 1, total_words, words),
-    i32::from_le_bytes(scale_buf),
-  ))
+  Growing::read_wire(
+    reader,
+    D::U32,
+    read_exact_borsh,
+    |_, _| Ok(()),
+    invalid_data,
+  )
+  .map(|(g, scale)| DynamicDecimal::from_validated_growing(g, scale))
 }
 
 #[cfg_attr(docsrs, doc(cfg(feature = "borsh")))]
