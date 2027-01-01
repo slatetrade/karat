@@ -670,7 +670,7 @@ fn dynamic_decimal_graphql_names_strings_and_rejections() {
     use karat::{GrowingDecimal, typenum::U4096};
     type BoxDyn = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
     assert_scalar_name::<BoxDyn>("DynamicDecimal_76");
-    assert_scalar_name::<GrowingDecimal<U4096>>("GrowableDecimal_4096");
+    assert_scalar_name::<GrowingDecimal<U4096>>("DynamicDecimal_4096");
 
     let g = <GrowingDecimal<U4096> as ScalarType>::parse(Value::String("42.500".into())).unwrap();
     assert_eq!(g.scale(), 3);
@@ -680,6 +680,43 @@ fn dynamic_decimal_graphql_names_strings_and_rejections() {
     );
     assert!(<GrowingDecimal<U4096> as ScalarType>::parse(Value::Number(Number::from(42))).is_err());
   }
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+struct DynamicPairQuery;
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[Object]
+impl DynamicPairQuery {
+  async fn fixed(
+    &self,
+    v: karat::DynamicDecimal<karat::typenum::U18, i64>,
+  ) -> karat::DynamicDecimal<karat::typenum::U18, i64> {
+    v
+  }
+
+  async fn growing(
+    &self,
+    v: karat::GrowingDecimal<karat::typenum::U18>,
+  ) -> karat::GrowingDecimal<karat::typenum::U18> {
+    v
+  }
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn dynamic_and_growing_share_one_scalar_in_schema() {
+  let sdl = Schema::new(DynamicPairQuery, EmptyMutation, EmptySubscription).sdl();
+  assert_eq!(
+    sdl.matches("scalar DynamicDecimal_18\n").count(),
+    1,
+    "expected one DynamicDecimal_18 scalar in SDL:\n{sdl}"
+  );
+  assert_eq!(
+    sdl.matches("scalar ").count(),
+    1,
+    "expected exactly one scalar declaration in SDL:\n{sdl}"
+  );
 }
 
 /// A schema keeps the description of the type that it registers first under a name, so a wrapper

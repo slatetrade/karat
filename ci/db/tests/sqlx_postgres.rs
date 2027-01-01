@@ -127,6 +127,8 @@ fn dynamic_decimal_round_trip_and_errors() {
 
   let raw_val: D18 = raw(client, "SELECT 12.3400::numeric").unwrap();
   assert_eq!(raw_val.into_parts(), (123_400, 4));
+  let raw_tiny: D18 = raw(client, &format!("SELECT 0.{}1::numeric", "0".repeat(4_999))).unwrap();
+  assert_eq!(raw_tiny.into_parts(), (1, 5_000));
 
   // Refusals.
   assert_eq!(

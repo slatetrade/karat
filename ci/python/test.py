@@ -56,8 +56,7 @@ BYTES = TypeError, "expected bytes"
 RANGE = OverflowError, "the value is outside the range of the type"
 NEGATIVE = OverflowError, "an unsigned value cannot be negative"
 SCALE = OverflowError, "the decimal scale exceeds 65535"
-DYN_RANGE = ValueError, "the value is outside the range of the type"
-DYN_SCALE = ValueError, "the decimal exponent is outside i32"
+DYN_SCALE = OverflowError, "the decimal exponent is outside i32"
 INEXACT = ValueError, "the type cannot hold the value exactly"
 NONFINITE = ValueError, "a decimal cannot hold infinity or NaN"
 ZERO = ValueError, "a nonzero integer is required"
@@ -440,9 +439,13 @@ def dynamic_decimals():
             fails(NONFINITE, read, D(x))
         fails(DYN_SCALE, read, D("1E+2147483649"))
         fails(DYN_SCALE, read, D("1E-2147483649"))
-    fails(DYN_RANGE, k.read_dyn_i64, D("1" + "0" * 18))
-    fails(DYN_RANGE, k.read_dyn_i64, 10**18)
-    fails(DYN_RANGE, k.read_dyn_u64, D("1" + "0" * 18))
+    fails(RANGE, k.read_dyn_i64, D("1" + "0" * 18))
+    fails(RANGE, k.read_dyn_i64, 10**18)
+    fails(RANGE, k.read_dyn_i64, 10**1000)
+    fails(RANGE, k.read_dyn_u64, D("1" + "0" * 18))
+    with long_construction():
+        oversized = D("1" + "0" * 5000)
+    fails(RANGE, k.read_dyn_i64, oversized)
 
     # A 3-digit local context must never round a 15-digit value in either direction.
     with localcontext() as ctx:
@@ -463,6 +466,7 @@ def dynamic_decimals():
         writes(k.write_dyn_growing, long_val, (long_text, 50))
         fails(NONFINITE, k.read_dyn_growing, D("NaN"))
         fails(DYN_SCALE, k.read_dyn_growing, D("1E+2147483649"))
+        fails(RANGE, k.read_dyn_growing, 10**5000)
 
 
 def contexts():

@@ -746,12 +746,18 @@ fn dynamic_decimal_from_number_and_mysql_format() {
     assert_eq!(format_mysql(&max_mysql).as_deref(), Ok(max_text.as_str()));
     #[cfg(feature = "sqlx-mysql")]
     {
-      use ::sqlx::{Encode, MySql};
+      use ::sqlx::{Encode, MySql, encode::IsNull};
 
       let mut encoded = Vec::new();
       let mut expected = Vec::new();
-      <D65 as Encode<'_, MySql>>::encode_by_ref(&max_mysql, &mut encoded).unwrap();
-      <&str as Encode<'_, MySql>>::encode(max_text.as_str(), &mut expected).unwrap();
+      assert!(matches!(
+        <D65 as Encode<'_, MySql>>::encode_by_ref(&max_mysql, &mut encoded).unwrap(),
+        IsNull::No
+      ));
+      assert!(matches!(
+        <&str as Encode<'_, MySql>>::encode(max_text.as_str(), &mut expected).unwrap(),
+        IsNull::No
+      ));
       assert_eq!(encoded, expected);
     }
 
@@ -761,5 +767,106 @@ fn dynamic_decimal_from_number_and_mysql_format() {
       let big = GrowingDecimal::<U4096>::parse(&"9".repeat(66)).unwrap();
       assert_eq!(format_mysql(&big), Err(DbError::OutOfRange));
     }
+  }
+}
+
+#[test]
+fn dynamic_decimal_long_text_mariadb_scale_and_huge_numeric_header() {
+  use crate::{DynamicDecimal, aliases::D76, typenum::U18};
+
+  type D18 = DynamicDecimal<U18, i64>;
+  type U18Dec = DynamicDecimal<U18, u64>;
+
+  // PostgreSQL `raw_sql` text forms above `parse`'s byte ceiling.
+  let tiny_5000 = format!("0.{}1", "0".repeat(4_999));
+  let plus_5000 = format!("+0.{}1", "0".repeat(4_999));
+  let neg_16383 = format!("-0.{}1", "0".repeat(16_382));
+  let zero_16383 = format!("0.{}", "0".repeat(16_383));
+  let neg_zero_5000 = format!("-0.{}", "0".repeat(5_000));
+  let big_int_5000 = format!("1{}", "0".repeat(4_999));
+  let bad_long = format!("0.{}x", "0".repeat(5_000));
+
+  assert_eq!(
+    D18::from_number(Number::Text(&tiny_5000))
+      .unwrap()
+      .into_parts(),
+    (1, 5_000)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&plus_5000))
+      .unwrap()
+      .into_parts(),
+    (1, 5_000)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&neg_16383))
+      .unwrap()
+      .into_parts(),
+    (-1, 16_383)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&zero_16383))
+      .unwrap()
+      .into_parts(),
+    (0, 16_383)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&neg_zero_5000))
+      .unwrap()
+      .into_parts(),
+    (0, 5_000)
+  );
+  assert_eq!(
+    U18Dec::from_number(Number::Text(&neg_zero_5000)),
+    Err(DbError::Negative)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&big_int_5000)),
+    Err(DbError::OutOfRange)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&bad_long)),
+    Err(DbError::Malformed)
+  );
+
+  // MariaDB text with 38 fraction digits reads in `D76` (the `0..=30` limit is for writing alone).
+  let mariadb_38 = format!("123.{}1", "0".repeat(37));
+  let read_38 = D76::from_number(Number::Text(&mariadb_38)).unwrap();
+  assert_eq!(read_38.scale(), 38);
+  assert_eq!(read_38.to_string(), mariadb_38);
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    use crate::{
+      GrowingDecimal,
+      typenum::{U100, U4096},
+    };
+
+    type Grow100 = GrowingDecimal<U100>;
+    type Grow4096 = GrowingDecimal<U4096>;
+
+    let g_tiny = Grow100::from_number(Number::Text(&tiny_5000)).unwrap();
+    assert_eq!(g_tiny.scale(), 5_000);
+    assert_eq!(g_tiny.to_string(), "1e-5000");
+
+    let g_neg = Grow100::from_number(Number::Text(&neg_16383)).unwrap();
+    assert_eq!(g_neg.scale(), 16_383);
+    assert_eq!(g_neg.to_string(), "-1e-16383");
+
+    let g_zero = Grow100::from_number(Number::Text(&zero_16383)).unwrap();
+    assert_eq!(g_zero.scale(), 16_383);
+    assert_eq!(g_zero.to_string(), "0e-16383");
+
+    assert_eq!(
+      Grow100::from_number(Number::Text(&big_int_5000)),
+      Err(DbError::OutOfRange)
+    );
+
+    // Ten wire bytes promising 131,069 digits (`weight = 0x7FFF`, `first = 1`, `dscale = 0`).
+    let huge = hex("0001 7FFF 0000 0000 0001");
+    assert_eq!(
+      Grow4096::from_number(Number::Numeric(&huge)),
+      Err(DbError::OutOfRange)
+    );
   }
 }
