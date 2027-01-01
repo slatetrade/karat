@@ -116,18 +116,6 @@ pub(crate) fn space(n: usize) -> Result<WorkBuf<u64>, DynamicDecimalError> {
   Ok(WorkBuf::new(std::vec![0_u64; n]))
 }
 
-/// Allocates `n` zeroed bytes immediately wrapped in [`WorkBuf`].
-#[inline]
-pub(crate) fn byte_space(n: usize) -> Result<WorkBuf<u8>, DynamicDecimalError> {
-  if n == 0 {
-    return Ok(WorkBuf::default());
-  }
-  if n > isize::MAX as usize {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  Ok(WorkBuf::new(std::vec![0_u8; n]))
-}
-
 /// Ensures `buf` holds at least `need` words by allocating a guarded replacement, copying
 /// `buf[..used]`, and swapping so the previous guarded block is wiped on drop.
 pub(crate) fn ensure(
@@ -439,42 +427,6 @@ pub(crate) fn cmp_pow10(words: &[u64], exp: u32) -> Result<Ordering, DynamicDeci
 /// Tests whether an unsigned magnitude `words` satisfies `words < 10^max_digits`.
 pub(crate) fn fits_decimal(words: &[u64], max_digits: u32) -> Result<bool, DynamicDecimalError> {
   Ok(cmp_pow10(trim_slice(words), max_digits)?.is_lt())
-}
-
-/// Formats a trimmed multi-word unsigned magnitude (`words.len() >= 1`) into guarded ASCII decimal
-/// digits, returning `(buf, start)` so `&buf[start..]` is the minimal digit slice without leading
-/// zeros.
-pub(crate) fn format_mag_digits(
-  words: &[u64],
-) -> Result<(WorkBuf<u8>, usize), DynamicDecimalError> {
-  debug_assert!(!words.is_empty());
-  let mut scratch = space(words.len())?;
-  scratch.copy_from_slice(words);
-  let mut cur_len = words.len();
-
-  let cap = words
-    .len()
-    .checked_mul(20)
-    .ok_or(DynamicDecimalError::OutOfRange)?;
-  let mut out = byte_space(cap)?;
-  let mut pos = cap;
-
-  while cur_len > 0 {
-    let (next_len, rem) = b64::div_rem_chunk_assign(&mut scratch, cur_len, POW10_U64[19]);
-    let mut chunk_buf = [0_u8; 20];
-    let start = int::u64::write_digits(rem, &mut chunk_buf);
-    let digits = &chunk_buf[start..];
-    pos -= digits.len();
-    out[pos..pos + digits.len()].copy_from_slice(digits);
-    if next_len > 0 {
-      let pad = 19 - digits.len();
-      pos -= pad;
-      out[pos..pos + pad].fill(b'0');
-    }
-    cur_len = next_len;
-  }
-
-  Ok((out, pos))
 }
 
 #[cfg(test)]
