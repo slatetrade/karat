@@ -10,7 +10,7 @@ use std::{
 };
 
 use ::proptest::{
-  arbitrary::any,
+  arbitrary::{Arbitrary, any},
   prop_assert,
   strategy::{Strategy, ValueTree},
   test_runner::{Config, RngAlgorithm, TestError, TestRng, TestRunner},
@@ -20,14 +20,14 @@ use typenum::{U0, U8, U10, U18, U307, U308};
 
 use super::{
   DecimalStrategy, DecimalValueTree, FixedBytesStrategy, FixedBytesValueTree, FixedHashStrategy,
-  FixedHashValueTree, FloatStrategy, FloatValueTree,
+  FixedHashValueTree, FloatStrategy, FloatValueTree, Runner,
 };
 use crate::{
   B8, B32, B160, B256, B520, B2048, Decimal, FixedByteSeq, FixedBytes, FixedHash, H1, H20, H160,
-  H256, H520, RoundingMode, i1024,
+  H256, H520, HalfEven, Rounded, RoundingMode, bf16, i1024,
   layout::{InlineStorage, Layout, LayoutDigits},
   sample::{
-    Chain, MODES,
+    Chain, MODES, Source,
     tests::{
       SAMPLES, big, bytes_candidates, candidates, check_bytes_values, check_values, for_each_type,
       samples,
@@ -343,6 +343,30 @@ fn a_failing_run_shrinks_to_six_digits() {
   }
 }
 
+#[test]
+fn a_failing_tuple_run_shrinks_both_decimals() {
+  type D = Decimal<U10, U8, i64>;
+  let mut r = TestRunner::new_with_rng(
+    Config {
+      cases: 1024,
+      failure_persistence: None,
+      ..Config::default()
+    },
+    TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+  );
+  let result = r.run(&(any::<D>(), any::<D>()), |(a, b)| {
+    prop_assert!(a.into_repr().unsigned_abs() < 100_000 || b.into_repr().unsigned_abs() < 100_000);
+    Ok(())
+  });
+  match result {
+    Err(TestError::Fail(_, (a, b))) => {
+      assert!((100_000..1_000_000).contains(&a.into_repr()), "{a:?}");
+      assert!((100_000..1_000_000).contains(&b.into_repr()), "{b:?}");
+    }
+    result => panic!("expected a failure, got {result:?}"),
+  }
+}
+
 /// A type with none of the traits that derived impls would require of a parameter.
 struct Bare;
 
@@ -626,5 +650,139 @@ fn fixed_bytes_and_hash_shrinking_protocol_and_examples() {
       assert_eq!(value.count_ones(), 1, "shrunk to single set bit: {value}");
     }
     other => panic!("expected failure, got {other:?}"),
+  }
+}
+
+/// A runner whose generator gives the bytes of `seed` and then zeros for ever.
+pub(super) fn used_up_runner(seed: &[u8]) -> TestRunner {
+  TestRunner::new_with_rng(
+    Config {
+      failure_persistence: None,
+      ..Config::default()
+    },
+    TestRng::from_seed(RngAlgorithm::PassThrough, seed),
+  )
+}
+
+/// The value of `T` that a runner draws from `seed`.
+pub(super) fn draw<T: Arbitrary>(seed: &[u8]) -> T {
+  any::<T>()
+    .new_tree(&mut used_up_runner(seed))
+    .expect("a tree")
+    .current()
+}
+
+/// For 7, the words above `0xffff_fffb` are the incomplete last block, which is refused.
+#[test]
+fn below_refuses_only_the_last_block_of_words() {
+  let seed: Vec<u8> = [0xffff_ffff_u32, 0xffff_fffb, 1]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
+  let mut runner = used_up_runner(&seed);
+  let mut source = Runner::new(&mut runner);
+  assert_eq!(source.below(7), 6);
+  assert_eq!(source.below(7), 1);
+  assert_eq!(source.below(7), 0);
+  assert!(source.reason.is_none());
+}
+
+#[test]
+fn a_used_up_seed_draws_the_first_choice() {
+  type D = Decimal<U10, U8, i64>;
+  assert_eq!(draw::<D>(&[]), D::ZERO);
+  assert_eq!(draw::<Rounded<D, HalfEven>>(&[]).into_inner(), D::ZERO);
+  assert_eq!(draw::<RoundingMode>(&[]), RoundingMode::Down);
+  assert_eq!(draw::<B256>(&[]), B256::ZERO);
+  assert_eq!(draw::<H160>(&[]), H160::ZERO);
+  assert_eq!(draw::<bf16>(&[]).to_bits(), 0);
+
+  // Words that are not zero, and then the end of the seed.
+  let seed = [0xff; 5];
+  let _ = draw::<D>(&seed);
+  let _ = draw::<Rounded<D, HalfEven>>(&seed);
+  let _ = draw::<RoundingMode>(&seed);
+  let _ = draw::<B256>(&seed);
+  let _ = draw::<H160>(&seed);
+  let _ = draw::<bf16>(&seed);
+}
+
+/// Shrinks 32 trees of `strategy` with the loop of `proptest`'s runner, against a property that
+/// every value fails and two that only some values fail. Where `simplify` returns `false`,
+/// `complicate` must return `false` and leave the value as it was, compared by its `Debug` text,
+/// which shows the scale that `==` ignores.
+#[inline(never)]
+fn check_done_trees<S>(strategy: S)
+where
+  S: Strategy,
+  S::Tree: Clone,
+{
+  // Whether a value fails, by the sum of the bytes of its text.
+  const FAILS: [fn(u8) -> bool; 3] = [
+    |_| true,
+    |sum| sum.is_multiple_of(2),
+    |sum| !sum.is_multiple_of(2),
+  ];
+  let text = |tree: &S::Tree| format!("{:?}", tree.current());
+  let mut runner = runner();
+  for _ in 0..32 {
+    let drawn = strategy.new_tree(&mut runner).expect("a tree");
+    for fails in FAILS {
+      let mut tree = drawn.clone();
+      // The runner starts from a value that has failed.
+      let mut failed = true;
+      let mut steps = 0;
+      loop {
+        if failed {
+          if !tree.simplify() {
+            let done = text(&tree);
+            assert!(!tree.complicate(), "complicate moves from {done}");
+            assert_eq!(text(&tree), done);
+            break;
+          }
+        } else if !tree.complicate() {
+          break;
+        }
+        steps += 1;
+        assert!(steps <= 100_000, "no end from {}", text(&drawn));
+        failed = fails(text(&tree).bytes().fold(0, u8::wrapping_add));
+      }
+    }
+  }
+}
+
+#[test]
+fn trees_that_are_done_shrinking_stay_where_they_are() {
+  use typenum::U64;
+
+  use crate::{
+    DynamicDecimal, FixedBits, Int, NonZeroInt, NonZeroUint, Saturating, Scaled, Uint, Wrapping,
+    f80,
+  };
+
+  type D = Decimal<U10, U8, i64>;
+  check_done_trees(any::<Uint<U64>>());
+  check_done_trees(any::<Int<U64>>());
+  check_done_trees(any::<NonZeroUint<U64>>());
+  check_done_trees(any::<NonZeroInt<U64>>());
+  check_done_trees(any::<FixedBits<U64>>());
+  check_done_trees(any::<B256>());
+  check_done_trees(any::<H160>());
+  check_done_trees(any::<Wrapping<Uint<U64>>>());
+  check_done_trees(any::<Saturating<Int<U64>>>());
+  check_done_trees(any::<D>());
+  check_done_trees(any::<Scaled<D>>());
+  check_done_trees(any::<Rounded<D, HalfEven>>());
+  check_done_trees(any::<bf16>());
+  check_done_trees(any::<f80>());
+  check_done_trees(any::<DynamicDecimal<U18, i64>>());
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    use typenum::U100;
+
+    use crate::GrowingDecimal;
+
+    check_done_trees(any::<GrowingDecimal<U100>>());
   }
 }

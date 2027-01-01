@@ -9,7 +9,7 @@ use typenum::{U0, U1};
 
 use crate::{
   B8, B32, B160, B256, B520, B2048, Decimal, FixedByteSeq, FixedBytes, FixedHash, H1, H20, H160,
-  H256, H520, RoundingMode,
+  H256, H520, HalfEven, Rounded, RoundingMode,
   layout::{InlineStorage, Layout, LayoutDigits, Storage},
   sample::{
     MODES,
@@ -342,4 +342,17 @@ fn fixed_bytes_and_hash_heap_arbitrary() {
     use triomphe::Arc as TriompheArc;
     check_heap::<U256, TriompheArc<[u64; 4]>>("triomphe::Arc<[u64; 4]>");
   }
+}
+
+#[test]
+fn rounded_size_hints_report_the_recursion_limit() {
+  use std::boxed::Box;
+
+  type R = Rounded<Box<u8>, HalfEven>;
+  // `Box` guards its depth, and a depth of 100 is beyond the limit of `arbitrary`.
+  assert!(<R as Arbitrary<'_>>::try_size_hint(100).is_err());
+  assert_eq!(<R as Arbitrary<'_>>::size_hint(100), (0, None));
+  let hint = <R as Arbitrary<'_>>::size_hint(0);
+  assert_eq!(<R as Arbitrary<'_>>::try_size_hint(0).ok(), Some(hint));
+  assert_eq!(hint, <Box<u8> as Arbitrary<'_>>::size_hint(0));
 }
