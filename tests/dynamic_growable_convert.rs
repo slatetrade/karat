@@ -1,9 +1,9 @@
 //! Integration tests for precision, fixed-decimal, integer, and binary floating-point bridges
-//! on [`DynamicDecimal<D, Growing>`].
+//! on [`DynamicDecimal<D, Growable>`].
 #![cfg(any(feature = "std", feature = "alloc"))]
 
 use karat::{
-  Decimal, DynamicDecimal, DynamicDecimalError, Growing, Int, RoundingMode, Scaled, Uint,
+  Decimal, DynamicDecimal, DynamicDecimalError, Growable, Int, RoundingMode, Scaled, Uint,
   aliases::{D18, D76, f128},
   traits::FixedInteger,
   typenum::{U1, U2, U4, U6, U18, U309, U750, U751, U4096},
@@ -12,8 +12,8 @@ use num_bigint::BigUint;
 
 #[test]
 fn to_precision_fixed_decimal_and_scaled_refusal_order() {
-  type G4 = DynamicDecimal<U4, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G4 = DynamicDecimal<U4, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
   type U18Dec = DynamicDecimal<U18, u64>;
 
   // to_precision preserves scale and rejects unsigned negative / overflow cleanly.
@@ -89,9 +89,9 @@ fn to_precision_fixed_decimal_and_scaled_refusal_order() {
 
 #[test]
 fn wide_and_native_integer_bridges_without_truncation() {
-  type G18 = DynamicDecimal<U18, Growing>;
-  type G309 = DynamicDecimal<U309, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G18 = DynamicDecimal<U18, Growable>;
+  type G309 = DynamicDecimal<U309, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
   type WideU4096 = Uint<U4096, Box<[u64; 64]>>;
   type WideI4096 = Int<U4096, Box<[u64; 64]>>;
 
@@ -123,7 +123,7 @@ fn wide_and_native_integer_bridges_without_truncation() {
     Err(DynamicDecimalError::Negative)
   );
 
-  // Small negative value in a 4096-bit signed integer imports into 1 growing word.
+  // Small negative value in a 4096-bit signed integer imports into 1 growable word.
   let neg_small: WideI4096 = "-42".parse().unwrap();
   let g_neg_small = G4096::from_integer(&neg_small).unwrap();
   assert_eq!(g_neg_small.magnitude_len(), 1);
@@ -160,11 +160,11 @@ fn wide_and_native_integer_bridges_without_truncation() {
 
 #[test]
 fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
-  type G1 = DynamicDecimal<U1, Growing>;
-  type G18 = DynamicDecimal<U18, Growing>;
-  type G750 = DynamicDecimal<U750, Growing>;
-  type G751 = DynamicDecimal<U751, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G1 = DynamicDecimal<U1, Growable>;
+  type G18 = DynamicDecimal<U18, Growable>;
+  type G750 = DynamicDecimal<U750, Growable>;
+  type G751 = DynamicDecimal<U751, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // Smallest positive f64 (2^-1074) imports exactly as 5^1074 @ 1074 (751 digits).
   let min_sub = f64::from_bits(1);
@@ -247,12 +247,12 @@ fn binary_float_and_f64_exact_shortest_and_rounded_bridges() {
     "-1"
   );
   // f128::MIN_POSITIVE_SUBNORMAL (2^-16494) needs 11,530 digits -> OutOfRange in G4096,
-  // Ok in DynamicDecimal<U16384, Growing> and round-trips exactly.
+  // Ok in DynamicDecimal<U16384, Growable> and round-trips exactly.
   assert_eq!(
     G4096::exact_from_float(f128::MIN_POSITIVE_SUBNORMAL),
     Err(DynamicDecimalError::OutOfRange)
   );
-  type G16384 = DynamicDecimal<karat::typenum::U16384, Growing>;
+  type G16384 = DynamicDecimal<karat::typenum::U16384, Growable>;
   let sub128 = G16384::exact_from_float(f128::MIN_POSITIVE_SUBNORMAL).unwrap();
   assert_eq!(sub128.scale(), 16_494);
   assert_eq!(

@@ -1,15 +1,15 @@
 //! Exact aligned addition, subtraction, negation, absolute value, and left-to-right summation for
-//! [`DynamicDecimal<D, Growing>`].
+//! [`DynamicDecimal<D, Growable>`].
 
 use core::{borrow::Borrow, cmp::Ordering};
 
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
-  Growing,
+  Growable,
   ops::{FAST_WORDS, commit_staged, stage_add_sub},
   order::count_digits,
-  round::shift_growing,
+  round::shift_growable,
   words::{cmp_mag, fits_decimal, mul_pow10_assign, room_u64, space, trim_slice, trimmed_len},
 };
 use crate::{DynamicDecimal, DynamicDecimalError, int::work::WorkBuf, width::Canonical};
@@ -62,12 +62,12 @@ pub(crate) fn sub_mag(
 /// Combines `lhs = (neg, words, scale)` and `rhs = (neg, words, scale)` at
 /// `max(lhs.2, rhs.2)`, inverting `rhs`'s sign when `subtract` is `true` and validating the final
 /// result against `10^max_digits - 1`.
-pub(crate) fn combine_growing(
+pub(crate) fn combine_growable(
   lhs: (bool, &[u64], i32),
   rhs: (bool, &[u64], i32),
   subtract: bool,
   max_digits: u32,
-) -> Result<(Growing, i32), DynamicDecimalError> {
+) -> Result<(Growable, i32), DynamicDecimalError> {
   let (a_neg, a, a_scale) = lhs;
   let (b_neg, b, b_scale) = rhs;
   let a = trim_slice(a);
@@ -76,14 +76,14 @@ pub(crate) fn combine_growing(
   let target = a_scale.max(b_scale);
 
   if a.is_empty() && b.is_empty() {
-    return Ok((Growing::zero(), target));
+    return Ok((Growable::zero(), target));
   }
   if a.is_empty() {
-    let coeff = shift_growing(b_neg, b, b_scale, target, max_digits, None)?;
+    let coeff = shift_growable(b_neg, b, b_scale, target, max_digits, None)?;
     return Ok((coeff, target));
   }
   if b.is_empty() {
-    let coeff = shift_growing(a_neg, a, a_scale, target, max_digits, None)?;
+    let coeff = shift_growable(a_neg, a, a_scale, target, max_digits, None)?;
     return Ok((coeff, target));
   }
 
@@ -133,35 +133,35 @@ fn combine_aligned(
   b_neg: bool,
   b: &[u64],
   max_digits: u32,
-) -> Result<Growing, DynamicDecimalError> {
+) -> Result<Growable, DynamicDecimalError> {
   if a_neg == b_neg {
     let (words, used) = add_mag(a, b)?;
     if !fits_decimal(&words[..used], max_digits)? {
       return Err(DynamicDecimalError::OutOfRange);
     }
-    return Ok(Growing::from_parts_raw(a_neg, used, words));
+    return Ok(Growable::from_parts_raw(a_neg, used, words));
   }
   match cmp_mag(a, b) {
-    Ordering::Equal => Ok(Growing::zero()),
+    Ordering::Equal => Ok(Growable::zero()),
     Ordering::Greater => {
       let (words, used) = sub_mag(a, b)?;
       if !fits_decimal(&words[..used], max_digits)? {
         return Err(DynamicDecimalError::OutOfRange);
       }
-      Ok(Growing::from_parts_raw(a_neg, used, words))
+      Ok(Growable::from_parts_raw(a_neg, used, words))
     }
     Ordering::Less => {
       let (words, used) = sub_mag(b, a)?;
       if !fits_decimal(&words[..used], max_digits)? {
         return Err(DynamicDecimalError::OutOfRange);
       }
-      Ok(Growing::from_parts_raw(b_neg, used, words))
+      Ok(Growable::from_parts_raw(b_neg, used, words))
     }
   }
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> DynamicDecimal<D, Growing>
+impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -172,7 +172,7 @@ where
   /// Returns [`DynamicDecimalError::OutOfRange`] if the exact aligned sum exceeds `DIGITS`
   /// coefficient digits.
   pub fn try_add(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-    let (coeff, scale) = combine_growing(
+    let (coeff, scale) = combine_growable(
       (
         self.coefficient.is_negative(),
         self.coefficient.live(),
@@ -203,7 +203,7 @@ where
   /// Returns [`DynamicDecimalError::OutOfRange`] if the exact aligned difference exceeds `DIGITS`
   /// coefficient digits.
   pub fn try_sub(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-    let (coeff, scale) = combine_growing(
+    let (coeff, scale) = combine_growable(
       (
         self.coefficient.is_negative(),
         self.coefficient.live(),
@@ -231,16 +231,16 @@ where
   ///
   /// # Errors
   ///
-  /// Never fails for signed [`Growing`] storage.
+  /// Never fails for signed [`Growable`] storage.
   pub fn try_neg(&self) -> Result<Self, DynamicDecimalError> {
     let live = self.coefficient.live();
     if live.is_empty() {
-      return Ok(Self::from_valid_parts(Growing::zero(), self.scale));
+      return Ok(Self::from_valid_parts(Growable::zero(), self.scale));
     }
     let mut words = space(live.len())?;
     words.copy_from_slice(live);
     Ok(Self::from_valid_parts(
-      Growing::from_parts_raw(!self.coefficient.is_negative(), live.len(), words),
+      Growable::from_parts_raw(!self.coefficient.is_negative(), live.len(), words),
       self.scale,
     ))
   }
@@ -257,12 +257,13 @@ where
   pub fn abs(&self) -> Self {
     let live = self.coefficient.live();
     if live.is_empty() {
-      return Self::from_valid_parts(Growing::zero(), self.scale);
+      return Self::from_valid_parts(Growable::zero(), self.scale);
     }
-    let mut words = space(live.len()).expect("existing growing coefficient fits allocation limits");
+    let mut words =
+      space(live.len()).expect("existing growable coefficient fits allocation limits");
     words.copy_from_slice(live);
     Self::from_valid_parts(
-      Growing::from_parts_raw(false, live.len(), words),
+      Growable::from_parts_raw(false, live.len(), words),
       self.scale,
     )
   }

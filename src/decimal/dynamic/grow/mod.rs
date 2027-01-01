@@ -1,5 +1,5 @@
 //! Guarded variable-length decimal coefficient storage and [`DynamicDecimal`] rows over
-//! [`Growing`].
+//! [`Growable`].
 
 use core::{
   fmt::{self, Formatter},
@@ -37,27 +37,27 @@ use self::words::{fits_decimal, format_mag_digits, space, trim_slice};
 /// Multiplication and multi-word division use schoolbook algorithms whose cost grows quadratically
 /// with the live word count, so choose a digit budget `D` sized to the workload.
 ///
-/// `GrowingDecimal` implements [`VariableScale`](crate::traits::VariableScale) and exact standard
+/// `GrowableDecimal` implements [`VariableScale`](crate::traits::VariableScale) and exact standard
 /// operators (`+`, `-`, `*`, `%`, unary `-`, compound assignments, and `Sum`), while intentionally
 /// omitting `Copy`, [`ConstVariableScale`](crate::traits::ConstVariableScale), `/`, and fixed-row
 /// PostgreSQL `NUMERIC` codecs.
 ///
 /// ```compile_fail,E0369
-/// use karat::GrowingDecimal;
+/// use karat::GrowableDecimal;
 ///
-/// let a = <GrowingDecimal>::one();
-/// let b = <GrowingDecimal>::one();
+/// let a = <GrowableDecimal>::one();
+/// let b = <GrowableDecimal>::one();
 /// let _ = a / b;
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use karat::{GrowingDecimal, traits::ConstVariableScale};
+/// use karat::{GrowableDecimal, traits::ConstVariableScale};
 ///
 /// fn need_const<T: ConstVariableScale>() {}
-/// need_const::<GrowingDecimal>();
+/// need_const::<GrowableDecimal>();
 /// ```
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-pub type GrowingDecimal<D = typenum::U4096> = DynamicDecimal<D, Growing>;
+pub type GrowableDecimal<D = typenum::U4096> = DynamicDecimal<D, Growable>;
 
 /// Signed owned coefficient storage that grows on demand in guarded `u64` words.
 ///
@@ -66,8 +66,8 @@ pub type GrowingDecimal<D = typenum::U4096> = DynamicDecimal<D, Growing>;
 /// all initialized words — including unused reserve capacity — are wiped before being freed, on
 /// return and on unwinding.
 ///
-/// `Growing` has no public constructor; construct values through
-/// [`DynamicDecimal<D, Growing>`](DynamicDecimal) methods such as `from_le_words`, `zero`, `one`,
+/// `Growable` has no public constructor; construct values through
+/// [`DynamicDecimal<D, Growable>`](DynamicDecimal) methods such as `from_le_words`, `zero`, `one`,
 /// or `parse`. On machines with 16-bit pointers one block holds at most 32,767 bytes, so an
 /// operation on tens of thousands of digits can be refused there, or panic where it has no way to
 /// refuse.
@@ -75,43 +75,43 @@ pub type GrowingDecimal<D = typenum::U4096> = DynamicDecimal<D, Growing>;
 /// Invalid budgets, `Copy`, and direct construction are rejected at compile time:
 ///
 /// ```compile_fail,E0599
-/// use karat::{DynamicDecimal, Growing, typenum::U0};
+/// use karat::{DynamicDecimal, Growable, typenum::U0};
 ///
-/// let _ = DynamicDecimal::<U0, Growing>::zero();
+/// let _ = DynamicDecimal::<U0, Growable>::zero();
 /// ```
 ///
 /// ```compile_fail,E0599
 /// use karat::{
-///   DynamicDecimal, Growing,
+///   DynamicDecimal, Growable,
 ///   typenum::{Add1, U1048576},
 /// };
 ///
-/// let _ = DynamicDecimal::<Add1<U1048576>, Growing>::zero();
+/// let _ = DynamicDecimal::<Add1<U1048576>, Growable>::zero();
 /// ```
 ///
 /// ```compile_fail,E0599
 /// use karat::{
-///   DynamicDecimal, Growing,
+///   DynamicDecimal, Growable,
 ///   typenum::{B0, B1, UInt, UTerm},
 /// };
 ///
 /// type NonCanonicalOne = UInt<UInt<UTerm, B0>, B1>;
-/// let _ = DynamicDecimal::<NonCanonicalOne, Growing>::zero();
+/// let _ = DynamicDecimal::<NonCanonicalOne, Growable>::zero();
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use karat::Growing;
+/// use karat::Growable;
 ///
 /// fn need_copy<T: Copy>() {}
-/// need_copy::<Growing>();
+/// need_copy::<Growable>();
 /// ```
-pub struct Growing {
+pub struct Growable {
   negative: bool,
   used: usize,
   words: WorkBuf<u64>,
 }
 
-impl Growing {
+impl Growable {
   /// Returns zero with no heap allocation.
   #[inline]
   pub(crate) fn zero() -> Self {
@@ -269,13 +269,13 @@ impl Growing {
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl Clone for Growing {
+impl Clone for Growable {
   /// Copies the live word prefix into independent guarded storage without retaining dead reserve.
   fn clone(&self) -> Self {
     if self.used == 0 {
       return Self::zero();
     }
-    let mut words = space(self.used).expect("existing growing coefficient fits allocation limits");
+    let mut words = space(self.used).expect("existing growable coefficient fits allocation limits");
     words.copy_from_slice(self.live());
     Self {
       negative: self.negative,
@@ -302,7 +302,7 @@ impl Clone for Growing {
       return;
     }
     let mut replacement =
-      space(source.used).expect("existing growing coefficient fits allocation limits");
+      space(source.used).expect("existing growable coefficient fits allocation limits");
     replacement.copy_from_slice(source.live());
     core::mem::swap(&mut self.words, &mut replacement);
     self.used = source.used;
@@ -311,7 +311,7 @@ impl Clone for Growing {
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl PartialEq for Growing {
+impl PartialEq for Growable {
   #[inline]
   fn eq(&self, other: &Self) -> bool {
     self.negative == other.negative && self.live() == other.live()
@@ -319,10 +319,10 @@ impl PartialEq for Growing {
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl Eq for Growing {}
+impl Eq for Growable {}
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl Hash for Growing {
+impl Hash for Growable {
   #[inline]
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.negative.hash(state);
@@ -335,7 +335,7 @@ impl Hash for Growing {
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl fmt::Debug for Growing {
+impl fmt::Debug for Growable {
   fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
     let live = self.live();
     if live.is_empty() {
@@ -357,21 +357,21 @@ impl fmt::Debug for Growing {
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> DynamicDecimal<D, Growing>
+impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
   /// Maximum number of decimal coefficient digits, including trailing zeros.
   pub const DIGITS: u32 = D::U32;
 
-  /// `Growing` is always signed.
+  /// `Growable` is always signed.
   pub const SIGNED: bool = true;
 
   /// Returns `0` at scale `0` without allocating.
   #[must_use]
   #[inline]
   pub fn zero() -> Self {
-    Self::from_valid_parts(Growing::zero(), 0)
+    Self::from_valid_parts(Growable::zero(), 0)
   }
 
   /// Returns `1` at scale `0`.
@@ -379,18 +379,18 @@ where
   #[inline]
   pub fn one() -> Self {
     Self::from_valid_parts(
-      Growing::one().expect("single word fits allocation limits"),
+      Growable::one().expect("single word fits allocation limits"),
       0,
     )
   }
 
   /// Validates that `|coefficient| <= 10^DIGITS - 1` and pairs it with `scale`, reusing the
-  /// supplied [`Growing`] allocation on success.
+  /// supplied [`Growable`] allocation on success.
   ///
   /// # Errors
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] if `|coefficient|` exceeds `10^DIGITS - 1`.
-  pub fn from_parts(mut coefficient: Growing, scale: i32) -> Result<Self, DynamicDecimalError> {
+  pub fn from_parts(mut coefficient: Growable, scale: i32) -> Result<Self, DynamicDecimalError> {
     coefficient.trim();
     if !fits_decimal(coefficient.live(), Self::DIGITS)? {
       return Err(DynamicDecimalError::OutOfRange);
@@ -398,10 +398,10 @@ where
     Ok(Self::from_valid_parts(coefficient, scale))
   }
 
-  /// Moves both the growing coefficient and the scale out of `self`.
+  /// Moves both the growable coefficient and the scale out of `self`.
   #[must_use]
   #[inline]
-  pub fn into_parts(self) -> (Growing, i32) {
+  pub fn into_parts(self) -> (Growable, i32) {
     (self.coefficient, self.scale)
   }
 
@@ -443,7 +443,7 @@ where
   ) -> Result<Self, DynamicDecimalError> {
     let trimmed = trim_slice(magnitude);
     if trimmed.is_empty() {
-      return Ok(Self::from_valid_parts(Growing::zero(), scale));
+      return Ok(Self::from_valid_parts(Growable::zero(), scale));
     }
     if !fits_decimal(trimmed, Self::DIGITS)? {
       return Err(DynamicDecimalError::OutOfRange);
@@ -451,7 +451,7 @@ where
     let mut words = space(trimmed.len())?;
     words.copy_from_slice(trimmed);
     Ok(Self::from_valid_parts(
-      Growing::from_parts_raw(negative, trimmed.len(), words),
+      Growable::from_parts_raw(negative, trimmed.len(), words),
       scale,
     ))
   }
@@ -484,7 +484,7 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> Default for DynamicDecimal<D, Growing>
+impl<D> Default for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {

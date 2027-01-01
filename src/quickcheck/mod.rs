@@ -1,5 +1,5 @@
 //! `quickcheck` support: generation and shrinking for [`Decimal`], [`Scaled`](crate::Scaled),
-//! [`DynamicDecimal`](crate::DynamicDecimal) (including `GrowingDecimal`), [`Rounded`], [`Float`],
+//! [`DynamicDecimal`](crate::DynamicDecimal) (including `GrowableDecimal`), [`Rounded`], [`Float`],
 //! [`RoundingMode`], [`Uint`](crate::Uint), [`Int`](crate::Int),
 //! [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt),
 //! [`FixedBits`](crate::FixedBits), [`FixedBytes`], [`FixedHash`], [`Wrapping`](crate::Wrapping),

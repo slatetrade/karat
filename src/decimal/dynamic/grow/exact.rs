@@ -1,13 +1,13 @@
 //! Binary GCD, exact terminating decimal division (`div_exact`, `checked_div_exact`), and
-//! significant-digit division (`div_significant`) for [`DynamicDecimal<D, Growing>`].
+//! significant-digit division (`div_significant`) for [`DynamicDecimal<D, Growable>`].
 
 use core::{cmp::Ordering, num::NonZeroU32};
 
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
-  Growing,
-  div::{divide, quotient_raw_growing},
+  Growable,
+  div::{divide, quotient_raw_growable},
   order::{count_digits, divisible_by_5_slice},
   text::take19,
   words::{
@@ -245,7 +245,7 @@ pub(crate) fn exact_ratio(
   lhs: (bool, &[u64], i32),
   rhs: (bool, &[u64], i32),
   max_digits: u32,
-) -> Result<(Growing, i32), DynamicDecimalError> {
+) -> Result<(Growable, i32), DynamicDecimalError> {
   let (a_neg, a, a_scale) = lhs;
   let (b_neg, b, b_scale) = rhs;
   let a = trim_slice(a);
@@ -256,7 +256,7 @@ pub(crate) fn exact_ratio(
   if a.is_empty() {
     let scale = i32::try_from(i64::from(a_scale) - i64::from(b_scale))
       .map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
-    return Ok((Growing::zero(), scale));
+    return Ok((Growable::zero(), scale));
   }
 
   let (g, g_used) = gcd(a, b)?;
@@ -294,7 +294,7 @@ pub(crate) fn exact_ratio(
     return Err(DynamicDecimalError::OutOfRange);
   }
   Ok((
-    Growing::from_parts_raw(a_neg ^ b_neg, a_red_used, a_red),
+    Growable::from_parts_raw(a_neg ^ b_neg, a_red_used, a_red),
     final_scale,
   ))
 }
@@ -333,7 +333,7 @@ pub(crate) fn significant_ratio(
   digits: NonZeroU32,
   mode: RoundingMode,
   max_digits: u32,
-) -> Result<(Growing, i32), DynamicDecimalError> {
+) -> Result<(Growable, i32), DynamicDecimalError> {
   let (a_neg, a, a_scale) = lhs;
   let (b_neg, b, b_scale) = rhs;
   let a = trim_slice(a);
@@ -346,14 +346,14 @@ pub(crate) fn significant_ratio(
     return Err(DynamicDecimalError::OutOfRange);
   }
   if a.is_empty() {
-    return Ok((Growing::zero(), 0));
+    return Ok((Growable::zero(), 0));
   }
 
   let neg = a_neg ^ b_neg;
   let order = order_ratio(a, b)?;
   let k = i64::from(p) - 1 - order;
   let mut target_scale = i64::from(a_scale) - i64::from(b_scale) + k;
-  let (mut q, mut q_used) = quotient_raw_growing(neg, a, b, k, Some(mode), max_digits)?;
+  let (mut q, mut q_used) = quotient_raw_growable(neg, a, b, k, Some(mode), max_digits)?;
   if count_digits(&q[..q_used])? > p {
     // Rounding carried to 10^p: drop one zero to 10^(p - 1) and decrease scale by 1.
     let (next_used, rem10) = take19(&mut q, q_used, 1);
@@ -367,11 +367,11 @@ pub(crate) fn significant_ratio(
   if !fits_decimal(&q[..q_used], max_digits)? {
     return Err(DynamicDecimalError::OutOfRange);
   }
-  Ok((Growing::from_parts_raw(neg, q_used, q), checked_scale))
+  Ok((Growable::from_parts_raw(neg, q_used, q), checked_scale))
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> DynamicDecimal<D, Growing>
+impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {

@@ -1,12 +1,12 @@
 //! Exact truncating remainder (`try_rem`, `checked_rem`), single-round tick quantization
 //! (`quantize`), and exact tick divisibility (`is_multiple_of`) for
-//! [`DynamicDecimal<D, Growing>`].
+//! [`DynamicDecimal<D, Growable>`].
 
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
-  Growing,
-  div::{divide, quotient_raw_growing},
+  Growable,
+  div::{divide, quotient_raw_growable},
   mul::{checked_mul_mag, full_product},
   order::count_digits,
   words::{fits_decimal, mul_pow10_assign, room_u64, space, trim_slice},
@@ -102,7 +102,7 @@ pub(crate) fn rem_scaled(
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> DynamicDecimal<D, Growing>
+impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -123,7 +123,7 @@ where
       rhs.scale,
     )?;
     Ok(Self::from_valid_parts(
-      Growing::from_parts_raw(self.coefficient.is_negative(), r_used, r),
+      Growable::from_parts_raw(self.coefficient.is_negative(), r_used, r),
       scale,
     ))
   }
@@ -148,11 +148,11 @@ where
       return Err(DynamicDecimalError::InvalidStep);
     }
     if self.is_zero() {
-      return Ok(Self::from_valid_parts(Growing::zero(), step.scale));
+      return Ok(Self::from_valid_parts(Growable::zero(), step.scale));
     }
     let neg = self.coefficient.is_negative();
     let shift = i64::from(step.scale) - i64::from(self.scale);
-    let (q, q_used) = quotient_raw_growing(
+    let (q, q_used) = quotient_raw_growable(
       neg,
       self.coefficient.live(),
       step.coefficient.live(),
@@ -161,14 +161,14 @@ where
       Self::DIGITS,
     )?;
     if q_used == 0 {
-      return Ok(Self::from_valid_parts(Growing::zero(), step.scale));
+      return Ok(Self::from_valid_parts(Growable::zero(), step.scale));
     }
     if !fits_decimal(&q[..q_used], Self::DIGITS)? {
       return Err(DynamicDecimalError::OutOfRange);
     }
     let (prod, prod_used) = checked_mul_mag(&q[..q_used], step.coefficient.live(), Self::DIGITS)?;
     Ok(Self::from_valid_parts(
-      Growing::from_parts_raw(neg, prod_used, prod),
+      Growable::from_parts_raw(neg, prod_used, prod),
       step.scale,
     ))
   }

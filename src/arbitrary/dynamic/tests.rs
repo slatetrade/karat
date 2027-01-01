@@ -1,4 +1,4 @@
-//! Tests for `arbitrary` implementations on [`DynamicDecimal`], `GrowingDecimal`, and [`Scaled`].
+//! Tests for `arbitrary` implementations on [`DynamicDecimal`], `GrowableDecimal`, and [`Scaled`].
 
 use core::fmt::Debug;
 use std::{string::ToString, vec::Vec};
@@ -12,7 +12,7 @@ use std::boxed::Box;
 use typenum::{U60, U320, U4096};
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-use crate::GrowingDecimal;
+use crate::GrowableDecimal;
 use crate::{Decimal, DynamicDecimal, Int, Scaled, Uint, traits::VariableScale};
 
 fn fill_bytes(seed: u64, len: usize) -> Vec<u8> {
@@ -96,11 +96,14 @@ fn dynamic_arbitrary_empty_and_size_hint() {
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
     check_dynamic_arbitrary::<U76, Int<U256, Box<[u64; 4]>>>(draws);
-    check_dynamic_arbitrary::<U18, crate::Growing>(draws);
-    check_dynamic_arbitrary::<U4096, crate::Growing>(if cfg!(miri) { 4 } else { 64 });
+    check_dynamic_arbitrary::<U18, crate::Growable>(draws);
+    check_dynamic_arbitrary::<U4096, crate::Growable>(if cfg!(miri) { 4 } else { 64 });
     let mut empty = Unstructured::new(&[]);
-    let g = GrowingDecimal::<U4096>::arbitrary(&mut empty).unwrap();
-    assert_eq!(g.into_parts(), GrowingDecimal::<U4096>::zero().into_parts());
+    let g = GrowableDecimal::<U4096>::arbitrary(&mut empty).unwrap();
+    assert_eq!(
+      g.into_parts(),
+      GrowableDecimal::<U4096>::zero().into_parts()
+    );
   }
 }
 

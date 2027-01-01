@@ -1,5 +1,5 @@
 //! `proptest` support: [`Arbitrary`] for [`Decimal`], [`Scaled`](crate::Scaled),
-//! [`DynamicDecimal`](crate::DynamicDecimal) (including `GrowingDecimal`), [`Rounded`], [`Float`],
+//! [`DynamicDecimal`](crate::DynamicDecimal) (including `GrowableDecimal`), [`Rounded`], [`Float`],
 //! [`RoundingMode`], [`Uint`](crate::Uint), [`Int`](crate::Int),
 //! [`NonZeroUint`](crate::NonZeroUint), [`NonZeroInt`](crate::NonZeroInt),
 //! [`FixedBits`](crate::FixedBits), [`FixedBytes`], [`FixedHash`], [`Wrapping`](crate::Wrapping),
@@ -12,7 +12,7 @@
 //! digit, its first two digits, and so on, and continues from the first candidate that fails.
 //! Shrinking stops at a failing value none of whose candidates fail, which is not necessarily the
 //! smallest failing value. `Scaled` shrinks its inner decimal first and then its displayed scale
-//! toward zero; `DynamicDecimal` and `GrowingDecimal` draw digits and scales as the crate
+//! toward zero; `DynamicDecimal` and `GrowableDecimal` draw digits and scales as the crate
 //! documentation describes and shrink toward zero at scale 0, positive magnitude, scale 0, and
 //! shorter prefixes with lowered scales. `any::<RoundingMode>()` chooses a mode uniformly and
 //! shrinks toward [`Down`](RoundingMode::Down).

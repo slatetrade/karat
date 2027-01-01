@@ -1,11 +1,11 @@
-//! Exact scale shifting and explicit single-pass rounding for [`DynamicDecimal<D, Growing>`].
+//! Exact scale shifting and explicit single-pass rounding for [`DynamicDecimal<D, Growable>`].
 
 use core::{cmp::Ordering, num::NonZeroU32};
 
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
-  Growing,
+  Growable,
   order::{count_digits, divisible_by_5_slice},
   text::take19,
   words::{POW10_U64, ensure, fits_decimal, mul_pow10_assign, room, space, trim_slice},
@@ -45,16 +45,16 @@ pub(crate) fn add_one_in_place(
 /// Shifts a signed magnitude `(negative, words)` by `diff = target_scale - src_scale` decimal
 /// places, enforcing `max_digits` and either requiring exactness (`mode == None`) or rounding once
 /// under `mode`.
-pub(crate) fn shift_growing_diff(
+pub(crate) fn shift_growable_diff(
   negative: bool,
   words: &[u64],
   diff: i64,
   max_digits: u32,
   mode: Option<RoundingMode>,
-) -> Result<Growing, DynamicDecimalError> {
+) -> Result<Growable, DynamicDecimalError> {
   let words = trim_slice(words);
   if words.is_empty() {
-    return Ok(Growing::zero());
+    return Ok(Growable::zero());
   }
 
   if diff == 0 {
@@ -63,7 +63,7 @@ pub(crate) fn shift_growing_diff(
     }
     let mut out = space(words.len())?;
     out.copy_from_slice(words);
-    return Ok(Growing::from_parts_raw(negative, words.len(), out));
+    return Ok(Growable::from_parts_raw(negative, words.len(), out));
   }
 
   let len = count_digits(words)?;
@@ -79,7 +79,7 @@ pub(crate) fn shift_growing_diff(
     out[..words.len()].copy_from_slice(words);
     let mut used = words.len();
     mul_pow10_assign(&mut out, &mut used, gap as u32)?;
-    return Ok(Growing::from_parts_raw(negative, used, out));
+    return Ok(Growable::from_parts_raw(negative, used, out));
   }
 
   let drop = diff.unsigned_abs();
@@ -90,9 +90,9 @@ pub(crate) fn shift_growing_diff(
     if rounding::increments(m, negative, false, Ordering::Less, false, true) {
       let mut out = space(1)?;
       out[0] = 1;
-      return Ok(Growing::from_parts_raw(negative, 1, out));
+      return Ok(Growable::from_parts_raw(negative, 1, out));
     }
-    return Ok(Growing::zero());
+    return Ok(Growable::zero());
   }
 
   // 1 <= drop <= len <= max_digits (or 2 * max_digits from mul_round).
@@ -124,7 +124,7 @@ pub(crate) fn shift_growing_diff(
       if lost {
         return Err(DynamicDecimalError::Inexact);
       }
-      Ok(Growing::from_parts_raw(negative, cur_len, scratch))
+      Ok(Growable::from_parts_raw(negative, cur_len, scratch))
     }
     Some(m) => {
       let rest = divisor - rem;
@@ -143,22 +143,22 @@ pub(crate) fn shift_growing_diff(
       if !fits_decimal(&scratch[..cur_len], max_digits)? {
         return Err(DynamicDecimalError::OutOfRange);
       }
-      Ok(Growing::from_parts_raw(negative, cur_len, scratch))
+      Ok(Growable::from_parts_raw(negative, cur_len, scratch))
     }
   }
 }
 
-/// Shifts a growing decimal from `src_scale` to `target_scale`.
+/// Shifts a growable decimal from `src_scale` to `target_scale`.
 #[inline]
-pub(crate) fn shift_growing(
+pub(crate) fn shift_growable(
   negative: bool,
   words: &[u64],
   src_scale: i32,
   target_scale: i32,
   max_digits: u32,
   mode: Option<RoundingMode>,
-) -> Result<Growing, DynamicDecimalError> {
-  shift_growing_diff(
+) -> Result<Growable, DynamicDecimalError> {
+  shift_growable_diff(
     negative,
     words,
     i64::from(target_scale) - i64::from(src_scale),
@@ -168,7 +168,7 @@ pub(crate) fn shift_growing(
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> DynamicDecimal<D, Growing>
+impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -179,7 +179,7 @@ where
   /// Returns [`DynamicDecimalError::Inexact`] if lowering the scale would discard nonzero digits,
   /// or [`DynamicDecimalError::OutOfRange`] if raising the scale would exceed `DIGITS` digits.
   pub fn rescale_exact(&self, scale: i32) -> Result<Self, DynamicDecimalError> {
-    let coeff = shift_growing(
+    let coeff = shift_growable(
       self.coefficient.is_negative(),
       self.coefficient.live(),
       self.scale,
@@ -197,7 +197,7 @@ where
   /// Returns [`DynamicDecimalError::OutOfRange`] if raising the scale would exceed `DIGITS`
   /// coefficient digits.
   pub fn rescale(&self, scale: i32, mode: RoundingMode) -> Result<Self, DynamicDecimalError> {
-    let coeff = shift_growing(
+    let coeff = shift_growable(
       self.coefficient.is_negative(),
       self.coefficient.live(),
       self.scale,
@@ -304,7 +304,7 @@ where
     let checked_scale =
       i32::try_from(target_scale).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
     Ok(Self::from_valid_parts(
-      Growing::from_parts_raw(negative, cur_len, scratch),
+      Growable::from_parts_raw(negative, cur_len, scratch),
       checked_scale,
     ))
   }

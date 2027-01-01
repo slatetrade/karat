@@ -1,12 +1,12 @@
 //! Multi-word unsigned division and explicit-scale decimal division (`div_round`,
-//! `checked_div_round`, and `div_exact_at`) for [`DynamicDecimal<D, Growing>`].
+//! `checked_div_round`, and `div_exact_at`) for [`DynamicDecimal<D, Growable>`].
 
 use core::cmp::Ordering;
 
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
-  Growing,
+  Growable,
   add::sub_mag,
   order::{count_digits, divisible_by_5_slice},
   round::add_one_in_place,
@@ -181,7 +181,7 @@ pub(crate) fn divide(
 /// magnitudes `a` and `b`, enforcing `max_digits` on exact-at (`mode == None`) and returning the
 /// single-rounded quotient magnitude (which may reach `10^max_digits` on a carry for
 /// `div_significant` before the caller's final check) when `mode == Some`.
-pub(crate) fn quotient_raw_growing(
+pub(crate) fn quotient_raw_growable(
   neg: bool,
   a: &[u64],
   b: &[u64],
@@ -280,7 +280,7 @@ pub(crate) fn divide_at(
   target_scale: i32,
   mode: Option<RoundingMode>,
   max_digits: u32,
-) -> Result<Growing, DynamicDecimalError> {
+) -> Result<Growable, DynamicDecimalError> {
   let (a_neg, a, a_scale) = lhs;
   let (b_neg, b, b_scale) = rhs;
   let a = trim_slice(a);
@@ -289,19 +289,19 @@ pub(crate) fn divide_at(
     return Err(DynamicDecimalError::DivisionByZero);
   }
   if a.is_empty() {
-    return Ok(Growing::zero());
+    return Ok(Growable::zero());
   }
   let neg = a_neg ^ b_neg;
   let shift = i64::from(target_scale) + i64::from(b_scale) - i64::from(a_scale);
-  let (q, q_used) = quotient_raw_growing(neg, a, b, shift, mode, max_digits)?;
+  let (q, q_used) = quotient_raw_growable(neg, a, b, shift, mode, max_digits)?;
   if !fits_decimal(&q[..q_used], max_digits)? {
     return Err(DynamicDecimalError::OutOfRange);
   }
-  Ok(Growing::from_parts_raw(neg, q_used, q))
+  Ok(Growable::from_parts_raw(neg, q_used, q))
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> DynamicDecimal<D, Growing>
+impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {

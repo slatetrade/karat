@@ -7351,17 +7351,17 @@ mod zeroize_allocations {
   }
 
   #[test]
-  fn growing_decimal_wipes_on_replacement_error_and_unwind() {
+  fn growable_decimal_wipes_on_replacement_error_and_unwind() {
     use core::any::Any;
     use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
     use karat::{
-      DynamicDecimal, DynamicDecimalError, Growing,
+      DynamicDecimal, DynamicDecimalError, Growable,
       typenum::{U20, U4096},
     };
 
-    type G20 = DynamicDecimal<U20, Growing>;
-    type G4096 = DynamicDecimal<U4096, Growing>;
+    type G20 = DynamicDecimal<U20, Growable>;
+    type G4096 = DynamicDecimal<U4096, Growable>;
 
     // Replacement during clone_from and += growth wipes the superseded 1-word guarded block.
     let wider =
@@ -7384,7 +7384,7 @@ mod zeroize_allocations {
       [1, 0]
     );
 
-    // Error path: moving an out-of-range Growing into a narrower budget drops and wipes it.
+    // Error path: moving an out-of-range Growable into a narrower budget drops and wipes it.
     assert_eq!(
       freed(|| {
         let big = G4096::from_le_words(&[0x1111, 0x2222, 0x3333], true, 0).unwrap();
@@ -7396,7 +7396,7 @@ mod zeroize_allocations {
     );
 
     // Unwind path: measure baseline of an empty prebuilt resume_unwind, prove an unguarded Vec
-    // adds a dirty free, and prove Growing adds one freed block with zero additional dirty bytes.
+    // adds a dirty free, and prove Growable adds one freed block with zero additional dirty bytes.
     let base_payload: Box<dyn Any + Send> = Box::new(0x5a5a_u64);
     let base = freed(|| catch_unwind(AssertUnwindSafe(|| resume_unwind(base_payload))));
 
@@ -8482,15 +8482,15 @@ fn dynamic_decimal_postgres_types_allocations() {
 
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
-fn growing_decimal_storage_allocations_and_reuse() {
+fn growable_decimal_storage_allocations_and_reuse() {
   use karat::{
-    DynamicDecimal, DynamicDecimalError, Growing,
+    DynamicDecimal, DynamicDecimalError, Growable,
     typenum::{U20, U4096, U1048576},
   };
 
-  type G20 = DynamicDecimal<U20, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
-  type GMax = DynamicDecimal<U1048576, Growing>;
+  type G20 = DynamicDecimal<U20, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
+  type GMax = DynamicDecimal<U1048576, Growable>;
 
   // Zero allocates nothing, even at the maximum 1,048,576-digit budget.
   let z = allocates!(0, 0; GMax::zero());
@@ -8522,7 +8522,7 @@ fn growing_decimal_storage_allocations_and_reuse() {
   allocates!(0, 0; val.clone_from(&four));
   assert_eq!(val.magnitude_len(), 4);
 
-  // from_parts reuses the supplied Growing allocation on success.
+  // from_parts reuses the supplied Growable allocation on success.
   let (coeff, scale) = val.into_parts();
   let moved = allocates!(0, 0; G4096::from_parts(coeff, scale)).unwrap();
   assert_eq!(moved.magnitude_len(), 4);
@@ -8548,7 +8548,7 @@ fn growing_decimal_storage_allocations_and_reuse() {
     Err(DynamicDecimalError::OutOfRange)
   );
 
-  // Owned operators and compound assignments reuse sufficient Growing reserve with zero heap
+  // Owned operators and compound assignments reuse sufficient Growable reserve with zero heap
   // allocations across repeated writes, shrinks, and cross-scale adds.
   let lhs = black_box(G4096::parse("400001.1234").unwrap());
   let rhs = black_box(G4096::parse("500002.43").unwrap());
@@ -8570,7 +8570,7 @@ fn growing_decimal_storage_allocations_and_reuse() {
   let owned_sub = allocates!(0, 0; &lhs - owned_sum);
   assert_eq!(owned_sub.to_string(), "1200003.3702");
 
-  // Checked sum of 1,000 growing decimals keeps a single accumulator with at most 4 allocations.
+  // Checked sum of 1,000 growable decimals keeps a single accumulator with at most 4 allocations.
   let items: Vec<G4096> = (1..=1000)
     .map(|i| G4096::parse(&format!("{i}.25")).unwrap())
     .collect();

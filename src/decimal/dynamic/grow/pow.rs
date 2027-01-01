@@ -1,9 +1,9 @@
-//! Exact nonnegative integer powers for [`DynamicDecimal<D, Growing>`].
+//! Exact nonnegative integer powers for [`DynamicDecimal<D, Growable>`].
 
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
-  Growing,
+  Growable,
   mul::checked_mul_mag,
   words::{bit_length, space},
 };
@@ -11,33 +11,33 @@ use crate::{DynamicDecimal, DynamicDecimalError, width::Canonical};
 
 /// Raises `(neg, live)` at `scale` to `exponent` under digit cap `max_digits` without allocating
 /// on an unchecked exponent.
-fn pow_growing(
+fn pow_growable(
   neg: bool,
   live: &[u64],
   scale: i32,
   exponent: u32,
   max_digits: u32,
-) -> Result<(Growing, i32), DynamicDecimalError> {
+) -> Result<(Growable, i32), DynamicDecimalError> {
   if exponent == 0 {
-    return Ok((Growing::one()?, 0));
+    return Ok((Growable::one()?, 0));
   }
   let target_scale = i64::from(scale) * i64::from(exponent);
   let checked_scale =
     i32::try_from(target_scale).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
   if live.is_empty() {
-    return Ok((Growing::zero(), checked_scale));
+    return Ok((Growable::zero(), checked_scale));
   }
   let result_neg = neg && (exponent & 1) != 0;
   if live.len() == 1 && live[0] == 1 {
     let mut one = space(1)?;
     one[0] = 1;
-    return Ok((Growing::from_parts_raw(result_neg, 1, one), checked_scale));
+    return Ok((Growable::from_parts_raw(result_neg, 1, one), checked_scale));
   }
   if exponent == 1 {
     let mut copy = space(live.len())?;
     copy.copy_from_slice(live);
     return Ok((
-      Growing::from_parts_raw(neg, live.len(), copy),
+      Growable::from_parts_raw(neg, live.len(), copy),
       checked_scale,
     ));
   }
@@ -71,13 +71,13 @@ fn pow_growing(
   }
 
   Ok((
-    Growing::from_parts_raw(result_neg, acc_used, acc),
+    Growable::from_parts_raw(result_neg, acc_used, acc),
     checked_scale,
   ))
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> DynamicDecimal<D, Growing>
+impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -90,7 +90,7 @@ where
   /// `i32` (including for zero), or [`DynamicDecimalError::OutOfRange`] if the exact power exceeds
   /// `DIGITS` coefficient digits.
   pub fn try_pow(&self, exponent: u32) -> Result<Self, DynamicDecimalError> {
-    let (coeff, scale) = pow_growing(
+    let (coeff, scale) = pow_growable(
       self.coefficient.is_negative(),
       self.coefficient.live(),
       self.scale,

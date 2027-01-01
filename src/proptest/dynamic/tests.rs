@@ -1,4 +1,4 @@
-//! Tests for `proptest` implementations on [`DynamicDecimal`], `GrowingDecimal`, and [`Scaled`].
+//! Tests for `proptest` implementations on [`DynamicDecimal`], `GrowableDecimal`, and [`Scaled`].
 
 use core::fmt::Debug;
 use std::{format, string::ToString};
@@ -17,7 +17,7 @@ use typenum::{U60, U100, U320, U4096};
 
 use super::{DynamicDecimalStrategy, DynamicDecimalValueTree, ScaledStrategy, ScaledValueTree};
 #[cfg(any(feature = "std", feature = "alloc"))]
-use crate::GrowingDecimal;
+use crate::GrowableDecimal;
 use crate::{
   Decimal, DynamicDecimal, Int, Scaled, Uint, proptest::tests::draw, traits::VariableScale,
 };
@@ -78,7 +78,7 @@ fn dynamic_proptest_roundtrip_and_public_types() {
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
     check_dynamic_proptest::<U76, Int<U256, Box<[u64; 4]>>>(draws);
-    check_dynamic_proptest::<U4096, crate::Growing>(if cfg!(miri) { 4 } else { 32 });
+    check_dynamic_proptest::<U4096, crate::Growable>(if cfg!(miri) { 4 } else { 32 });
   }
 }
 
@@ -138,7 +138,7 @@ fn dynamic_proptest_shrink_to_three_sig_digits() {
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
     let g_det = shrink_to_minimal(
-      DynamicDecimalValueTree::new(GrowingDecimal::<U4096>::parse("-987654e-2").unwrap()),
+      DynamicDecimalValueTree::new(GrowableDecimal::<U4096>::parse("-987654e-2").unwrap()),
       |v| v.significant_digits() > 2,
     );
     assert_eq!(g_det.significant_digits(), 3);
@@ -148,14 +148,14 @@ fn dynamic_proptest_shrink_to_three_sig_digits() {
 
     let mut r = runner();
     let err = r
-      .run(&any::<GrowingDecimal<U4096>>(), |v| {
+      .run(&any::<GrowableDecimal<U4096>>(), |v| {
         if v.coefficient_digits() > 2 {
           Err(TestCaseError::fail("too many coefficient digits"))
         } else {
           Ok(())
         }
       })
-      .expect_err("must find a failing growing decimal");
+      .expect_err("must find a failing growable decimal");
     match err {
       TestError::Fail(_, minimal) => {
         assert_eq!(minimal.coefficient_digits(), 3);
@@ -254,7 +254,7 @@ fn dynamic_proptest_tuple_shrinks_both() {
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
-    type G100 = GrowingDecimal<U100>;
+    type G100 = GrowableDecimal<U100>;
 
     let err = tuple_runner()
       .run(&(any::<G100>(), any::<G100>()), |(a, b)| {
@@ -264,7 +264,7 @@ fn dynamic_proptest_tuple_shrinks_both() {
           Ok(())
         }
       })
-      .expect_err("must find a failing GrowingDecimal pair");
+      .expect_err("must find a failing GrowableDecimal pair");
 
     match err {
       TestError::Fail(_, (a, b)) => {
@@ -344,10 +344,10 @@ fn a_used_up_seed_draws_zero_at_scale_zero() {
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
-    let growing = draw::<GrowingDecimal<U4096>>(&[]);
-    assert!(growing.is_zero());
-    assert_eq!(growing.scale(), 0);
-    let _ = draw::<GrowingDecimal<U4096>>(&seed);
+    let growable = draw::<GrowableDecimal<U4096>>(&[]);
+    assert!(growable.is_zero());
+    assert_eq!(growable.scale(), 0);
+    let _ = draw::<GrowableDecimal<U4096>>(&seed);
   }
 }
 

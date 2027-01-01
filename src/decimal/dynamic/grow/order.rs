@@ -1,5 +1,5 @@
 //! Digit counts, trailing-zero stripping, normalization, exact numeric ordering, and value-based
-//! hashing for [`DynamicDecimal<D, Growing>`].
+//! hashing for [`DynamicDecimal<D, Growable>`].
 
 use core::{
   cmp::Ordering,
@@ -9,7 +9,7 @@ use core::{
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
-  Growing,
+  Growable,
   text::take19,
   words::{
     POW10_U64, bit_length, cmp_mag, less_than_pow10_fast, mul_pow10_assign, pow10_words, room,
@@ -84,7 +84,7 @@ pub(crate) fn count_digits(words: &[u64]) -> Result<u32, DynamicDecimalError> {
     _ => {
       let bits = bit_length(words);
       // 301_029_995 / 10^9 < log10(2) < 301_029_996 / 10^9, giving a bracket of width at most 1
-      // across the full growing domain.
+      // across the full growable domain.
       let mut lo = ((u128::from(bits - 1) * 301_029_995) / 1_000_000_000) as u32 + 1;
       let hi = ((u128::from(bits) * 301_029_996) / 1_000_000_000) as u32 + 1;
       if lo == hi {
@@ -117,7 +117,7 @@ pub(crate) fn count_digits(words: &[u64]) -> Result<u32, DynamicDecimalError> {
 
 /// Strips up to `max_drop` trailing factors of ten from a trimmed nonzero `u64` slice in guarded
 /// scratch, returning `(normalized_words, used, dropped_zeros)`.
-pub(crate) fn strip_growing(
+pub(crate) fn strip_growable(
   words: &[u64],
   max_drop: u32,
 ) -> Result<(WorkBuf<u64>, usize, u32), DynamicDecimalError> {
@@ -195,16 +195,16 @@ fn cmp_nonzero_mag(a: &[u64], a_scale: i32, b: &[u64], b_scale: i32, max_digits:
     if gap >= u64::from(max_digits) {
       return Ordering::Greater;
     }
-    let a_digits = count_digits(a).expect("existing growing magnitude has valid digit count");
-    let b_digits = count_digits(b).expect("existing growing magnitude has valid digit count");
+    let a_digits = count_digits(a).expect("existing growable magnitude has valid digit count");
+    let b_digits = count_digits(b).expect("existing growable magnitude has valid digit count");
     match (u64::from(a_digits) + gap).cmp(&u64::from(b_digits)) {
       Ordering::Equal => {
-        let cap = room(b_digits).expect("aligned comparison fits growing room");
+        let cap = room(b_digits).expect("aligned comparison fits growable room");
         let mut scaled = space(cap.max(a.len())).expect("aligned comparison fits allocation");
         scaled[..a.len()].copy_from_slice(a);
         let mut used = a.len();
         mul_pow10_assign(&mut scaled, &mut used, gap as u32)
-          .expect("equal-order alignment fits growing room");
+          .expect("equal-order alignment fits growable room");
         cmp_mag(&scaled[..used], b)
       }
       ord => ord,
@@ -215,7 +215,7 @@ fn cmp_nonzero_mag(a: &[u64], a_scale: i32, b: &[u64], b_scale: i32, max_digits:
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> DynamicDecimal<D, Growing>
+impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -224,7 +224,7 @@ where
   /// Zero has length `1`.
   #[must_use]
   pub fn coefficient_digits(&self) -> u32 {
-    count_digits(self.coefficient.live()).expect("validated growing decimal has bounded digits")
+    count_digits(self.coefficient.live()).expect("validated growable decimal has bounded digits")
   }
 
   /// Returns the number of significant decimal digits in `|coefficient|`, excluding trailing zeros.
@@ -238,7 +238,7 @@ where
     }
     let total = self.coefficient_digits();
     let zeros = count_trailing_zeros_up_to(live, total)
-      .expect("validated growing decimal fits trailing-zero scratch");
+      .expect("validated growable decimal fits trailing-zero scratch");
     total - zeros
   }
 
@@ -254,7 +254,7 @@ where
     }
     let live = self.coefficient.live();
     let zeros = count_trailing_zeros_up_to(live, needed)
-      .expect("validated growing decimal fits trailing-zero scratch");
+      .expect("validated growable decimal fits trailing-zero scratch");
     zeros == needed
   }
 
@@ -268,16 +268,16 @@ where
       return Self::zero();
     }
     let room = room_to_min(self.scale);
-    let (words, used, dropped) = strip_growing(self.coefficient.live(), room)
-      .expect("validated growing decimal fits normalization scratch");
+    let (words, used, dropped) = strip_growable(self.coefficient.live(), room)
+      .expect("validated growable decimal fits normalization scratch");
     let norm_scale = (i64::from(self.scale) - i64::from(dropped)) as i32;
     Self::from_valid_parts(
-      Growing::from_parts_raw(self.coefficient.is_negative(), used, words),
+      Growable::from_parts_raw(self.coefficient.is_negative(), used, words),
       norm_scale,
     )
   }
 
-  /// Compares two growing dynamic decimals by exact numeric value.
+  /// Compares two growable dynamic decimals by exact numeric value.
   #[must_use]
   pub fn compare(&self, rhs: &Self) -> Ordering {
     let a = self.coefficient.live();
@@ -336,7 +336,7 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> PartialEq for DynamicDecimal<D, Growing>
+impl<D> PartialEq for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -347,13 +347,13 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> Eq for DynamicDecimal<D, Growing> where
+impl<D> Eq for DynamicDecimal<D, Growable> where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>
 {
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> PartialOrd for DynamicDecimal<D, Growing>
+impl<D> PartialOrd for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -364,7 +364,7 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> Ord for DynamicDecimal<D, Growing>
+impl<D> Ord for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -375,7 +375,7 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> Hash for DynamicDecimal<D, Growing>
+impl<D> Hash for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -392,7 +392,7 @@ where
       return;
     }
     let (norm, used, dropped) =
-      strip_growing(live, room).expect("validated growing decimal fits hash scratch");
+      strip_growable(live, room).expect("validated growable decimal fits hash scratch");
     let norm_scale = (i64::from(self.scale) - i64::from(dropped)) as i32;
     hash_nonzero_words(neg, norm_scale, &norm[..used], state);
   }

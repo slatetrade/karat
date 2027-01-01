@@ -1,5 +1,5 @@
 //! Standard arithmetic operators (`+`, `-`, `*`, `%`, unary `-`, compound assignments, `Sum`)
-//! and [`VariableScale`] trait forwarding for [`DynamicDecimal<D, Growing>`].
+//! and [`VariableScale`] trait forwarding for [`DynamicDecimal<D, Growable>`].
 //!
 //! Owned binary operators and compound assignments reuse an owned operand's guarded allocation
 //! when its capacity suffices, without mutating assignment targets before validation succeeds.
@@ -16,8 +16,8 @@ use core::{
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
-  Growing,
-  add::combine_growing,
+  Growable,
+  add::combine_growable,
   order::count_digits,
   words::{POW10_U64, cmp_mag, fits_decimal, room_u64, trimmed_len},
 };
@@ -35,7 +35,7 @@ use crate::{
 };
 
 /// Maximum words staged on the stack to validate and commit owned operations without allocating
-/// a fresh heap block when an existing [`Growing`] buffer already has sufficient capacity.
+/// a fresh heap block when an existing [`Growable`] buffer already has sufficient capacity.
 pub(super) const FAST_WORDS: usize = 16;
 
 /// Words that a caller lends to a stage for a result that fits in them.
@@ -48,17 +48,17 @@ pub(super) struct StagedHead {
   scale: i32,
 }
 
-/// A validated owned growing coefficient for wide results above [`FAST_WORDS`] words.
+/// A validated owned growable coefficient for wide results above [`FAST_WORDS`] words.
 pub(super) struct StagedOwned {
-  coeff: Growing,
+  coeff: Growable,
   scale: i32,
 }
 
-/// Validated binary operator result ready to commit into an owned [`Growing`] target.
+/// Validated binary operator result ready to commit into an owned [`Growable`] target.
 pub(super) enum StagedResult {
   /// A result in the lent words, allowing zero-allocation commit into existing capacity.
   Words(StagedHead),
-  /// Validated owned growing coefficient for wide results above [`FAST_WORDS`] words.
+  /// Validated owned growable coefficient for wide results above [`FAST_WORDS`] words.
   Owned(StagedOwned),
 }
 
@@ -74,7 +74,7 @@ fn wipe_stack(words: &mut [u64; FAST_WORDS]) {
 /// Commits a validated [`StagedResult`] into `dst`, reusing `dst`'s guarded allocation whenever
 /// its capacity holds the result.
 pub(super) fn commit_staged<D>(
-  dst: &mut DynamicDecimal<D, Growing>,
+  dst: &mut DynamicDecimal<D, Growable>,
   words: &mut StagedWords,
   staged: StagedResult,
 ) {
@@ -83,7 +83,7 @@ pub(super) fn commit_staged<D>(
       dst
         .coefficient
         .store_live(head.negative, &words[..head.used])
-        .expect("validated growing coefficient fits allocation limits");
+        .expect("validated growable coefficient fits allocation limits");
       dst.scale = head.scale;
       wipe_stack(words);
     }
@@ -152,8 +152,8 @@ fn mul_pow10_stack(buf: &mut [u64; FAST_WORDS], used: &mut usize, mut exp: u32) 
 /// Validates and stages exact `lhs + rhs` (or `lhs - rhs` when `subtract` is `true`) without
 /// mutating any operand.
 pub(super) fn stage_add_sub<D>(
-  lhs: &DynamicDecimal<D, Growing>,
-  rhs: &DynamicDecimal<D, Growing>,
+  lhs: &DynamicDecimal<D, Growable>,
+  rhs: &DynamicDecimal<D, Growable>,
   subtract: bool,
   words: &mut StagedWords,
 ) -> Result<StagedResult, DynamicDecimalError>
@@ -245,7 +245,7 @@ where
     }
   }
 
-  let (coeff, scale) = combine_growing(
+  let (coeff, scale) = combine_growable(
     (
       lhs.coefficient.is_negative(),
       lhs.coefficient.live(),
@@ -295,8 +295,8 @@ fn finish_aligned_stack(
 
 /// Validates and stages exact `lhs * rhs` without mutating any operand.
 fn stage_mul<D>(
-  lhs: &DynamicDecimal<D, Growing>,
-  rhs: &DynamicDecimal<D, Growing>,
+  lhs: &DynamicDecimal<D, Growable>,
+  rhs: &DynamicDecimal<D, Growable>,
   words: &mut StagedWords,
 ) -> Result<StagedResult, DynamicDecimalError>
 where
@@ -338,8 +338,8 @@ where
 
 /// Validates and stages exact `lhs % rhs` without mutating any operand.
 fn stage_rem<D>(
-  lhs: &DynamicDecimal<D, Growing>,
-  rhs: &DynamicDecimal<D, Growing>,
+  lhs: &DynamicDecimal<D, Growable>,
+  rhs: &DynamicDecimal<D, Growable>,
   words: &mut StagedWords,
 ) -> Result<StagedResult, DynamicDecimalError>
 where
@@ -382,13 +382,13 @@ where
   }))
 }
 
-macro_rules! impl_growing_binary {
+macro_rules! impl_growable_binary {
   (
     $trait:ident, $method:ident, $assign_trait:ident, $assign_method:ident,
     $stage:ident, $try_method:ident, $op:expr, $doc:literal $(, $flag:expr)?
   ) => {
     #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-    impl<D> $trait for DynamicDecimal<D, Growing>
+    impl<D> $trait for DynamicDecimal<D, Growable>
     where
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
     {
@@ -414,7 +414,7 @@ macro_rules! impl_growing_binary {
     }
 
     #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-    impl<D> $trait<&DynamicDecimal<D, Growing>> for DynamicDecimal<D, Growing>
+    impl<D> $trait<&DynamicDecimal<D, Growable>> for DynamicDecimal<D, Growable>
     where
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
     {
@@ -435,16 +435,16 @@ macro_rules! impl_growing_binary {
     }
 
     #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-    impl<D> $trait<DynamicDecimal<D, Growing>> for &DynamicDecimal<D, Growing>
+    impl<D> $trait<DynamicDecimal<D, Growable>> for &DynamicDecimal<D, Growable>
     where
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
     {
-      type Output = DynamicDecimal<D, Growing>;
+      type Output = DynamicDecimal<D, Growable>;
 
       #[doc = $doc]
       #[inline]
       #[track_caller]
-      fn $method(self, mut rhs: DynamicDecimal<D, Growing>) -> Self::Output {
+      fn $method(self, mut rhs: DynamicDecimal<D, Growable>) -> Self::Output {
         // Compute in exact (self, rhs) operand order before reusing rhs's storage.
         let mut words = [0; FAST_WORDS];
         let staged = match $stage(self, &rhs $(, $flag)?, &mut words) {
@@ -457,16 +457,16 @@ macro_rules! impl_growing_binary {
     }
 
     #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-    impl<D> $trait<&DynamicDecimal<D, Growing>> for &DynamicDecimal<D, Growing>
+    impl<D> $trait<&DynamicDecimal<D, Growable>> for &DynamicDecimal<D, Growable>
     where
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
     {
-      type Output = DynamicDecimal<D, Growing>;
+      type Output = DynamicDecimal<D, Growable>;
 
       #[doc = $doc]
       #[inline]
       #[track_caller]
-      fn $method(self, rhs: &DynamicDecimal<D, Growing>) -> Self::Output {
+      fn $method(self, rhs: &DynamicDecimal<D, Growable>) -> Self::Output {
         match self.$try_method(rhs) {
           Ok(value) => value,
           Err(err) => panic_op($op, err),
@@ -475,7 +475,7 @@ macro_rules! impl_growing_binary {
     }
 
     #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-    impl<D> $assign_trait for DynamicDecimal<D, Growing>
+    impl<D> $assign_trait for DynamicDecimal<D, Growable>
     where
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
     {
@@ -493,7 +493,7 @@ macro_rules! impl_growing_binary {
     }
 
     #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-    impl<D> $assign_trait<&DynamicDecimal<D, Growing>> for DynamicDecimal<D, Growing>
+    impl<D> $assign_trait<&DynamicDecimal<D, Growable>> for DynamicDecimal<D, Growable>
     where
       D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
     {
@@ -512,7 +512,7 @@ macro_rules! impl_growing_binary {
   };
 }
 
-impl_growing_binary!(
+impl_growable_binary!(
   Add,
   add,
   AddAssign,
@@ -523,7 +523,7 @@ impl_growing_binary!(
   "Computes the exact sum `self + rhs` at `max(self.scale(), rhs.scale())`, reusing an owned guarded buffer when sufficient.\n\n# Panics\n\nPanics in every build if the exact aligned sum exceeds `DIGITS` coefficient digits, without mutating the target.",
   false
 );
-impl_growing_binary!(
+impl_growable_binary!(
   Sub,
   sub,
   SubAssign,
@@ -534,7 +534,7 @@ impl_growing_binary!(
   "Computes the exact difference `self - rhs` at `max(self.scale(), rhs.scale())`, reusing an owned guarded buffer when sufficient.\n\n# Panics\n\nPanics in every build if the exact aligned difference exceeds `DIGITS` coefficient digits, without mutating the target.",
   true
 );
-impl_growing_binary!(
+impl_growable_binary!(
   Mul,
   mul,
   MulAssign,
@@ -544,7 +544,7 @@ impl_growing_binary!(
   BinaryOp::Mul,
   "Computes the exact product `self * rhs` at `self.scale() + rhs.scale()`, reusing an owned guarded buffer when sufficient.\n\n# Panics\n\nPanics in every build if `self.scale() + rhs.scale()` overflows `i32` or the exact product exceeds `DIGITS` coefficient digits, without mutating the target."
 );
-impl_growing_binary!(
+impl_growable_binary!(
   Rem,
   rem,
   RemAssign,
@@ -556,7 +556,7 @@ impl_growing_binary!(
 );
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> Neg for DynamicDecimal<D, Growing>
+impl<D> Neg for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -571,23 +571,23 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> Neg for &DynamicDecimal<D, Growing>
+impl<D> Neg for &DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
-  type Output = DynamicDecimal<D, Growing>;
+  type Output = DynamicDecimal<D, Growable>;
 
   /// Reverses the sign while preserving `self.scale()` into independent guarded storage.
   #[inline]
   fn neg(self) -> Self::Output {
     self
       .try_neg()
-      .expect("signed growing negation never fails on valid storage")
+      .expect("signed growable negation never fails on valid storage")
   }
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> Sum for DynamicDecimal<D, Growing>
+impl<D> Sum for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -612,7 +612,7 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<'a, D> Sum<&'a DynamicDecimal<D, Growing>> for DynamicDecimal<D, Growing>
+impl<'a, D> Sum<&'a DynamicDecimal<D, Growable>> for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -637,22 +637,22 @@ where
   }
 }
 
-impl<D> sealed::Sealed for DynamicDecimal<D, Growing>
+impl<D> sealed::Sealed for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
   #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
-  const IS_GROWING: bool = true;
+  const IS_GROWABLE: bool = true;
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> VariableScale for DynamicDecimal<D, Growing>
+impl<D> VariableScale for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
   const DIGITS: u32 = Self::DIGITS;
   const SIGNED: bool = Self::SIGNED;
-  type Repr = Growing;
+  type Repr = Growable;
 
   #[inline]
   fn zero() -> Self {

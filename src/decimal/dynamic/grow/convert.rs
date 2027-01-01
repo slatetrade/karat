@@ -1,12 +1,12 @@
 //! Exact precision, fixed-decimal, integer, and binary floating-point bridges for
-//! [`DynamicDecimal<D, Growing>`].
+//! [`DynamicDecimal<D, Growable>`].
 
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
-  Growing,
-  order::{count_digits, divisible_by_5_slice, strip_growing},
-  round::{add_one_in_place, shift_growing},
+  Growable,
+  order::{count_digits, divisible_by_5_slice, strip_growable},
+  round::{add_one_in_place, shift_growable},
   text::{append19, take19},
   words::{byte_space, fits_decimal, format_mag_digits, mul_pow10_assign, room, space, trim_slice},
 };
@@ -27,22 +27,22 @@ use crate::{
   },
   int::{self, float::FloatParts, work::WorkBuf},
   integer::{
-    DecimalInteger, build_expanded_growing_integer, build_integer, magnitude_words_growing,
+    DecimalInteger, build_expanded_growable_integer, build_integer, magnitude_words_growable,
   },
   layout::{Layout, LayoutDigits, Storage, StorageCore},
   rounding,
   width::Canonical,
 };
 
-/// Lends the exact live `u64` magnitude prefix of a growing coefficient for cross-type transfer.
+/// Lends the exact live `u64` magnitude prefix of a growable coefficient for cross-type transfer.
 #[inline]
 pub(crate) fn transfer<T>(live: &[u64], f: impl FnOnce(&[u64]) -> T) -> T {
   f(trim_slice(live))
 }
 
-/// Formats nonzero growing parts `(negative, live, scale)` as compact ASCII `[-]<digits>e<exp>`
+/// Formats nonzero growable parts `(negative, live, scale)` as compact ASCII `[-]<digits>e<exp>`
 /// in guarded bytes of length at most `digits.len() + 13`.
-fn compact_text_growing(
+fn compact_text_growable(
   negative: bool,
   live: &[u64],
   scale: i32,
@@ -67,10 +67,10 @@ fn compact_text_growing(
   Ok((out, len))
 }
 
-/// Returns `true` iff nonzero growing `(self_neg, live, self_scale)` equals the candidate binary
+/// Returns `true` iff nonzero growable `(self_neg, live, self_scale)` equals the candidate binary
 /// float's shortest decimal pair `(cand_neg, cand_digits, cand_scale)` numerically, ignoring
 /// trailing zeros.
-fn shortest_agrees_growing(
+fn shortest_agrees_growable(
   self_neg: bool,
   live: &[u64],
   self_scale: i32,
@@ -81,7 +81,7 @@ fn shortest_agrees_growing(
     return Ok(false);
   }
   let len = count_digits(live)?;
-  let (a_norm, a_used, a_drop) = strip_growing(live, len)?;
+  let (a_norm, a_used, a_drop) = strip_growable(live, len)?;
   let a_scale = i64::from(self_scale) - i64::from(a_drop);
   let (b_mag, b_drop) = strip_u128(cand_digits, 38);
   let b_scale = i64::from(cand_scale) - i64::from(b_drop);
@@ -97,14 +97,14 @@ fn shortest_agrees_growing(
   Ok(a_low == b_mag)
 }
 
-/// Converts streamed binary float decimal digits into a validated [`Growing`] coefficient at
+/// Converts streamed binary float decimal digits into a validated [`Growable`] coefficient at
 /// `scale`, either requiring exactness (`mode == None`) or rounding once under `mode`.
-fn finish_binary_growing(
+fn finish_binary_growable(
   bd: BinaryDigits,
   digits: &[u8],
   mode: Option<RoundingMode>,
   max_digits: u32,
-) -> Result<Growing, DynamicDecimalError> {
+) -> Result<Growable, DynamicDecimalError> {
   let (mut words, mut used) = if bd.written == 0 {
     (WorkBuf::default(), 0_usize)
   } else {
@@ -127,7 +127,7 @@ fn finish_binary_growing(
       if !fits_decimal(&words[..used], max_digits)? {
         return Err(DynamicDecimalError::OutOfRange);
       }
-      Ok(Growing::from_parts_raw(bd.negative, used, words))
+      Ok(Growable::from_parts_raw(bd.negative, used, words))
     }
     Some(m) => {
       let odd = used > 0 && (words[0] & 1) != 0;
@@ -138,27 +138,27 @@ fn finish_binary_growing(
       if !fits_decimal(&words[..used], max_digits)? {
         return Err(DynamicDecimalError::OutOfRange);
       }
-      Ok(Growing::from_parts_raw(bd.negative, used, words))
+      Ok(Growable::from_parts_raw(bd.negative, used, words))
     }
   }
 }
 
-/// Imports finite binary `parts` at `scale` into a growing decimal with optional single rounding.
+/// Imports finite binary `parts` at `scale` into a growable decimal with optional single rounding.
 fn import_binary_parts<D>(
   parts: FloatParts<u128>,
   scale: i32,
   mode: Option<RoundingMode>,
-) -> Result<DynamicDecimal<D, Growing>, DynamicDecimalError>
+) -> Result<DynamicDecimal<D, Growable>, DynamicDecimalError>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
   let (bd, digit_buf) = read_binary_digits_alloc(parts, scale, D::U32, true)?;
-  let coeff = finish_binary_growing(bd, &digit_buf, mode, D::U32)?;
+  let coeff = finish_binary_growable(bd, &digit_buf, mode, D::U32)?;
   Ok(DynamicDecimal::from_valid_parts(coeff, scale))
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> DynamicDecimal<D, Growing>
+impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -214,7 +214,7 @@ where
     }
     let dst_scale = <(I, F) as LayoutDigits<S>>::FRACTION as i32;
     let dst_digits = <(I, F) as LayoutDigits<S>>::DIGITS;
-    let shifted = shift_growing(
+    let shifted = shift_growable(
       neg,
       self.coefficient.live(),
       self.scale,
@@ -240,7 +240,7 @@ where
   {
     let (neg, mag16, src_scale) = fixed_parts(x.value());
     let dst_scale = i32::from(x.scale());
-    let coeff = shift_growing(
+    let coeff = shift_growable(
       neg,
       trim_slice(&mag16),
       src_scale,
@@ -275,7 +275,7 @@ where
   /// Returns [`DynamicDecimalError::OutOfRange`] if `|x|` exceeds `10^DIGITS - 1`.
   pub fn from_integer<U: DecimalInteger>(x: &U) -> Result<Self, DynamicDecimalError> {
     let max_words = room(Self::DIGITS)?;
-    let (neg, words, used) = magnitude_words_growing(x, true, max_words)?;
+    let (neg, words, used) = magnitude_words_growable(x, true, max_words)?;
     if used == 0 {
       return Ok(Self::zero());
     }
@@ -283,7 +283,7 @@ where
       return Err(DynamicDecimalError::OutOfRange);
     }
     Ok(Self::from_valid_parts(
-      Growing::from_parts_raw(neg, used, words),
+      Growable::from_parts_raw(neg, used, words),
       0,
     ))
   }
@@ -331,7 +331,7 @@ where
       return build_integer(neg, &scratch[..cur_len], lost);
     }
     let k = (-i64::from(self.scale)) as u64;
-    build_expanded_growing_integer(neg, live, k)
+    build_expanded_growable_integer(neg, live, k)
   }
 
   /// Converts a finite [`BinaryFloat`] to its exact decimal value at the smallest nonnegative
@@ -376,7 +376,7 @@ where
   ) -> Result<Self, DynamicDecimalError> {
     let parts = finite_parts(x)?;
     if parts.significand == 0 {
-      return Ok(Self::from_valid_parts(Growing::zero(), scale));
+      return Ok(Self::from_valid_parts(Growable::zero(), scale));
     }
     import_binary_parts(parts, scale, Some(mode))
   }
@@ -421,7 +421,7 @@ where
   ) -> Result<Self, DynamicDecimalError> {
     let parts = finite_parts_f64(x)?;
     if parts.significand == 0 {
-      return Ok(Self::from_valid_parts(Growing::zero(), scale));
+      return Ok(Self::from_valid_parts(Growable::zero(), scale));
     }
     import_binary_parts(parts, scale, Some(mode))
   }
@@ -437,7 +437,7 @@ where
     if live.is_empty() {
       return Ok(B::ZERO);
     }
-    let (buf, len) = compact_text_growing(self.coefficient.is_negative(), live, self.scale)?;
+    let (buf, len) = compact_text_growable(self.coefficient.is_negative(), live, self.scale)?;
     let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
     read_target_exact(text)
   }
@@ -454,11 +454,11 @@ where
       return Ok(B::ZERO);
     }
     let neg = self.coefficient.is_negative();
-    let (buf, len) = compact_text_growing(neg, live, self.scale)?;
+    let (buf, len) = compact_text_growable(neg, live, self.scale)?;
     let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
     let candidate: B = read_target_checked(text, RoundingMode::HalfEven)?;
     let cand_parts = shortest_parts(candidate)?;
-    if shortest_agrees_growing(neg, live, self.scale, cand_parts)? {
+    if shortest_agrees_growable(neg, live, self.scale, cand_parts)? {
       Ok(candidate)
     } else {
       Err(DynamicDecimalError::Inexact)
@@ -478,7 +478,7 @@ where
     if live.is_empty() {
       return Ok(B::ZERO);
     }
-    let (buf, len) = compact_text_growing(self.coefficient.is_negative(), live, self.scale)?;
+    let (buf, len) = compact_text_growable(self.coefficient.is_negative(), live, self.scale)?;
     let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
     read_target_checked(text, mode)
   }
@@ -493,7 +493,7 @@ where
     if live.is_empty() {
       return Ok(0.0_f64);
     }
-    let (buf, len) = compact_text_growing(self.coefficient.is_negative(), live, self.scale)?;
+    let (buf, len) = compact_text_growable(self.coefficient.is_negative(), live, self.scale)?;
     let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
     parse_f64_exact(text)
   }
@@ -509,11 +509,11 @@ where
       return Ok(0.0_f64);
     }
     let neg = self.coefficient.is_negative();
-    let (buf, len) = compact_text_growing(neg, live, self.scale)?;
+    let (buf, len) = compact_text_growable(neg, live, self.scale)?;
     let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
     let candidate = parse_f64_checked(text, RoundingMode::HalfEven)?;
     let cand_parts = shortest_parts_f64(candidate)?;
-    if shortest_agrees_growing(neg, live, self.scale, cand_parts)? {
+    if shortest_agrees_growable(neg, live, self.scale, cand_parts)? {
       Ok(candidate)
     } else {
       Err(DynamicDecimalError::Inexact)
@@ -530,7 +530,7 @@ where
     if live.is_empty() {
       return Ok(0.0_f64);
     }
-    let (buf, len) = compact_text_growing(self.coefficient.is_negative(), live, self.scale)?;
+    let (buf, len) = compact_text_growable(self.coefficient.is_negative(), live, self.scale)?;
     let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
     parse_f64_checked(text, mode)
   }

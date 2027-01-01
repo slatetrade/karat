@@ -1,10 +1,10 @@
 //! Integration tests for exact truncating remainders (`try_rem`, `checked_rem`), single-round
 //! tick quantization (`quantize`), and tick divisibility (`is_multiple_of`) on
-//! [`DynamicDecimal<D, Growing>`].
+//! [`DynamicDecimal<D, Growable>`].
 #![cfg(any(feature = "std", feature = "alloc"))]
 
 use karat::{
-  DynamicDecimal, DynamicDecimalError, Growing, RoundingMode,
+  DynamicDecimal, DynamicDecimalError, Growable, RoundingMode,
   aliases::{D18, D76},
   typenum::{U1, U18, U76, U309, U4096, U1048576},
 };
@@ -23,9 +23,9 @@ const ALL_MODES: [RoundingMode; 8] = [
 
 #[test]
 fn extreme_scale_remainder_and_wide_modular_reduction() {
-  type G18 = DynamicDecimal<U18, Growing>;
-  type G309 = DynamicDecimal<U309, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G18 = DynamicDecimal<U18, Growable>;
+  type G309 = DynamicDecimal<U309, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // -1 @ i32::MIN % 97 @ i32::MAX -> -52 @ i32::MAX via 32-step modular squaring.
   let a = G4096::from_le_words(&[1], true, i32::MIN).unwrap();
@@ -94,7 +94,7 @@ fn extreme_scale_remainder_and_wide_modular_reduction() {
 
   // Large negative-scale remainder reduces modulo the divisor alone across budgets:
   // 1 @ -100000 by 2 @ 0 -> 0 @ 0 and is_multiple_of == true; by 3 @ 0 -> same nonzero remainder.
-  type GMax = DynamicDecimal<U1048576, Growing>;
+  type GMax = DynamicDecimal<U1048576, Growable>;
 
   let a_4096 = G4096::from_le_words(&[1], false, -100_000).unwrap();
   let two_4096 = G4096::from_le_words(&[2], false, 0).unwrap();
@@ -125,10 +125,10 @@ fn extreme_scale_remainder_and_wide_modular_reduction() {
 
 #[test]
 fn tick_quantization_and_multiples_across_modes_and_widths() {
-  type G1 = DynamicDecimal<U1, Growing>;
-  type G18 = DynamicDecimal<U18, Growing>;
-  type G76 = DynamicDecimal<U76, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G1 = DynamicDecimal<U1, Growable>;
+  type G18 = DynamicDecimal<U18, Growable>;
+  type G76 = DynamicDecimal<U76, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // 1.0251 quantized to 0.05 under HalfEven rounds to 1.05.
   let price = G4096::parse("1.0251").unwrap();

@@ -46,7 +46,7 @@ use crate::{
   width::FillsRepr,
 };
 #[cfg(any(feature = "std", feature = "alloc"))]
-use crate::{Growing, width::Canonical};
+use crate::{Growable, width::Canonical};
 
 #[cfg_attr(docsrs, doc(cfg(feature = "zeroize")))]
 impl<B, R> Zeroize for Uint<B, R>
@@ -277,7 +277,7 @@ dynamic_array_shapes!(zeroize_dynamic_boxes);
   docsrs,
   doc(cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc"))))
 )]
-impl Zeroize for Growing {
+impl Zeroize for Growable {
   /// Wipes all initialized coefficient words (including reserve capacity) and metadata in place.
   #[inline]
   fn zeroize(&mut self) {
@@ -290,11 +290,11 @@ impl Zeroize for Growing {
   docsrs,
   doc(cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc"))))
 )]
-impl<D> Zeroize for DynamicDecimal<D, Growing>
+impl<D> Zeroize for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
-  /// Wipes the growing coefficient words, metadata, and scale in place.
+  /// Wipes the growable coefficient words, metadata, and scale in place.
   #[inline]
   fn zeroize(&mut self) {
     self.zeroize_parts();

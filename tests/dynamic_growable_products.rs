@@ -1,9 +1,9 @@
 //! Integration tests for exact multiplication, single-rounded multiplication, and nonnegative
-//! integer powers on [`DynamicDecimal<D, Growing>`].
+//! integer powers on [`DynamicDecimal<D, Growable>`].
 #![cfg(any(feature = "std", feature = "alloc"))]
 
 use karat::{
-  DynamicDecimal, DynamicDecimalError, Growing, RoundingMode,
+  DynamicDecimal, DynamicDecimalError, Growable, RoundingMode,
   aliases::{D18, D76},
   typenum::{U1, U18, U76, U309, U4096},
 };
@@ -22,9 +22,9 @@ const ALL_MODES: [RoundingMode; 8] = [
 
 #[test]
 fn wide_4096_digit_product_and_cap_boundaries() {
-  type G1 = DynamicDecimal<U1, Growing>;
-  type G309 = DynamicDecimal<U309, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G1 = DynamicDecimal<U1, Growable>;
+  type G309 = DynamicDecimal<U309, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // 2048-digit * 2048-digit product fitting exactly inside 4096 digits.
   let a_str = format!("2{}.1", "3".repeat(2046)); // 2048 digits, scale 1
@@ -84,9 +84,9 @@ fn wide_4096_digit_product_and_cap_boundaries() {
 
 #[test]
 fn mul_round_matches_fixed_and_survives_exact_scale_overflow() {
-  type G18 = DynamicDecimal<U18, Growing>;
-  type G76 = DynamicDecimal<U76, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G18 = DynamicDecimal<U18, Growable>;
+  type G76 = DynamicDecimal<U76, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // Differential parity against fixed D18 and D76 across all 8 rounding modes.
   let pairs = [
@@ -163,9 +163,9 @@ fn mul_round_matches_fixed_and_survives_exact_scale_overflow() {
 
 #[test]
 fn powers_shortcuts_extremes_and_bigint_oracle() {
-  type G76 = DynamicDecimal<U76, Growing>;
-  type G309 = DynamicDecimal<U309, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G76 = DynamicDecimal<U76, Growable>;
+  type G309 = DynamicDecimal<U309, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // 0^0 == 1 @ 0, even at extreme scales.
   let z_max = G4096::parse("0e-2147483647").unwrap();

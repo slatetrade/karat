@@ -226,9 +226,9 @@ const _: () = {
   assert!(!implements!(DynamicDecimal<U76, Int<U256, Box<[u32; 8]>>>: Zeroable));
   assert!(!implements!(DynamicDecimal<U76, Int<U256, Box<[u32; 8]>>>: NoUninit));
   #[cfg(any(feature = "std", feature = "alloc"))]
-  assert!(!implements!(karat::GrowingDecimal: Zeroable));
+  assert!(!implements!(karat::GrowableDecimal: Zeroable));
   #[cfg(any(feature = "std", feature = "alloc"))]
-  assert!(!implements!(karat::GrowingDecimal: NoUninit));
+  assert!(!implements!(karat::GrowableDecimal: NoUninit));
   // An enum without a fixed representation.
   assert!(!implements!(RoundingMode: Zeroable));
   assert!(!implements!(RoundingMode: NoUninit));

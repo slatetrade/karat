@@ -1,5 +1,5 @@
 //! Integration tests for parsing, formatting, digit counts, normalization, ordering, and hashing
-//! on [`DynamicDecimal<D, Growing>`].
+//! on [`DynamicDecimal<D, Growable>`].
 #![cfg(any(feature = "std", feature = "alloc"))]
 
 use std::{
@@ -9,7 +9,7 @@ use std::{
 };
 
 use karat::{
-  DecimalLimits, DynamicDecimal, DynamicDecimalError, Growing,
+  DecimalLimits, DynamicDecimal, DynamicDecimalError, Growable,
   aliases::{D18, D76, D307},
   typenum::{U1, U18, U76, U307, U309, U4096, U1048576},
 };
@@ -22,9 +22,9 @@ fn hash_of<T: Hash>(value: &T) -> u64 {
 
 #[test]
 fn parse_limits_error_order_and_d_plus_32_byte_ceiling() {
-  type G1 = DynamicDecimal<U1, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
-  type GMax = DynamicDecimal<U1048576, Growing>;
+  type G1 = DynamicDecimal<U1, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
+  type GMax = DynamicDecimal<U1048576, Growable>;
 
   // Default byte ceiling is max(4096, D + 32): at D = 4096, 4128 bytes allowed, 4129 rejected.
   let exact_ceiling = format!("0.{}1", "0".repeat(4125));
@@ -104,9 +104,9 @@ fn parse_limits_error_order_and_d_plus_32_byte_ceiling() {
 
 #[test]
 fn all_four_formats_extremes_and_fixed_parity() {
-  type G18 = DynamicDecimal<U18, Growing>;
-  type G76 = DynamicDecimal<U76, Growing>;
-  type G307 = DynamicDecimal<U307, Growing>;
+  type G18 = DynamicDecimal<U18, Growable>;
+  type G76 = DynamicDecimal<U76, Growable>;
+  type G307 = DynamicDecimal<U307, Growable>;
 
   let samples = [
     "0",
@@ -157,8 +157,8 @@ fn all_four_formats_extremes_and_fixed_parity() {
 
 #[test]
 fn ordering_normalization_hashing_and_is_integer_at_extremes() {
-  type G309 = DynamicDecimal<U309, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G309 = DynamicDecimal<U309, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // Equal numeric values across scales compare equal and hash identically.
   let a = G4096::parse("12.34").unwrap();
