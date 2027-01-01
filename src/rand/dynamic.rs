@@ -446,7 +446,7 @@ where
 {
   let active = span.bits.div_ceil(64) as usize;
   let mask = u64::MAX >> span.word.leading_zeros();
-  // The block becomes the value, which is no longer than the bounds.
+  // The value is drawn in this block, and is no longer than the bounds.
   let room = active.max(low.live().len()).max(high.live().len());
   let mut words = Growable::alloc_words(room).expect("a value of the range fits allocation limits");
   loop {
