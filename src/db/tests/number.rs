@@ -711,37 +711,55 @@ fn dynamic_decimal_from_number_and_mysql_format() {
     feature = "sqlx-mysql"
   ))]
   {
-    use crate::db::pg_numeric::dynamic::format_mysql_dynamic;
+    use crate::{VariableScale, db::pg_numeric::dynamic::check_mysql_dynamic, typenum::U65};
 
-    let mut buf = [0_u8; 68];
+    fn format_mysql<T: VariableScale>(value: &T) -> Result<String, DbError> {
+      check_mysql_dynamic(value)?;
+      Ok(value.to_string())
+    }
+
     assert_eq!(
-      format_mysql_dynamic(&D18::parse("1.50").unwrap(), &mut buf),
+      format_mysql(&D18::parse("1.50").unwrap()).as_deref(),
       Ok("1.50")
     );
     assert_eq!(
-      format_mysql_dynamic(&D18::parse("-0.005").unwrap(), &mut buf),
+      format_mysql(&D18::parse("-0.005").unwrap()).as_deref(),
       Ok("-0.005")
     );
     assert_eq!(
-      format_mysql_dynamic(&D18::from_parts(0, 2).unwrap(), &mut buf),
+      format_mysql(&D18::from_parts(0, 2).unwrap()).as_deref(),
       Ok("0.00")
     );
     assert_eq!(
-      format_mysql_dynamic(&D18::parse("1e3").unwrap(), &mut buf),
+      format_mysql(&D18::parse("1e3").unwrap()),
       Err(DbError::Scale)
     );
     assert_eq!(
-      format_mysql_dynamic(&D18::from_parts(1, 31).unwrap(), &mut buf),
+      format_mysql(&D18::from_parts(1, 31).unwrap()),
       Err(DbError::ScaleTooLarge)
     );
+
+    type D65 = DynamicDecimal<U65, Int<U256>>;
+    let max_text = format!("-{}.{}", "9".repeat(35), "9".repeat(30));
+    assert_eq!(max_text.len(), 67);
+    let max_mysql = D65::parse(&max_text).unwrap();
+    assert_eq!(format_mysql(&max_mysql).as_deref(), Ok(max_text.as_str()));
+    #[cfg(feature = "sqlx-mysql")]
+    {
+      use ::sqlx::{Encode, MySql};
+
+      let mut encoded = Vec::new();
+      let mut expected = Vec::new();
+      <D65 as Encode<'_, MySql>>::encode_by_ref(&max_mysql, &mut encoded).unwrap();
+      <&str as Encode<'_, MySql>>::encode(max_text.as_str(), &mut expected).unwrap();
+      assert_eq!(encoded, expected);
+    }
+
     #[cfg(any(feature = "std", feature = "alloc"))]
     {
       use crate::{GrowingDecimal, typenum::U4096};
       let big = GrowingDecimal::<U4096>::parse(&"9".repeat(66)).unwrap();
-      assert_eq!(
-        format_mysql_dynamic(&big, &mut buf),
-        Err(DbError::OutOfRange)
-      );
+      assert_eq!(format_mysql(&big), Err(DbError::OutOfRange));
     }
   }
 }
