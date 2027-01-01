@@ -6,18 +6,17 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 use super::{
   Growable,
   order::{count_digits, divisible_by_5_slice, strip_growable},
-  round::{add_one_in_place, shift_growable},
-  text::{append19, take19},
-  words::{byte_space, fits_decimal, format_mag_digits, mul_pow10_assign, room, space, trim_slice},
+  round::{add_one_in_place, shift_growable, with_cut},
+  text::append19,
+  words::{
+    byte_space, fits_decimal, format_mag_digits, mul_pow10_assign, mul_pow10_in_place, room,
+    trim_slice,
+  },
 };
 use crate::{
   BinaryFloat, Decimal, DynamicDecimal, DynamicDecimalError, RoundingMode, Scaled, VariableScale,
   decimal::{
-    dynamic::{
-      digits::strip_u128,
-      fixed::{fixed_parts, mag16_from_slice},
-      float::out::write_compact,
-    },
+    dynamic::{digits::strip_u128, fixed::fixed_parts, float::out::write_compact},
     rounded,
   },
   float::dynamic::{
@@ -214,16 +213,31 @@ where
     }
     let dst_scale = <(I, F) as LayoutDigits<S>>::FRACTION as i32;
     let dst_digits = <(I, F) as LayoutDigits<S>>::DIGITS;
-    let shifted = shift_growable(
-      neg,
-      self.coefficient.live(),
-      self.scale,
-      dst_scale,
-      dst_digits,
-      None,
-    )?;
-    let mag16 = mag16_from_slice(shifted.live());
-    let inline = rounded::from_magnitude::<I, F, S, 16>(shifted.is_negative(), &mag16)
+    let (live, mut magnitude) = (self.coefficient.live(), [0_u64; 16]);
+    let gap = dst_scale.abs_diff(self.scale);
+    if dst_scale >= self.scale {
+      if gap >= dst_digits || !fits_decimal(live, dst_digits - gap)? {
+        return Err(DynamicDecimalError::OutOfRange);
+      }
+      // With its zeros the number is below `10^dst_digits`, which sixteen words hold.
+      magnitude[..live.len()].copy_from_slice(live);
+      mul_pow10_in_place(&mut magnitude, live.len(), gap);
+    } else {
+      let exact = with_cut(live, gap, |words, exact| {
+        let Some(head) = magnitude.get_mut(..words.len()) else {
+          return Err(DynamicDecimalError::OutOfRange);
+        };
+        head.copy_from_slice(words);
+        Ok(exact)
+      })?;
+      if !fits_decimal(&magnitude, dst_digits)? {
+        return Err(DynamicDecimalError::OutOfRange);
+      }
+      if !exact {
+        return Err(DynamicDecimalError::Inexact);
+      }
+    }
+    let inline = rounded::from_magnitude::<I, F, S, 16>(neg, &magnitude)
       .ok_or(DynamicDecimalError::OutOfRange)?;
     Ok(Decimal::from_inline(inline))
   }
@@ -301,34 +315,14 @@ where
   /// [`DynamicDecimalError::Inexact`].
   pub fn to_integer<U: DecimalInteger>(&self) -> Result<U, DynamicDecimalError> {
     let live = self.coefficient.live();
-    if live.is_empty() {
-      return build_integer(false, &[], false);
-    }
     let neg = self.coefficient.is_negative();
-    if self.scale == 0 {
+    if live.is_empty() || self.scale == 0 {
       return build_integer(neg, live, false);
     }
     if self.scale > 0 {
-      let drop = self.scale as u32;
-      let len = count_digits(live)?;
-      if drop > len {
-        return build_integer(neg, &[], true);
-      }
-      let mut scratch = space(live.len())?;
-      scratch.copy_from_slice(live);
-      let mut cur_len = live.len();
-      let mut lost = false;
-      let mut rem_drop = drop;
-      while rem_drop > 0 {
-        let step = rem_drop.min(19);
-        let (next_len, rem) = take19(&mut scratch, cur_len, step);
-        if rem != 0 {
-          lost = true;
-        }
-        cur_len = next_len;
-        rem_drop -= step;
-      }
-      return build_integer(neg, &scratch[..cur_len], lost);
+      return with_cut(live, self.scale as u32, |words, exact| {
+        build_integer(neg, words, !exact)
+      });
     }
     let k = (-i64::from(self.scale)) as u64;
     build_expanded_growable_integer(neg, live, k)

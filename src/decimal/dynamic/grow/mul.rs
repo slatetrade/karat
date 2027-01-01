@@ -8,7 +8,7 @@ use super::{
   Growable,
   ops::{from_stage, stage_mul},
   order::digits_exceed,
-  round::cut_digits,
+  round::{cut_digits, round_fraction},
   words::{
     bit_length, cmp_pow10_in_place, fits_decimal, mul_pow10_in_place, pow10_bits, scaled_bits,
     space, trim_slice, trimmed_len, with_space, words_for,
@@ -17,7 +17,6 @@ use super::{
 use crate::{
   DynamicDecimal, DynamicDecimalError, RoundingMode,
   int::{unsigned::b64, work::WorkBuf},
-  rounding,
   width::Canonical,
 };
 
@@ -92,11 +91,7 @@ where
     }
     let len = a.len() + b.len();
     // What the mode makes of a product below half a unit.
-    let tiny = || {
-      let up = rounding::increments(mode, negative, false, Ordering::Less, false, true);
-      let unit: &[u64] = if up { &[1] } else { &[] };
-      Growable::from_words(negative, unit)
-    };
+    let tiny = || Growable::from_words(negative, round_fraction(negative, Ordering::Less, mode));
     let value = if diff >= 0 {
       // The product gets its zeros in the block of the result, if they fit.
       let gap = diff as u32;
