@@ -225,6 +225,7 @@ jobs:
   cross:
     name: cross
     strategy:
+      fail-fast: false
       matrix:
         target:
           - aarch64-unknown-linux-gnu
