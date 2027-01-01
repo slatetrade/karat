@@ -1,5 +1,6 @@
-//! Integration tests for explicit-scale division (`div_round`, `checked_div_round`, `div_exact_at`)
-//! and adversarial multi-word unsigned division paths on [`DynamicDecimal<D, Growable>`].
+//! Integration tests for division (`div_round`, `checked_div_round`, `div_exact_at`, `div_exact`,
+//! `div_significant`), for `quantize`, and for the adversarial paths of the multi-word unsigned
+//! division, on [`DynamicDecimal<D, Growable>`].
 #![cfg(any(feature = "std", feature = "alloc"))]
 
 use core::{cmp::Ordering, num::NonZeroU32};
@@ -7,7 +8,8 @@ use core::{cmp::Ordering, num::NonZeroU32};
 use karat::{
   DynamicDecimal, DynamicDecimalError, Growable, RoundingMode,
   aliases::{D18, D76},
-  typenum::{U1, U18, U76, U309, U4096},
+  traits::VariableScale,
+  typenum::{Sum, U1, U18, U38, U39, U76, U110, U111, U309, U871, U872, U4096},
 };
 use num_bigint::BigUint;
 
@@ -115,9 +117,10 @@ fn adversarial_add_back_equal_top_pair_and_shift_boundaries() {
     ),
     // shift = 63, m = 2, n = 4 (top divisor word == 1)
     (&[u64::MAX, 0, u64::MAX, 5], &[u64::MAX, 1]),
-    // shift = 63, m = 3, n = 3 (n == m, exact equality and +1)
+    // shift = 63, m = 3, n = 3 (n == m, exact equality, +1 and -1)
     (&[10, 20, 1], &[10, 20, 1]),
     (&[11, 20, 1], &[10, 20, 1]),
+    (&[10, 20, 1], &[11, 20, 1]),
     // 1-limb divisor (div_rem_chunk_assign path)
     (&[0, 0, 0, 1], &[1]),
     (&[u64::MAX, u64::MAX, u64::MAX, u64::MAX], &[u64::MAX]),
@@ -560,5 +563,422 @@ fn long_products_divide_exactly_by_their_factors() {
       assert_eq!(quotient.scale(), -2);
       assert_eq!(words_of(&quotient), a);
     }
+  }
+}
+
+/// Returns a pseudo-random number of `len` words, and moves `state` on.
+fn pseudo_random(state: &mut u64, len: usize) -> BigUint {
+  let words: Vec<u64> = (0..len)
+    .map(|_| {
+      *state = state
+        .wrapping_mul(0x5851_f42d_4c95_7f2d)
+        .wrapping_add(0x1405_7b7e_f767_814f);
+      *state
+    })
+    .collect();
+  biguint_from_words(&words)
+}
+
+fn value_of<T: VariableScale>(magnitude: &BigUint, negative: bool, scale: i32) -> T {
+  T::from_le_words(&magnitude.to_u64_digits(), negative, scale).unwrap()
+}
+
+fn parts_of<T: VariableScale>(value: &T) -> (bool, BigUint, i32) {
+  let magnitude = biguint_from_words(&words_of(value));
+  (value.is_negative(), magnitude, value.scale())
+}
+
+/// Returns two integers whose quotient is `a / b * 10^shift`.
+fn shifted_ratio(a: &BigUint, b: &BigUint, shift: i32) -> (BigUint, BigUint) {
+  let power = BigUint::from(10_u32).pow(shift.unsigned_abs());
+  if shift < 0 {
+    (a.clone(), b * power)
+  } else {
+    (a * power, b.clone())
+  }
+}
+
+/// Checks `a / b * 10^shift`, rounded to an integer in every mode and refused where it is not one,
+/// with both signs.
+#[inline(never)]
+fn check_quotient<T: VariableScale>(a: &BigUint, b: &BigUint, shift: i32) {
+  let limit = BigUint::from(10_u32).pow(T::DIGITS);
+  let (num, den) = shifted_ratio(a, b, shift);
+  let scale = shift + 5;
+  for negative in [false, true] {
+    let (x, y): (T, T) = (value_of(a, negative, 3), value_of(b, false, -2));
+    for mode in ALL_MODES {
+      let (sign, magnitude) = round_bigint_ratio(negative, &num, &den, mode);
+      let expected = if magnitude < limit {
+        Ok((sign, magnitude, scale))
+      } else {
+        Err(DynamicDecimalError::OutOfRange)
+      };
+      let got = x.div_round(&y, scale, mode).map(|q| parts_of(&q));
+      assert_eq!(got, expected, "{x:?} / {y:?} at {scale}, {mode}");
+    }
+    let cut = &num / &den;
+    let expected = if cut >= limit {
+      Err(DynamicDecimalError::OutOfRange)
+    } else if (&num % &den).bits() != 0 {
+      Err(DynamicDecimalError::Inexact)
+    } else {
+      Ok((negative, cut, scale))
+    };
+    let got = x.div_exact_at(&y, scale).map(|q| parts_of(&q));
+    assert_eq!(got, expected, "{x:?} / {y:?} at {scale}");
+  }
+}
+
+/// Returns `a / b` with the fewest decimal places that it needs, or `None` if it has no end. `b`
+/// has at most `most` factors of two and at most `most` of five.
+fn terminating_ratio(a: &BigUint, b: &BigUint, most: u32) -> Option<(BigUint, i32)> {
+  if (a * BigUint::from(10_u32).pow(most) % b).bits() != 0 {
+    return None;
+  }
+  let (mut num, mut places) = (a.clone(), 0);
+  while (&num % b).bits() != 0 {
+    num *= 10_u32;
+    places += 1;
+  }
+  Some((num / b, places))
+}
+
+/// Checks the exact quotient `a / b` with both signs, for a `b` as in [`terminating_ratio`].
+#[inline(never)]
+fn check_exact_quotient<T: VariableScale>(a: &BigUint, b: &BigUint, most: u32) {
+  let limit = BigUint::from(10_u32).pow(T::DIGITS);
+  let quotient = terminating_ratio(a, b, most);
+  for negative in [false, true] {
+    let (x, y): (T, T) = (value_of(a, !negative, 3), value_of(b, true, -2));
+    let expected = match &quotient {
+      None => Err(DynamicDecimalError::NonTerminating),
+      Some((magnitude, _)) if *magnitude >= limit => Err(DynamicDecimalError::OutOfRange),
+      Some((magnitude, places)) => Ok((negative, magnitude.clone(), places + 5)),
+    };
+    let got = x.div_exact(&y).map(|q| parts_of(&q));
+    assert_eq!(got, expected, "{x:?} / {y:?}");
+  }
+}
+
+/// Checks `a / b` rounded to `digits` digits in every mode, with both signs.
+#[inline(never)]
+fn check_significant_quotient<T: VariableScale>(a: &BigUint, b: &BigUint, digits: u32) {
+  let ten = BigUint::from(10_u32);
+  let digits_of = |x: &BigUint| x.to_string().len() as i32;
+  // The quotient has as many digits before the point as `digits` says, or one less.
+  let mut shift = digits as i32 - 1 - digits_of(a) + digits_of(b);
+  let (num, den) = shifted_ratio(a, b, shift);
+  if num < den * ten.pow(digits - 1) {
+    shift += 1;
+  }
+  let (num, den) = shifted_ratio(a, b, shift);
+  for negative in [false, true] {
+    let (x, y): (T, T) = (value_of(a, negative, 3), value_of(b, false, -2));
+    for mode in ALL_MODES {
+      let (sign, mut magnitude) = round_bigint_ratio(negative, &num, &den, mode);
+      let mut scale = shift + 5;
+      if magnitude == ten.pow(digits) {
+        magnitude /= 10_u32;
+        scale -= 1;
+      }
+      let got = x
+        .div_significant(&y, NonZeroU32::new(digits).unwrap(), mode)
+        .map(|q| parts_of(&q));
+      assert_eq!(
+        got,
+        Ok((sign, magnitude, scale)),
+        "{x:?} / {y:?} to {digits} digits, {mode}"
+      );
+    }
+  }
+}
+
+/// Checks `a` rounded to a multiple of `step / 10^shift` in every mode, with both signs.
+#[inline(never)]
+fn check_quantized<T: VariableScale>(a: &BigUint, step: &BigUint, shift: i32) {
+  let limit = BigUint::from(10_u32).pow(T::DIGITS);
+  let (num, den) = shifted_ratio(a, step, shift);
+  let scale = shift + 3;
+  for negative in [false, true] {
+    let (x, y): (T, T) = (value_of(a, negative, 3), value_of(step, false, scale));
+    for mode in ALL_MODES {
+      let (sign, steps) = round_bigint_ratio(negative, &num, &den, mode);
+      let magnitude = steps * step;
+      let expected = if magnitude < limit {
+        Ok((sign, magnitude, scale))
+      } else {
+        Err(DynamicDecimalError::OutOfRange)
+      };
+      let got = x.quantize(&y, mode).map(|q| parts_of(&q));
+      assert_eq!(got, expected, "{x:?} to a multiple of {y:?}, {mode}");
+    }
+  }
+}
+
+/// Lengths on both sides of what the stack holds, by divisors whose top word has 63 zeros at its
+/// start, some and none.
+#[test]
+fn quotients_of_every_length_agree_with_exact_integers() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let (num_lens, den_lens): (&[usize], &[usize]) = if cfg!(miri) {
+    (&[17], &[1, 17])
+  } else {
+    (&[16, 17, 18, 19], &[1, 2, 16, 17, 18])
+  };
+  let (one, ten) = (BigUint::from(1_u32), BigUint::from(10_u32));
+  let mut state = 1_u64;
+  for &den_len in den_lens {
+    for top in [1_u64, 0x0123_4567_89ab_cdef, u64::MAX] {
+      let low = pseudo_random(&mut state, den_len - 1);
+      let den = low + (BigUint::from(top) << (64 * (den_len - 1)));
+      for &num_len in num_lens {
+        let num = pseudo_random(&mut state, num_len);
+        check_quotient::<G4096>(&num, &den, 0);
+        // One side has its length only after the scaling.
+        check_quotient::<G4096>(&(&num / ten.pow(25)), &den, 25);
+        check_quotient::<G4096>(&num, &(&den / ten.pow(7) + 1_u32), -7);
+      }
+      // A quotient with every bit set, which rounding carries into a new word.
+      for len in [1_u32, 2, 17] {
+        let ones = (&one << (64 * len)) - 1_u32;
+        check_quotient::<G4096>(&(ones * &den + (&den - 1_u32)), &den, 0);
+      }
+    }
+  }
+}
+
+/// Halves, and quotients one unit of the numerator to either side of them.
+#[test]
+fn halves_of_every_length_agree_with_exact_integers() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let lens: &[usize] = if cfg!(miri) { &[1, 2] } else { &[1, 2, 17, 18] };
+  let mut state = 2_u64;
+  for &len in lens {
+    let half = pseudo_random(&mut state, len);
+    let den = &half * 2_u32;
+    for whole in [0_u64, 1, 4, 5, 10, u64::MAX] {
+      let num = &den * whole + &half;
+      check_quotient::<G4096>(&(&num - 1_u32), &den, 0);
+      check_quotient::<G4096>(&num, &den, 0);
+      check_quotient::<G4096>(&(&num + 1_u32), &den, 0);
+    }
+  }
+}
+
+/// An odd factor without a five, and the twos and the fives that are multiplied with it: around
+/// those that one word holds, and two.
+fn divisors() -> Vec<(BigUint, u32, u32)> {
+  let powers: &[u32] = if cfg!(miri) {
+    &[0, 28]
+  } else {
+    &[0, 1, 26, 27, 28, 54, 63, 64, 65]
+  };
+  let mut odds = Vec::from([1_u32, 3, 7].map(BigUint::from));
+  // Its last digit is a three.
+  odds.push(pseudo_random(&mut 3, 17) * 10_u32 + 3_u32);
+  let mut divisors = Vec::new();
+  for odd in odds {
+    for &twos in powers {
+      for &fives in powers {
+        divisors.push((odd.clone(), twos, fives));
+      }
+    }
+  }
+  divisors
+}
+
+#[test]
+fn exact_quotients_have_the_fewest_places() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let (one, two, five) = (
+    BigUint::from(1_u32),
+    BigUint::from(2_u32),
+    BigUint::from(5_u32),
+  );
+  for (odd, twos, fives) in divisors() {
+    let b = &odd * two.pow(twos) * five.pow(fives);
+    let most = twos.max(fives);
+    // Fewer twos and fives than the divisor has, as many, and more.
+    for (i, j) in [
+      (0, 0),
+      (twos / 2, fives + 1),
+      (twos, fives),
+      (twos + 1, fives / 2),
+      (twos + 70, fives + 30),
+    ] {
+      let a = &odd * 1_000_003_u32 * two.pow(i) * five.pow(j);
+      check_exact_quotient::<G4096>(&a, &b, most);
+      // No multiple of an odd factor above one.
+      check_exact_quotient::<G4096>(&(a + 1_u32), &b, most);
+    }
+    // Below an odd factor above one.
+    check_exact_quotient::<G4096>(&one, &b, most);
+  }
+
+  // A quotient that has a word less without the twos of the divisor.
+  for len in [1_u32, 2, 17] {
+    let a = (&one << (64 * len + 1)) * 3_u32;
+    for twos in [1, 63, 64, 65] {
+      check_exact_quotient::<G4096>(&a, &(two.pow(twos) * 3_u32), twos);
+    }
+  }
+}
+
+/// Operands that share a power of five or of ten, where one of them has `2^twos * 5^fives` more
+/// than the other. `5^27` is the largest power of five in a word.
+#[test]
+fn exact_quotients_of_operands_that_share_a_power() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let exponents: &[u32] = if cfg!(miri) { &[60] } else { &[60, 300, 4000] };
+  for &exponent in exponents {
+    for base in [5_u32, 10] {
+      let shared = BigUint::from(base).pow(exponent);
+      for (twos, fives) in [
+        (0_u32, 0_u32),
+        (1, 0),
+        (0, 1),
+        (0, 28),
+        (26, 27),
+        (26, 28),
+        (27, 54),
+        (27, 55),
+      ] {
+        let longer = &shared * (BigUint::from(5_u32).pow(fives) << twos);
+        let most = exponent + twos.max(fives);
+        check_exact_quotient::<G4096>(&shared, &longer, most);
+        check_exact_quotient::<G4096>(&(&shared * 3_u32), &longer, most);
+        check_exact_quotient::<G4096>(&shared, &(&longer * 3_u32), most);
+        check_exact_quotient::<G4096>(&longer, &shared, most);
+      }
+    }
+  }
+}
+
+#[test]
+fn significant_quotients_agree_with_exact_integers() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let lens: &[u32] = if cfg!(miri) {
+    &[1, 39]
+  } else {
+    &[1, 19, 20, 38, 39, 110, 111, 308, 309, 1000]
+  };
+  let mut state = 4_u64;
+  for &digits in lens {
+    // Rounding carries these to a power of ten.
+    let nines = BigUint::from(10_u32).pow(digits + 5) - 1_u32;
+    for len in [1, 2, 17] {
+      let (a, b) = (
+        pseudo_random(&mut state, 18),
+        pseudo_random(&mut state, len),
+      );
+      check_significant_quotient::<G4096>(&a, &b, digits);
+      check_significant_quotient::<G4096>(&b, &a, digits);
+      check_significant_quotient::<G4096>(&(&nines * &b), &b, digits);
+    }
+  }
+}
+
+#[test]
+fn quantized_values_agree_with_exact_integers() {
+  type G4096 = DynamicDecimal<U4096, Growable>;
+
+  let (two, five) = (BigUint::from(2_u32), BigUint::from(5_u32));
+  let mut state = 5_u64;
+  for (odd, twos, fives) in divisors() {
+    let step = odd * two.pow(twos) * five.pow(fives);
+    let a = pseudo_random(&mut state, 18);
+    check_quantized::<G4096>(&a, &step, 0);
+    check_quantized::<G4096>(&a, &step, -3);
+    check_quantized::<G4096>(&a, &step, 25);
+  }
+}
+
+/// Checks results next to `10^DIGITS`, and others with its bit length.
+#[inline(never)]
+fn check_results_at_the_limit<T: VariableScale>() {
+  let digits = T::DIGITS as i32;
+  let ten = BigUint::from(10_u32);
+  let limit = ten.pow(T::DIGITS);
+  let most = &limit - 1_u32;
+  let less = &most - 1_u32;
+
+  // `10^DIGITS - 1`, just below it, `10^DIGITS`, just above `10^DIGITS + 1`, and a hundredth of it
+  // to either side.
+  check_quotient::<T>(&most, &BigUint::from(1_u32), 0);
+  check_quotient::<T>(&less, &most, digits);
+  check_quotient::<T>(&most, &most, digits);
+  check_quotient::<T>(&most, &less, digits);
+  for num in [99_u32, 101] {
+    check_quotient::<T>(&BigUint::from(num), &BigUint::from(100_u32), digits);
+  }
+  // Without an end, `0.89` and `1.02` times the power.
+  for num in [98_u32, 112] {
+    check_quotient::<T>(&BigUint::from(num), &BigUint::from(11_u32), digits - 1);
+  }
+  // Around the shifts at which the digits of the operands alone tell that a quotient is too long,
+  // or below a tenth of a unit. `8` and `9` have as many bits as numbers of two digits.
+  let tenth = &limit / 10_u32;
+  let [one, eight, nine] = [1_u32, 8, 9].map(BigUint::from);
+  for (num, den, shift) in [
+    (&one, &nine, digits),
+    (&one, &nine, digits + 1),
+    (&one, &tenth, 2 * digits - 1),
+    (&one, &tenth, 2 * digits),
+    (&one, &tenth, digits - 2),
+    (&one, &tenth, digits - 3),
+    (&eight, &most, digits - 2),
+    (&eight, &most, digits - 3),
+  ] {
+    check_quotient::<T>(num, den, shift);
+    check_quantized::<T>(num, den, shift);
+  }
+
+  check_exact_quotient::<T>(&most, &ten.pow(7), 7);
+  // The coefficient is the dividend times two or five, at one place.
+  for divisor in [5_u32, 2] {
+    let near = &limit / (10 / divisor);
+    let divisor = BigUint::from(divisor);
+    check_exact_quotient::<T>(&(&near - 1_u32), &divisor, 1);
+    check_exact_quotient::<T>(&(&near + 1_u32), &divisor, 1);
+  }
+  // Ten places more make the coefficient too long, and a scale that they make too large is told
+  // first.
+  let divisor = BigUint::from(1024_u32);
+  check_exact_quotient::<T>(&most, &divisor, 10);
+  let (x, y): (T, T) = (
+    value_of(&most, false, i32::MAX),
+    value_of(&divisor, false, 0),
+  );
+  assert_eq!(x.div_exact(&y), Err(DynamicDecimalError::ScaleOutOfRange));
+
+  check_significant_quotient::<T>(&less, &most, T::DIGITS);
+  check_significant_quotient::<T>(&most, &less, T::DIGITS);
+
+  // Among the multiples are `10^DIGITS - 1`, `10^DIGITS` and `10^DIGITS + 2`.
+  for step in [1_u32, 2, 3, 5, 7] {
+    let step = BigUint::from(step);
+    check_quantized::<T>(&most, &step, 0);
+    check_quantized::<T>(&tenth, &step, 1);
+  }
+  check_quantized::<T>(&(&tenth * 7_u32), &(&tenth * 6_u32), 0);
+}
+
+/// The widths are the ends of the ranges in which a magnitude is compared with a power of ten in
+/// the same way.
+#[test]
+fn results_at_the_limit_agree_with_exact_integers() {
+  check_results_at_the_limit::<DynamicDecimal<U39, Growable>>();
+  check_results_at_the_limit::<DynamicDecimal<U111, Growable>>();
+  if !cfg!(miri) {
+    check_results_at_the_limit::<DynamicDecimal<U38, Growable>>();
+    check_results_at_the_limit::<DynamicDecimal<U110, Growable>>();
+    check_results_at_the_limit::<DynamicDecimal<Sum<U4096, U871>, Growable>>();
+    check_results_at_the_limit::<DynamicDecimal<Sum<U4096, U872>, Growable>>();
   }
 }

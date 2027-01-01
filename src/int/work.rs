@@ -125,9 +125,38 @@ pub(crate) fn with_scratch<L: WorkLimb + Default, const N: usize, T>(
 
 #[cfg(all(test, not(any(karat_test_integers, karat_test_floats))))]
 mod tests {
+  #[cfg(feature = "zeroize")]
+  use core::cell::Cell;
   use std::vec;
 
   use super::WorkBuf;
+  #[cfg(feature = "zeroize")]
+  use super::WorkLimb;
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  use super::with_scratch;
+
+  #[cfg(feature = "zeroize")]
+  std::thread_local! {
+    static ZEROED: Cell<usize> = const { Cell::new(0) };
+  }
+
+  /// The memory of a freed block, or of a frame that is gone, is not there to look at, so an
+  /// element that counts stands in for it. `tests/allocations.rs` looks at the blocks in its
+  /// allocator.
+  #[cfg(feature = "zeroize")]
+  #[derive(Clone, Copy, Default)]
+  struct Counted(u64);
+
+  #[cfg(feature = "zeroize")]
+  impl WorkLimb for Counted {
+    fn zeroize_slice(slice: &mut [Self]) {
+      for limb in slice.iter_mut() {
+        ::zeroize::Zeroize::zeroize(&mut limb.0);
+        assert_eq!(limb.0, 0);
+      }
+      ZEROED.set(ZEROED.get() + slice.len());
+    }
+  }
 
   #[test]
   fn a_work_buf_keeps_the_block_of_its_vec() {
@@ -140,32 +169,10 @@ mod tests {
     assert_eq!(work[0], 0xdead_beef);
   }
 
-  /// The memory of a freed block is not there to look at, so an element that counts stands in for
-  /// it. `tests/allocations.rs` looks at the blocks in its allocator.
   #[cfg(feature = "zeroize")]
   #[test]
   fn a_work_buf_is_zeroed_on_return_and_on_unwinding() {
-    use core::cell::Cell;
-
-    use super::WorkLimb;
-
-    std::thread_local! {
-      static ZEROED: Cell<usize> = const { Cell::new(0) };
-    }
-
-    #[derive(Clone, Copy)]
-    struct Counted(u64);
-
-    impl WorkLimb for Counted {
-      fn zeroize_slice(slice: &mut [Self]) {
-        for limb in slice.iter_mut() {
-          ::zeroize::Zeroize::zeroize(&mut limb.0);
-          assert_eq!(limb.0, 0);
-        }
-        ZEROED.set(ZEROED.get() + slice.len());
-      }
-    }
-
+    ZEROED.set(0);
     drop(WorkBuf::new(vec![Counted(0xa5a5_5a5a); 37]));
     assert_eq!(ZEROED.get(), 37);
 
@@ -176,5 +183,44 @@ mod tests {
     });
     assert!(unwind.is_err());
     assert_eq!(ZEROED.get(), 37 + 53);
+  }
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  #[test]
+  fn scratch_is_lent_in_its_length_and_zeroed() {
+    for len in [0, 1, 4, 5, 37] {
+      let sum = with_scratch::<u64, 4, _>(len, |limbs| {
+        assert_eq!(limbs.len(), len);
+        assert!(limbs.iter().all(|&limb| limb == 0));
+        limbs.fill(3);
+        limbs.iter().sum::<u64>()
+      });
+      assert_eq!(sum, Some(3 * len as u64));
+    }
+    // No block is so long.
+    for len in [isize::MAX as usize / 8 + 1, usize::MAX] {
+      assert_eq!(with_scratch::<u64, 4, _>(len, |limbs| limbs.len()), None);
+    }
+  }
+
+  /// Up to eight elements are on the stack, and only those that are lent count.
+  #[cfg(all(feature = "zeroize", any(feature = "std", feature = "alloc")))]
+  #[test]
+  fn scratch_is_zeroed_on_return_and_on_unwinding() {
+    for len in [0, 5, 8, 9, 37] {
+      ZEROED.set(0);
+      with_scratch::<Counted, 8, _>(len, |limbs| limbs.fill(Counted(0xa5a5_5a5a)));
+      assert_eq!(ZEROED.get(), len);
+
+      ZEROED.set(0);
+      let unwind = std::panic::catch_unwind(|| {
+        with_scratch::<Counted, 8, ()>(len, |limbs| {
+          limbs.fill(Counted(0x1357_9bdf));
+          panic!("a step that panics");
+        })
+      });
+      assert!(unwind.is_err());
+      assert_eq!(ZEROED.get(), len);
+    }
   }
 }
