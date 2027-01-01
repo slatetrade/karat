@@ -662,3 +662,270 @@ fn fraction_syntax_precedes_exactness_and_integer_range() {
   text.push('x');
   assert_reads::<Int<U8>>(Number::Text(&text), Err(DbError::Malformed));
 }
+
+#[test]
+fn dynamic_decimal_from_number_and_mysql_format() {
+  use crate::{DynamicDecimal, typenum::U18};
+
+  type D18 = DynamicDecimal<U18, i64>;
+  type U18Dec = DynamicDecimal<U18, u64>;
+
+  // Binary NUMERIC golden bytes for `12.3400` preserve trailing zeros and scale.
+  let wire = hex("0002 0000 0000 0004 000c 0d48");
+  let v = D18::from_number(Number::Numeric(&wire)).unwrap();
+  assert_eq!(v.into_parts(), (123_400, 4));
+
+  // Text form preserves trailing zeros and scale; NaN/Inf/Int/Real/Double refused.
+  assert_eq!(
+    D18::from_number(Number::Text("1.50")).unwrap().into_parts(),
+    (150, 2)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text("NaN")),
+    Err(DbError::NotANumber)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text("-Infinity")),
+    Err(DbError::Infinity)
+  );
+  assert_eq!(
+    D18::from_number(Number::Int(1)),
+    Err(DbError::UnexpectedType)
+  );
+  assert_eq!(
+    D18::from_number(Number::Real(1.5)),
+    Err(DbError::UnexpectedType)
+  );
+  assert_eq!(
+    D18::from_number(Number::Double(1.5)),
+    Err(DbError::UnexpectedType)
+  );
+  assert_eq!(
+    U18Dec::from_number(Number::Text("-1.5")),
+    Err(DbError::Negative)
+  );
+
+  #[cfg(any(
+    feature = "diesel-mariadb",
+    feature = "diesel-mysql",
+    feature = "sqlx-mysql"
+  ))]
+  {
+    use crate::{VariableScale, db::pg_numeric::dynamic::check_mysql_dynamic, typenum::U65};
+
+    fn format_mysql<T: VariableScale>(value: &T) -> Result<String, DbError> {
+      check_mysql_dynamic(value)?;
+      Ok(value.to_string())
+    }
+
+    assert_eq!(
+      format_mysql(&D18::parse("1.50").unwrap()).as_deref(),
+      Ok("1.50")
+    );
+    assert_eq!(
+      format_mysql(&D18::parse("-0.005").unwrap()).as_deref(),
+      Ok("-0.005")
+    );
+    assert_eq!(
+      format_mysql(&D18::from_parts(0, 2).unwrap()).as_deref(),
+      Ok("0.00")
+    );
+    assert_eq!(
+      format_mysql(&D18::parse("1e3").unwrap()),
+      Err(DbError::Scale)
+    );
+    assert_eq!(
+      format_mysql(&D18::from_parts(1, 31).unwrap()),
+      Err(DbError::ScaleTooLarge)
+    );
+
+    type D65 = DynamicDecimal<U65, Int<U256>>;
+    let max_text = format!("-{}.{}", "9".repeat(35), "9".repeat(30));
+    assert_eq!(max_text.len(), 67);
+    let max_mysql = D65::parse(&max_text).unwrap();
+    assert_eq!(format_mysql(&max_mysql).as_deref(), Ok(max_text.as_str()));
+    #[cfg(feature = "sqlx-mysql")]
+    {
+      use ::sqlx::{Encode, MySql, encode::IsNull};
+
+      let mut encoded = Vec::new();
+      let mut expected = Vec::new();
+      assert!(matches!(
+        <D65 as Encode<'_, MySql>>::encode_by_ref(&max_mysql, &mut encoded).unwrap(),
+        IsNull::No
+      ));
+      assert!(matches!(
+        <&str as Encode<'_, MySql>>::encode(max_text.as_str(), &mut expected).unwrap(),
+        IsNull::No
+      ));
+      assert_eq!(encoded, expected);
+    }
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    {
+      use crate::{GrowableDecimal, typenum::U4096};
+      let big = GrowableDecimal::<U4096>::parse(&"9".repeat(66)).unwrap();
+      assert_eq!(format_mysql(&big), Err(DbError::OutOfRange));
+
+      let nines = "9".repeat(65);
+      let fits = GrowableDecimal::<U4096>::parse(&nines).unwrap();
+      assert_eq!(format_mysql(&fits).as_deref(), Ok(nines.as_str()));
+
+      // 2^256, of five words.
+      let wide = GrowableDecimal::<U4096>::from_le_words(&[0, 0, 0, 0, 1], false, 0).unwrap();
+      assert_eq!(format_mysql(&wide), Err(DbError::OutOfRange));
+    }
+  }
+}
+
+#[test]
+fn dynamic_decimal_long_text_mariadb_scale_and_huge_numeric_header() {
+  use crate::{DynamicDecimal, aliases::D76, typenum::U18};
+
+  type D18 = DynamicDecimal<U18, i64>;
+  type U18Dec = DynamicDecimal<U18, u64>;
+
+  // PostgreSQL `raw_sql` text forms above `parse`'s byte ceiling.
+  let tiny_5000 = format!("0.{}1", "0".repeat(4_999));
+  let plus_5000 = format!("+0.{}1", "0".repeat(4_999));
+  let neg_16383 = format!("-0.{}1", "0".repeat(16_382));
+  let zero_16383 = format!("0.{}", "0".repeat(16_383));
+  let neg_zero_5000 = format!("-0.{}", "0".repeat(5_000));
+  let big_int_5000 = format!("1{}", "0".repeat(4_999));
+  let bad_long = format!("0.{}x", "0".repeat(5_000));
+
+  assert_eq!(
+    D18::from_number(Number::Text(&tiny_5000))
+      .unwrap()
+      .into_parts(),
+    (1, 5_000)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&plus_5000))
+      .unwrap()
+      .into_parts(),
+    (1, 5_000)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&neg_16383))
+      .unwrap()
+      .into_parts(),
+    (-1, 16_383)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&zero_16383))
+      .unwrap()
+      .into_parts(),
+    (0, 16_383)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&neg_zero_5000))
+      .unwrap()
+      .into_parts(),
+    (0, 5_000)
+  );
+  assert_eq!(
+    U18Dec::from_number(Number::Text(&neg_zero_5000)),
+    Err(DbError::Negative)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&big_int_5000)),
+    Err(DbError::OutOfRange)
+  );
+  assert_eq!(
+    D18::from_number(Number::Text(&bad_long)),
+    Err(DbError::Malformed)
+  );
+
+  // MariaDB text with 38 fraction digits reads in `D76` (the `0..=30` limit is for writing alone).
+  let mariadb_38 = format!("123.{}1", "0".repeat(37));
+  let read_38 = D76::from_number(Number::Text(&mariadb_38)).unwrap();
+  assert_eq!(read_38.scale(), 38);
+  assert_eq!(read_38.to_string(), mariadb_38);
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    use crate::{
+      GrowableDecimal,
+      typenum::{U100, U4096},
+    };
+
+    type Grow100 = GrowableDecimal<U100>;
+    type Grow4096 = GrowableDecimal<U4096>;
+
+    let g_tiny = Grow100::from_number(Number::Text(&tiny_5000)).unwrap();
+    assert_eq!(g_tiny.scale(), 5_000);
+    assert_eq!(g_tiny.to_string(), "1e-5000");
+
+    let g_neg = Grow100::from_number(Number::Text(&neg_16383)).unwrap();
+    assert_eq!(g_neg.scale(), 16_383);
+    assert_eq!(g_neg.to_string(), "-1e-16383");
+
+    let g_zero = Grow100::from_number(Number::Text(&zero_16383)).unwrap();
+    assert_eq!(g_zero.scale(), 16_383);
+    assert_eq!(g_zero.to_string(), "0e-16383");
+
+    assert_eq!(
+      Grow100::from_number(Number::Text(&big_int_5000)),
+      Err(DbError::OutOfRange)
+    );
+
+    // Ten wire bytes promising 131,069 digits (`weight = 0x7FFF`, `first = 1`, `dscale = 0`).
+    let huge = hex("0001 7FFF 0000 0000 0001");
+    assert_eq!(
+      Grow4096::from_number(Number::Numeric(&huge)),
+      Err(DbError::OutOfRange)
+    );
+  }
+}
+
+#[test]
+fn long_texts_read_as_their_short_forms() {
+  use crate::{
+    DynamicDecimal, DynamicDecimalError, VariableScale,
+    typenum::{U18, U76},
+  };
+
+  /// `holds` is the most digits that a `T` holds.
+  #[inline(never)]
+  fn assert_long_texts<T: VariableScale + FromNumber>(holds: usize) {
+    for digits in [
+      String::new(),
+      "7".to_string(),
+      "9".repeat(holds),
+      "9".repeat(holds + 1),
+    ] {
+      for sign in ["", "+", "-"] {
+        let long = format!("{sign}0.{}{digits}", "0".repeat(5_000));
+        let coefficient = if digits.is_empty() { "0" } else { &digits };
+        let short = format!("{sign}{coefficient}e-{}", 5_000 + digits.len());
+        let expected = match T::parse(&short) {
+          Ok(value) => Ok((value.to_string(), value.scale())),
+          Err(DynamicDecimalError::OutOfRange) => Err(DbError::OutOfRange),
+          Err(DynamicDecimalError::Negative) => Err(DbError::Negative),
+          Err(err) => panic!("{short}: {err:?}"),
+        };
+        let read = T::from_number(Number::Text(&long));
+        let read = read.map(|value| (value.to_string(), value.scale()));
+        assert_eq!(read, expected, "{sign}{digits} as {}", type_name::<T>());
+      }
+    }
+  }
+
+  assert_long_texts::<DynamicDecimal<U18, i64>>(18);
+  assert_long_texts::<DynamicDecimal<U76, Int<U256, [u64; 4]>>>(76);
+  assert_long_texts::<DynamicDecimal<U308, u1024>>(308);
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    use std::{boxed::Box, rc::Rc};
+
+    use crate::{GrowableDecimal, typenum::U400};
+
+    assert_long_texts::<DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>>(76);
+    assert_long_texts::<DynamicDecimal<U76, Uint<U256, Rc<[u64; 4]>>>>(76);
+    assert_long_texts::<GrowableDecimal<U400>>(400);
+    // More digits than a fixed storage holds.
+    assert_long_texts::<GrowableDecimal<U400>>(309);
+  }
+}
