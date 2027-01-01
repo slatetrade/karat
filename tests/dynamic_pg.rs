@@ -245,3 +245,171 @@ fn heap_triomphe_arc_postgres_types() {
   t.to_sql_checked(&Type::NUMERIC, &mut out).unwrap();
   assert_eq!(out.as_ref(), &wire);
 }
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growable_decimal_postgres_types_roundtrip_and_refusals() {
+  use karat::{
+    GrowableDecimal,
+    db::DbError,
+    typenum::{U18, U4096, U1048576},
+  };
+
+  // Golden wire bytes for `12.3400` (`ndigits=2, weight=0, sign=0, dscale=4, groups=[12, 3400]`).
+  let wire = [
+    0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x0c, 0x0d, 0x48,
+  ];
+  let g = GrowableDecimal::<U4096>::from_sql(&Type::NUMERIC, &wire).unwrap();
+  assert_eq!(g.scale(), 4);
+  assert_eq!(g.to_string(), "12.3400");
+
+  let mut out = BytesMut::new();
+  g.to_sql_checked(&Type::NUMERIC, &mut out).unwrap();
+  assert_eq!(out.as_ref(), &wire);
+
+  // Value exceeding fixed 308-digit capacity (`400` digits with scale `7`).
+  let wide_text = format!("{}.1234500", "9".repeat(393));
+  let wide = GrowableDecimal::<U4096>::parse(&wide_text).unwrap();
+  out.clear();
+  wide.to_sql_checked(&Type::NUMERIC, &mut out).unwrap();
+  let back = GrowableDecimal::<U4096>::from_sql(&Type::NUMERIC, &out).unwrap();
+  assert_eq!(back.into_parts(), wide.into_parts());
+
+  // Negative scale -> DbError::Scale; scale > 16383 -> DbError::ScaleTooLarge.
+  let neg_scale = GrowableDecimal::<U4096>::parse("1e3").unwrap();
+  out.clear();
+  let err = expect_to_sql_err(neg_scale.to_sql_checked(&Type::NUMERIC, &mut out));
+  assert_eq!(DbError::find(err.as_ref()), Some(DbError::Scale));
+  assert!(out.is_empty());
+
+  let huge_scale = GrowableDecimal::<U4096>::from_le_words(&[1], false, 16_384).unwrap();
+  out.clear();
+  let err = expect_to_sql_err(huge_scale.to_sql_checked(&Type::NUMERIC, &mut out));
+  assert_eq!(DbError::find(err.as_ref()), Some(DbError::ScaleTooLarge));
+  assert!(out.is_empty());
+
+  // Exactly 131,072 integral digits (all nines): 32,768 groups and weight 32,767 (`80 00 7F FF`).
+  let max_int_text = "9".repeat(131_072);
+  let max_int = GrowableDecimal::<U1048576>::parse(&max_int_text).unwrap();
+  out.clear();
+  max_int.to_sql_checked(&Type::NUMERIC, &mut out).unwrap();
+  let raw: &[u8] = out.as_ref();
+  assert_eq!(raw.len(), 8 + 2 * 32_768);
+  assert_eq!(&raw[..8], &[0x80, 0x00, 0x7f, 0xff, 0x00, 0x00, 0x00, 0x00]);
+  let (groups, rest) = raw[8..].as_chunks::<2>();
+  assert!(rest.is_empty());
+  assert!(groups.iter().all(|group| *group == [0x27, 0x0f]));
+  let max_int_back = GrowableDecimal::<U1048576>::from_sql(&Type::NUMERIC, raw).unwrap();
+  assert_eq!(max_int_back.into_parts(), max_int.into_parts());
+
+  // More than 131,072 integral digits refused before writing.
+  let huge_int_text = format!("1{}", "0".repeat(131_072));
+  let huge_int = GrowableDecimal::<U1048576>::parse(&huge_int_text).unwrap();
+  out.clear();
+  let err = expect_to_sql_err(huge_int.to_sql_checked(&Type::NUMERIC, &mut out));
+  assert_eq!(DbError::find(err.as_ref()), Some(DbError::OutOfRange));
+  assert!(out.is_empty());
+
+  // The longest value of all: 131,072 digits before the point and 16,383 after it.
+  let longest_text = format!("{}.{}", "9".repeat(131_072), "9".repeat(16_383));
+  let longest = GrowableDecimal::<U1048576>::parse(&longest_text).unwrap();
+  out.clear();
+  longest.to_sql_checked(&Type::NUMERIC, &mut out).unwrap();
+  let longest_back = GrowableDecimal::<U1048576>::from_sql(&Type::NUMERIC, &out).unwrap();
+  assert_eq!(longest_back.into_parts(), longest.into_parts());
+
+  // One more digit before the point at that scale.
+  let over_text = format!("1{}.{}", "0".repeat(131_072), "9".repeat(16_383));
+  let over = GrowableDecimal::<U1048576>::parse(&over_text).unwrap();
+  out.clear();
+  let err = expect_to_sql_err(over.to_sql_checked(&Type::NUMERIC, &mut out));
+  assert_eq!(DbError::find(err.as_ref()), Some(DbError::OutOfRange));
+  assert!(out.is_empty());
+
+  // 2^3321920, of about a million digits.
+  let mut words = vec![0_u64; 51_906];
+  words[51_905] = 1;
+  let million = GrowableDecimal::<U1048576>::from_le_words(&words, false, 0).unwrap();
+  out.clear();
+  let err = expect_to_sql_err(million.to_sql_checked(&Type::NUMERIC, &mut out));
+  assert_eq!(DbError::find(err.as_ref()), Some(DbError::OutOfRange));
+  assert!(out.is_empty());
+
+  // NaN and Infinity refused on read.
+  let nan_wire = [0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00];
+  let inf_wire = [0x00, 0x00, 0x00, 0x00, 0xd0, 0x00, 0x00, 0x00];
+  assert_eq!(
+    DbError::find(
+      GrowableDecimal::<U4096>::from_sql(&Type::NUMERIC, &nan_wire)
+        .unwrap_err()
+        .as_ref()
+    ),
+    Some(DbError::NotANumber)
+  );
+  assert_eq!(
+    DbError::find(
+      GrowableDecimal::<U4096>::from_sql(&Type::NUMERIC, &inf_wire)
+        .unwrap_err()
+        .as_ref()
+    ),
+    Some(DbError::Infinity)
+  );
+
+  // Oversized group count for `GrowableDecimal<U18>` rejected before allocating.
+  let mut too_many = Vec::with_capacity(8 + 20);
+  too_many.extend_from_slice(&[0x00, 0x0a, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00]);
+  for _ in 0..10 {
+    too_many.extend_from_slice(&1u16.to_be_bytes());
+  }
+  assert_eq!(
+    DbError::find(
+      GrowableDecimal::<U18>::from_sql(&Type::NUMERIC, &too_many)
+        .unwrap_err()
+        .as_ref()
+    ),
+    Some(DbError::OutOfRange)
+  );
+
+  // Array of Option<GrowableDecimal>.
+  let arr = vec![Some(g.clone()), None];
+  out.clear();
+  arr.to_sql_checked(&Type::NUMERIC_ARRAY, &mut out).unwrap();
+  let decoded =
+    Vec::<Option<GrowableDecimal<U4096>>>::from_sql(&Type::NUMERIC_ARRAY, &out).unwrap();
+  assert_eq!(decoded.len(), 2);
+  assert_eq!(
+    decoded[0].as_ref().unwrap().clone().into_parts(),
+    g.into_parts()
+  );
+  assert!(decoded[1].is_none());
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+#[cfg_attr(miri, ignore)]
+fn growable_decimal_postgres_types_integral_limit_at_every_alignment() {
+  use karat::{GrowableDecimal, typenum::U1048576};
+
+  let mut out = BytesMut::new();
+  for scale in [1, 2, 3, 5] {
+    // 131,072 digits before the point go there and back.
+    let text = format!("{}.{}", "9".repeat(131_072), "9".repeat(scale));
+    let value = GrowableDecimal::<U1048576>::parse(&text).unwrap();
+    out.clear();
+    value.to_sql_checked(&Type::NUMERIC, &mut out).unwrap();
+    let back = GrowableDecimal::<U1048576>::from_sql(&Type::NUMERIC, &out).unwrap();
+    assert_eq!(back.into_parts(), value.into_parts(), "scale {scale}");
+
+    // One more is refused before anything is written.
+    let text = format!("1{}.{}", "0".repeat(131_072), "0".repeat(scale));
+    let value = GrowableDecimal::<U1048576>::parse(&text).unwrap();
+    out.clear();
+    let err = expect_to_sql_err(value.to_sql_checked(&Type::NUMERIC, &mut out));
+    assert_eq!(
+      DbError::find(err.as_ref()),
+      Some(DbError::OutOfRange),
+      "scale {scale}"
+    );
+    assert!(out.is_empty());
+  }
+}

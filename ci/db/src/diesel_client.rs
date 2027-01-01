@@ -147,13 +147,17 @@ typed! {
 ))]
 mod typed_decimals {
   use diesel::sql_types::Numeric;
-  use karat::{Decimal, Rounded, Scaled};
+  use karat::{Decimal, DynamicDecimal, Rounded, Scaled};
 
   use super::Typed;
 
   macro_rules! typed_decimals {
     ($backend:ty) => {
       impl<I, F, R> Typed<$backend> for Decimal<I, F, R> {
+        type Sql = Numeric;
+      }
+
+      impl<D, R> Typed<$backend> for DynamicDecimal<D, R> {
         type Sql = Numeric;
       }
 

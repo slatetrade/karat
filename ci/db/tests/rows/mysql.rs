@@ -4,8 +4,8 @@
 use core::fmt::Debug;
 
 use karat::{
-  Ceiling, Decimal, Down, FixedBits, Floor, H256, HalfDown, HalfEven, HalfUp, Int, NonZeroUint,
-  Rounded, Scaled, Uint, Up, Up05, Wrapping,
+  Ceiling, Decimal, Down, DynamicDecimal, FixedBits, Floor, H256, HalfDown, HalfEven, HalfUp, Int,
+  NonZeroUint, Rounded, Scaled, Uint, Up, Up05, Wrapping,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
   traits::RoundingPolicy,
   typenum::{U8, U10, U12, U16, U18, U20, U21, U24, U30, U32, U35, U64, U128, U215, U216},
@@ -147,6 +147,21 @@ fn values_come_back_from_the_column_of_their_type() {
   assert_comes_back(client, "DECIMAL(20, 8)", shown);
   let shown: Scaled<Price> = one(client, "SELECT a FROM x", &[]).unwrap();
   assert_eq!(shown.to_string(), "1.50000000");
+
+  // `DynamicDecimal` takes the scale of its column: `1.5` rounds in `DECIMAL(10, 0)` and pads in
+  // `DECIMAL(10, 4)`.
+  type D18 = DynamicDecimal<U18, i64>;
+  client
+    .batch_execute("CREATE TEMPORARY TABLE dyn_scale (zero DECIMAL(10, 0), four DECIMAL(10, 4))")
+    .unwrap();
+  let half = D18::parse("1.5").unwrap();
+  client
+    .execute("INSERT INTO dyn_scale VALUES (?, ?)", &[&half, &half])
+    .unwrap();
+  let at_zero: D18 = one(client, "SELECT zero FROM dyn_scale", &[]).unwrap();
+  let at_four: D18 = one(client, "SELECT four FROM dyn_scale", &[]).unwrap();
+  assert_eq!(at_zero.into_parts(), (2, 0));
+  assert_eq!(at_four.into_parts(), (15_000, 4));
 
   // A filter compares every digit.
   let balance = "SELECT count(*) FROM \
