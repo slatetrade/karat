@@ -7,34 +7,35 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
-  ops::{FAST_WORDS, commit_staged, stage_add_sub},
-  order::count_digits,
-  round::shift_growable,
-  words::{cmp_mag, fits_decimal, mul_pow10_assign, room_u64, space, trim_slice, trimmed_len},
+  ops::{commit_staged, stage_add_sub},
+  words::{FAST_WORDS, cmp_mag, space, trimmed_len},
 };
-use crate::{DynamicDecimal, DynamicDecimalError, int::work::WorkBuf, width::Canonical};
+use crate::{
+  DynamicDecimal, DynamicDecimalError,
+  int::{self, work::WorkBuf},
+  width::Canonical,
+};
 
-/// Adds two unsigned little-endian `u64` slices with explicit carry into a guarded [`WorkBuf`].
-pub(crate) fn add_mag(a: &[u64], b: &[u64]) -> Result<(WorkBuf<u64>, usize), DynamicDecimalError> {
-  let max_len = a.len().max(b.len());
-  let cap = max_len
-    .checked_add(1)
-    .ok_or(DynamicDecimalError::OutOfRange)?;
-  let mut out = space(cap)?;
+/// Adds the signed `b` to the signed `a` in place and returns the sign of the sum. `a` has room for
+/// it, and no fewer words than `b`.
+pub(crate) fn add_in_place(a_neg: bool, a: &mut [u64], b_neg: bool, b: &[u64]) -> bool {
   let mut carry = false;
-  for i in 0..max_len {
-    let av = a.get(i).copied().unwrap_or(0);
-    let bv = b.get(i).copied().unwrap_or(0);
-    let (s1, c1) = av.overflowing_add(bv);
-    let (s2, c2) = s1.overflowing_add(u64::from(carry));
-    out[i] = s2;
-    carry = c1 || c2;
+  if a_neg == b_neg {
+    for (i, word) in a.iter_mut().enumerate() {
+      (*word, carry) = word.carrying_add(b.get(i).copied().unwrap_or(0), carry);
+    }
+    debug_assert!(!carry);
+    return a_neg;
   }
-  if carry {
-    out[max_len] = 1;
+  for (i, word) in a.iter_mut().enumerate() {
+    (*word, carry) = word.borrowing_sub(b.get(i).copied().unwrap_or(0), carry);
   }
-  let used = trimmed_len(&out);
-  Ok((out, used))
+  if !carry {
+    return a_neg;
+  }
+  // `b` is the larger one, so the words hold the difference plus `2^n`.
+  int::unsigned::b64::negate_in_place(a);
+  b_neg
 }
 
 /// Subtracts `smaller` from `larger` (`larger >= smaller`) with explicit borrow into a guarded
@@ -59,112 +60,20 @@ pub(crate) fn sub_mag(
   Ok((out, used))
 }
 
-/// Combines `lhs = (neg, words, scale)` and `rhs = (neg, words, scale)` at
-/// `max(lhs.2, rhs.2)`, inverting `rhs`'s sign when `subtract` is `true` and validating the final
-/// result against `10^max_digits - 1`.
-pub(crate) fn combine_growable(
-  lhs: (bool, &[u64], i32),
-  rhs: (bool, &[u64], i32),
-  subtract: bool,
-  max_digits: u32,
-) -> Result<(Growable, i32), DynamicDecimalError> {
-  let (a_neg, a, a_scale) = lhs;
-  let (b_neg, b, b_scale) = rhs;
-  let a = trim_slice(a);
-  let b = trim_slice(b);
-  let b_neg = if subtract { !b_neg } else { b_neg };
-  let target = a_scale.max(b_scale);
-
-  if a.is_empty() && b.is_empty() {
-    return Ok((Growable::zero(), target));
-  }
-  if a.is_empty() {
-    let coeff = shift_growable(b_neg, b, b_scale, target, max_digits, None)?;
-    return Ok((coeff, target));
-  }
-  if b.is_empty() {
-    let coeff = shift_growable(a_neg, a, a_scale, target, max_digits, None)?;
-    return Ok((coeff, target));
-  }
-
-  let (coarse_neg, coarse, coarse_scale, fine_neg, fine, fine_scale) = if a_scale <= b_scale {
-    (a_neg, a, a_scale, b_neg, b, b_scale)
-  } else {
-    (b_neg, b, b_scale, a_neg, a, a_scale)
-  };
-  let gap = (i64::from(fine_scale) - i64::from(coarse_scale)) as u64;
-  let same_sign = coarse_neg == fine_neg;
-
-  if gap == 0 {
-    return combine_aligned(coarse_neg, coarse, fine_neg, fine, max_digits)
-      .map(|coeff| (coeff, target));
-  }
-
-  let coarse_len = count_digits(coarse)?;
-  let max_aligned = if same_sign {
-    u64::from(max_digits)
-  } else {
-    u64::from(max_digits) + 1
-  };
-  if u64::from(coarse_len) + gap > max_aligned {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-
-  let cap = room_u64(u64::from(coarse_len) + gap)?.max(coarse.len());
-  let mut scaled = space(cap)?;
-  scaled[..coarse.len()].copy_from_slice(coarse);
-  let mut scaled_used = coarse.len();
-  mul_pow10_assign(&mut scaled, &mut scaled_used, gap as u32)?;
-
-  combine_aligned(
-    coarse_neg,
-    &scaled[..scaled_used],
-    fine_neg,
-    fine,
-    max_digits,
-  )
-  .map(|coeff| (coeff, target))
-}
-
-/// Combines two already-aligned nonzero trimmed magnitudes and verifies `fits_decimal`.
-fn combine_aligned(
-  a_neg: bool,
-  a: &[u64],
-  b_neg: bool,
-  b: &[u64],
-  max_digits: u32,
-) -> Result<Growable, DynamicDecimalError> {
-  if a_neg == b_neg {
-    let (words, used) = add_mag(a, b)?;
-    if !fits_decimal(&words[..used], max_digits)? {
-      return Err(DynamicDecimalError::OutOfRange);
-    }
-    return Ok(Growable::from_parts_raw(a_neg, used, words));
-  }
-  match cmp_mag(a, b) {
-    Ordering::Equal => Ok(Growable::zero()),
-    Ordering::Greater => {
-      let (words, used) = sub_mag(a, b)?;
-      if !fits_decimal(&words[..used], max_digits)? {
-        return Err(DynamicDecimalError::OutOfRange);
-      }
-      Ok(Growable::from_parts_raw(a_neg, used, words))
-    }
-    Ordering::Less => {
-      let (words, used) = sub_mag(b, a)?;
-      if !fits_decimal(&words[..used], max_digits)? {
-        return Err(DynamicDecimalError::OutOfRange);
-      }
-      Ok(Growable::from_parts_raw(b_neg, used, words))
-    }
-  }
-}
-
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
 impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
+  /// Returns `self + rhs`, or `self - rhs` to `subtract`.
+  fn combine(&self, rhs: &Self, subtract: bool) -> Result<Self, DynamicDecimalError> {
+    let mut words = [0; FAST_WORDS];
+    let staged = stage_add_sub(self, rhs, subtract, &mut words)?;
+    let mut value = Self::zero();
+    commit_staged(&mut value, &mut words, staged);
+    Ok(value)
+  }
+
   /// Computes the exact sum `self + rhs` at `max(self.scale(), rhs.scale())`.
   ///
   /// # Errors
@@ -172,21 +81,7 @@ where
   /// Returns [`DynamicDecimalError::OutOfRange`] if the exact aligned sum exceeds `DIGITS`
   /// coefficient digits.
   pub fn try_add(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-    let (coeff, scale) = combine_growable(
-      (
-        self.coefficient.is_negative(),
-        self.coefficient.live(),
-        self.scale,
-      ),
-      (
-        rhs.coefficient.is_negative(),
-        rhs.coefficient.live(),
-        rhs.scale,
-      ),
-      false,
-      Self::DIGITS,
-    )?;
-    Ok(Self::from_valid_parts(coeff, scale))
+    self.combine(rhs, false)
   }
 
   /// Returns `Some(self + rhs)` or `None` if exact addition fails.
@@ -203,21 +98,7 @@ where
   /// Returns [`DynamicDecimalError::OutOfRange`] if the exact aligned difference exceeds `DIGITS`
   /// coefficient digits.
   pub fn try_sub(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-    let (coeff, scale) = combine_growable(
-      (
-        self.coefficient.is_negative(),
-        self.coefficient.live(),
-        self.scale,
-      ),
-      (
-        rhs.coefficient.is_negative(),
-        rhs.coefficient.live(),
-        rhs.scale,
-      ),
-      true,
-      Self::DIGITS,
-    )?;
-    Ok(Self::from_valid_parts(coeff, scale))
+    self.combine(rhs, true)
   }
 
   /// Returns `Some(self - rhs)` or `None` if exact subtraction fails.

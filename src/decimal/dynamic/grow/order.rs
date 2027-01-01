@@ -12,8 +12,8 @@ use super::{
   Growable,
   text::take19,
   words::{
-    POW10_U64, bit_length, cmp_mag, less_than_pow10_fast, mul_pow10_assign, pow10_words, room,
-    space, trim_slice,
+    FAST_BITS, POW10_U64, bit_length, cmp_mag, fits_decimal, join_u128, scaled_bits, space,
+    trim_slice, with_scaled,
   },
 };
 use crate::{
@@ -78,39 +78,19 @@ pub(crate) fn count_digits(words: &[u64]) -> Result<u32, DynamicDecimalError> {
   match words.len() {
     0 => Ok(1),
     1 => Ok(count_digits_u64(words[0])),
-    2 => Ok(count_digits_u128(
-      u128::from(words[0]) | (u128::from(words[1]) << 64),
-    )),
+    2 => Ok(count_digits_u128(join_u128(words))),
     _ => {
       let bits = bit_length(words);
       // 301_029_995 / 10^9 < log10(2) < 301_029_996 / 10^9, giving a bracket of width at most 1
       // across the full growable domain.
-      let mut lo = ((u128::from(bits - 1) * 301_029_995) / 1_000_000_000) as u32 + 1;
+      let lo = ((u128::from(bits - 1) * 301_029_995) / 1_000_000_000) as u32 + 1;
       let hi = ((u128::from(bits) * 301_029_996) / 1_000_000_000) as u32 + 1;
-      if lo == hi {
-        return Ok(lo);
+      debug_assert!(hi - lo <= 1);
+      if lo == hi || fits_decimal(words, lo)? {
+        Ok(lo)
+      } else {
+        Ok(hi)
       }
-      while lo < hi {
-        match less_than_pow10_fast(words, lo) {
-          Some(true) => return Ok(lo),
-          Some(false) => lo += 1,
-          None => break,
-        }
-      }
-      if lo == hi {
-        return Ok(lo);
-      }
-      let (mut pow, mut pow_used) = pow10_words(lo)?;
-      while lo < hi {
-        if matches!(cmp_mag(words, &pow[..pow_used]), Ordering::Less) {
-          return Ok(lo);
-        }
-        lo += 1;
-        if lo < hi {
-          mul_pow10_assign(&mut pow, &mut pow_used, 1)?;
-        }
-      }
-      Ok(lo)
     }
   }
 }
@@ -185,33 +165,44 @@ pub(crate) fn count_trailing_zeros_up_to(
 }
 
 /// Compares two nonzero trimmed magnitudes `a` (at `a_scale`) and `b` (at `b_scale`), knowing both
-/// have at most `max_digits` decimal digits.
-fn cmp_nonzero_mag(a: &[u64], a_scale: i32, b: &[u64], b_scale: i32, max_digits: u32) -> Ordering {
-  if a_scale == b_scale {
-    return cmp_mag(a, b);
+/// have at most `max_digits` decimal digits, by their lengths or on the stack. Returns `None` for
+/// two of more than sixteen words that nearly agree.
+fn cmp_mag_in_place(
+  a: &[u64],
+  a_scale: i32,
+  b: &[u64],
+  b_scale: i32,
+  max_digits: u32,
+) -> Option<Ordering> {
+  if a_scale > b_scale {
+    return cmp_mag_in_place(b, b_scale, a, a_scale, max_digits).map(Ordering::reverse);
   }
-  if a_scale < b_scale {
-    let gap = (i64::from(b_scale) - i64::from(a_scale)) as u64;
-    if gap >= u64::from(max_digits) {
-      return Ordering::Greater;
-    }
-    let a_digits = count_digits(a).expect("existing growable magnitude has valid digit count");
-    let b_digits = count_digits(b).expect("existing growable magnitude has valid digit count");
-    match (u64::from(a_digits) + gap).cmp(&u64::from(b_digits)) {
-      Ordering::Equal => {
-        let cap = room(b_digits).expect("aligned comparison fits growable room");
-        let mut scaled = space(cap.max(a.len())).expect("aligned comparison fits allocation");
-        scaled[..a.len()].copy_from_slice(a);
-        let mut used = a.len();
-        mul_pow10_assign(&mut scaled, &mut used, gap as u32)
-          .expect("equal-order alignment fits growable room");
-        cmp_mag(&scaled[..used], b)
-      }
-      ord => ord,
-    }
+  let gap = a_scale.abs_diff(b_scale);
+  if gap == 0 {
+    return Some(cmp_mag(a, b));
+  }
+  // `a * 10^gap` is compared with `b`, which is less than `10^max_digits`.
+  if gap >= max_digits {
+    return Some(Ordering::Greater);
+  }
+  let most = scaled_bits(a, gap);
+  let bits = bit_length(b);
+  if bits + 1 < most {
+    Some(Ordering::Greater)
+  } else if bits > most {
+    Some(Ordering::Less)
+  } else if most <= 128 {
+    Some((join_u128(a) * int::u128::pow10(gap)).cmp(&join_u128(b)))
+  } else if most <= FAST_BITS {
+    Some(cmp_scaled(a, gap, b))
   } else {
-    cmp_nonzero_mag(b, b_scale, a, a_scale, max_digits).reverse()
+    None
   }
+}
+
+/// Compares `a * 10^gap` with `b`, both nonzero and trimmed.
+fn cmp_scaled(a: &[u64], gap: u32, b: &[u64]) -> Ordering {
+  with_scaled(a, gap, |scaled| cmp_mag(scaled, b)).expect("aligned comparison fits allocation")
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
@@ -280,38 +271,39 @@ where
   /// Compares two growable dynamic decimals by exact numeric value.
   #[must_use]
   pub fn compare(&self, rhs: &Self) -> Ordering {
-    let a = self.coefficient.live();
-    let b = rhs.coefficient.live();
-    match (a.is_empty(), b.is_empty()) {
-      (true, true) => Ordering::Equal,
-      (true, false) => {
-        if rhs.coefficient.is_negative() {
-          Ordering::Greater
-        } else {
-          Ordering::Less
-        }
-      }
-      (false, true) => {
-        if self.coefficient.is_negative() {
-          Ordering::Less
-        } else {
-          Ordering::Greater
-        }
-      }
-      (false, false) => {
-        let a_neg = self.coefficient.is_negative();
-        let b_neg = rhs.coefficient.is_negative();
-        if a_neg != b_neg {
-          return if a_neg {
-            Ordering::Less
-          } else {
-            Ordering::Greater
-          };
-        }
-        let mag_ord = cmp_nonzero_mag(a, self.scale, b, rhs.scale, Self::DIGITS);
-        if a_neg { mag_ord.reverse() } else { mag_ord }
-      }
+    if let Some(order) = self.compare_in_place(rhs) {
+      return order;
     }
+    // Two values of one sign at two scales.
+    let (a, b) = (self.coefficient.live(), rhs.coefficient.live());
+    let gap = self.scale.abs_diff(rhs.scale);
+    let order = if self.scale < rhs.scale {
+      cmp_scaled(a, gap, b)
+    } else {
+      cmp_scaled(b, gap, a).reverse()
+    };
+    if self.is_negative() {
+      order.reverse()
+    } else {
+      order
+    }
+  }
+
+  /// Compares without allocating, or returns `None` if two values of more than sixteen words nearly
+  /// agree, so that only their digits at one scale tell.
+  pub(crate) fn compare_in_place(&self, rhs: &Self) -> Option<Ordering> {
+    let sign = |value: &Self| match (value.is_zero(), value.is_negative()) {
+      (true, _) => 0_i8,
+      (false, true) => -1,
+      (false, false) => 1,
+    };
+    let (sign, other) = (sign(self), sign(rhs));
+    if sign != other || sign == 0 {
+      return Some(sign.cmp(&other));
+    }
+    let (a, b) = (self.coefficient.live(), rhs.coefficient.live());
+    let order = cmp_mag_in_place(a, self.scale, b, rhs.scale, Self::DIGITS)?;
+    Some(if sign < 0 { order.reverse() } else { order })
   }
 
   /// Returns a reference to the smaller value, choosing `self` when equal.
@@ -400,7 +392,12 @@ where
 
 #[cfg(test)]
 mod tests {
-  use super::{super::words::format_mag_digits, *};
+  use typenum::U256;
+
+  use super::{
+    super::words::{format_mag_digits, mul_pow10_assign, pow10_words},
+    *,
+  };
 
   fn count_digits_exact(words: &[u64]) -> u32 {
     let words = trim_slice(words);
@@ -506,5 +503,87 @@ mod tests {
         mul_pow10_assign(&mut pow, &mut used, 1).unwrap();
       }
     }
+  }
+
+  #[test]
+  fn values_at_two_scales_compare_as_at_one() {
+    type G = DynamicDecimal<U256, Growable>;
+
+    let mut texts: std::vec::Vec<std::string::String> = [
+      "1",
+      "2",
+      "3",
+      "7",
+      "9",
+      "10",
+      "15",
+      "99",
+      "150",
+      "9223372036854775808",
+      "10000000000000000000",
+      "18446744073709551615",
+      "18446744073709551616",
+    ]
+    .map(std::string::String::from)
+    .to_vec();
+    texts.extend([37, 38, 39].map(|digits| "9".repeat(digits)));
+    texts.push(std::format!("1{}", "0".repeat(38)));
+    texts.extend(
+      [
+        "170141183460469231731687303715884105728",
+        "340282366920938463463374607431768211455",
+        "340282366920938463463374607431768211456",
+      ]
+      .map(std::string::String::from),
+    );
+    texts.extend([76, 77].map(|digits| "9".repeat(digits)));
+
+    let gaps: std::vec::Vec<u32> = if cfg!(miri) {
+      std::vec![0, 1, 19, 38, 39]
+    } else {
+      (0..=60).collect()
+    };
+    let step = if cfg!(miri) { 4 } else { 1 };
+    for text in texts.iter().step_by(step) {
+      let value = G::parse(text).unwrap();
+      let negated = G::from_le_words(value.as_repr().live(), true, 0).unwrap();
+      for &gap in &gaps {
+        // The words of `text` with `gap` zeros behind it, as the parser reads them.
+        let long = std::format!("{text}{}", "0".repeat(gap as usize));
+        let exact = G::parse(&long).unwrap().as_repr().live().to_vec();
+        for words in [
+          sub_one(&exact),
+          exact.clone(),
+          add_one(&exact),
+          std::vec![1],
+        ] {
+          // A zero has no sign.
+          if words.is_empty() {
+            continue;
+          }
+          let expected = cmp_mag(&exact, &words);
+          let other = G::from_le_words(&words, false, gap as i32).unwrap();
+          assert_eq!(value.compare(&other), expected, "{text}, {words:?}, {gap}");
+          assert_eq!(
+            other.compare(&value),
+            expected.reverse(),
+            "{text}, {words:?}, {gap}"
+          );
+          let other = G::from_le_words(&words, true, gap as i32).unwrap();
+          assert_eq!(
+            negated.compare(&other),
+            expected.reverse(),
+            "-{text}, {words:?}, {gap}"
+          );
+        }
+      }
+    }
+
+    // Both signs and a zero at two scales.
+    let parse = |text: &str| G::parse(text).unwrap();
+    assert_eq!(parse("-1.5").compare(&parse("0.00")), Ordering::Less);
+    assert_eq!(parse("0.00").compare(&parse("1.5")), Ordering::Less);
+    assert_eq!(parse("0").compare(&parse("0.00")), Ordering::Equal);
+    assert_eq!(parse("1").compare(&parse("-1.0")), Ordering::Greater);
   }
 }
