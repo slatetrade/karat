@@ -5,12 +5,12 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
-  order::{count_digits, divisible_by_5_slice, strip_growable},
+  order::{divisible_by_5_slice, with_stripped},
   round::{add_one_in_place, shift_growable, with_cut},
   text::append19,
   words::{
-    byte_space, fits_decimal, format_mag_digits, mul_pow10_assign, mul_pow10_in_place, room,
-    trim_slice,
+    byte_space, fits_decimal, format_mag_digits, join_u128, mul_pow10_assign, mul_pow10_in_place,
+    room, trim_slice,
   },
 };
 use crate::{
@@ -64,36 +64,6 @@ fn compact_text_growable(
   let mut out = byte_space(cap)?;
   let len = write_compact(negative, digits, 0, scale, &mut out);
   Ok((out, len))
-}
-
-/// Returns `true` iff nonzero growable `(self_neg, live, self_scale)` equals the candidate binary
-/// float's shortest decimal pair `(cand_neg, cand_digits, cand_scale)` numerically, ignoring
-/// trailing zeros.
-fn shortest_agrees_growable(
-  self_neg: bool,
-  live: &[u64],
-  self_scale: i32,
-  cand: (bool, u128, i32),
-) -> Result<bool, DynamicDecimalError> {
-  let (cand_neg, cand_digits, cand_scale) = cand;
-  if cand_digits == 0 || cand_neg != self_neg {
-    return Ok(false);
-  }
-  let len = count_digits(live)?;
-  let (a_norm, a_used, a_drop) = strip_growable(live, len)?;
-  let a_scale = i64::from(self_scale) - i64::from(a_drop);
-  let (b_mag, b_drop) = strip_u128(cand_digits, 38);
-  let b_scale = i64::from(cand_scale) - i64::from(b_drop);
-  if a_scale != b_scale || a_used > 2 {
-    return Ok(false);
-  }
-  let a_low = u128::from(a_norm[0])
-    | if a_used > 1 {
-      u128::from(a_norm[1]) << 64
-    } else {
-      0
-    };
-  Ok(a_low == b_mag)
 }
 
 /// Converts streamed binary float decimal digits into a validated [`Growable`] coefficient at
@@ -420,6 +390,21 @@ where
     import_binary_parts(parts, scale, Some(mode))
   }
 
+  /// Tells whether the nonzero `self` equals the shortest decimal of a float, which is given by its
+  /// sign, its digits and its scale.
+  fn equals_shortest(&self, (negative, digits, scale): (bool, u128, i32)) -> bool {
+    if digits == 0 || negative != self.is_negative() {
+      return false;
+    }
+    let (digits, zeros) = strip_u128(digits, 38);
+    let scale = i64::from(scale) - i64::from(zeros);
+    with_stripped(self.coefficient.live(), u32::MAX, |words, zeros| {
+      i64::from(self.scale) - i64::from(zeros) == scale
+        && words.len() <= 2
+        && join_u128(words) == digits
+    })
+  }
+
   /// Converts `self` directly into any [`BinaryFloat`] only when `B` represents the exact numeric
   /// value without rounding.
   ///
@@ -451,8 +436,7 @@ where
     let (buf, len) = compact_text_growable(neg, live, self.scale)?;
     let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
     let candidate: B = read_target_checked(text, RoundingMode::HalfEven)?;
-    let cand_parts = shortest_parts(candidate)?;
-    if shortest_agrees_growable(neg, live, self.scale, cand_parts)? {
+    if self.equals_shortest(shortest_parts(candidate)?) {
       Ok(candidate)
     } else {
       Err(DynamicDecimalError::Inexact)
@@ -506,8 +490,7 @@ where
     let (buf, len) = compact_text_growable(neg, live, self.scale)?;
     let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
     let candidate = parse_f64_checked(text, RoundingMode::HalfEven)?;
-    let cand_parts = shortest_parts_f64(candidate)?;
-    if shortest_agrees_growable(neg, live, self.scale, cand_parts)? {
+    if self.equals_shortest(shortest_parts_f64(candidate)?) {
       Ok(candidate)
     } else {
       Err(DynamicDecimalError::Inexact)

@@ -10,19 +10,19 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
-  text::take19,
+  exact::strip_fives,
   words::{
-    POW10_U64, SPACE_BITS, bit_length, cmp_mag, fits_decimal, join_u128, scaled_bits, space,
-    trim_slice, with_scaled,
+    POW10_U64, SPACE_BITS, bit_length, cmp_mag, fits_decimal, join_u128, scaled_bits,
+    trailing_zero_bits, trim_slice, trimmed_len, with_scaled, with_space,
   },
 };
 use crate::{
   DynamicDecimal, DynamicDecimalError,
   decimal::dynamic::{
-    digits::{room_to_min, trailing_zeros_u64},
+    digits::room_to_min,
     order::{hash_nonzero_words, hash_zero},
   },
-  int::{self, work::WorkBuf},
+  int::{self, unsigned::b64},
   width::Canonical,
 };
 
@@ -109,73 +109,34 @@ pub(crate) fn digits_exceed(a: &[u64], b: &[u64], limit: i64) -> Result<bool, Dy
   )
 }
 
-/// Strips up to `max_drop` trailing factors of ten from a trimmed nonzero `u64` slice in guarded
-/// scratch, returning `(normalized_words, used, dropped_zeros)`.
-pub(crate) fn strip_growable(
-  words: &[u64],
-  max_drop: u32,
-) -> Result<(WorkBuf<u64>, usize, u32), DynamicDecimalError> {
-  debug_assert!(!words.is_empty());
-  let mut cur = space(words.len())?;
-  cur.copy_from_slice(words);
-  let mut cur_len = words.len();
-
-  if max_drop == 0 || (cur[0] & 1) != 0 || !divisible_by_5_slice(&cur[..cur_len]) {
-    return Ok((cur, cur_len, 0));
+/// Takes at most `most` factors of ten out of `words[..used]`, a trimmed nonzero magnitude, and
+/// returns its new length and how many went. What lies above the new length is zero then.
+fn strip_zeros(words: &mut [u64], used: usize, most: u32) -> (usize, u32) {
+  // The twos limit the fives that go. Then as many twos go by a shift.
+  let most = u64::from(most).min(trailing_zero_bits(&words[..used])) as u32;
+  let (used, zeros) = strip_fives(words, used, most);
+  let (skip, bits) = ((zeros / 64) as usize, zeros % 64);
+  words.copy_within(skip..used, 0);
+  words[used - skip..used].fill(0);
+  let used = used - skip;
+  if bits > 0 {
+    b64::shr_assign(&mut words[..used], bits);
   }
-
-  let mut saved = space(cur_len)?;
-  let mut dropped = 0_u32;
-
-  while dropped < max_drop && cur_len > 0 && (cur[0] & 1) == 0 {
-    let step = (max_drop - dropped).min(19);
-    saved[..cur_len].copy_from_slice(&cur[..cur_len]);
-    let (next_len, rem) = take19(&mut cur, cur_len, step);
-    if rem == 0 {
-      cur_len = next_len;
-      dropped += step;
-    } else {
-      cur[..cur_len].copy_from_slice(&saved[..cur_len]);
-      let z = trailing_zeros_u64(rem, step);
-      if z > 0 {
-        let (final_len, final_rem) = take19(&mut cur, cur_len, z);
-        debug_assert_eq!(final_rem, 0);
-        cur_len = final_len;
-        dropped += z;
-      }
-      break;
-    }
-  }
-
-  Ok((cur, cur_len, dropped))
+  (trimmed_len(&words[..used]), zeros)
 }
 
-/// Counts trailing decimal zeros of a trimmed nonzero slice up to `cap`, skipping division when
-/// odd or not divisible by 5.
-pub(crate) fn count_trailing_zeros_up_to(
-  words: &[u64],
-  cap: u32,
-) -> Result<u32, DynamicDecimalError> {
-  if words.is_empty() || cap == 0 || (words[0] & 1) != 0 || !divisible_by_5_slice(words) {
-    return Ok(0);
+/// Calls `f` with a trimmed nonzero magnitude without its trailing zeros, of which at most `most`
+/// go, and with how many went. `f` runs while working space is taken, so it asks for none itself.
+pub(crate) fn with_stripped<T>(words: &[u64], most: u32, f: impl FnOnce(&[u64], u32) -> T) -> T {
+  if most == 0 || words[0] & 1 != 0 || !divisible_by_5_slice(words) {
+    return f(words, 0);
   }
-  let mut scratch = space(words.len())?;
-  scratch.copy_from_slice(words);
-  let mut cur_len = words.len();
-  let mut dropped = 0_u32;
-
-  while dropped < cap && cur_len > 0 && (scratch[0] & 1) == 0 {
-    let step = (cap - dropped).min(19);
-    let (next_len, rem) = take19(&mut scratch, cur_len, step);
-    if rem == 0 {
-      cur_len = next_len;
-      dropped += step;
-    } else {
-      dropped += trailing_zeros_u64(rem, step);
-      break;
-    }
-  }
-  Ok(dropped)
+  with_space(words.len(), |stripped| {
+    stripped.copy_from_slice(words);
+    let (used, zeros) = strip_zeros(stripped, words.len(), most);
+    Ok(f(&stripped[..used], zeros))
+  })
+  .expect("as many words as the value has fit in memory")
 }
 
 /// Compares two nonzero trimmed magnitudes `a` (at `a_scale`) and `b` (at `b_scale`), knowing both
@@ -237,14 +198,11 @@ where
   /// Zero has `1` significant digit.
   #[must_use]
   pub fn significant_digits(&self) -> u32 {
-    let live = self.coefficient.live();
-    if live.is_empty() {
+    if self.is_zero() {
       return 1;
     }
-    let total = self.coefficient_digits();
-    let zeros = count_trailing_zeros_up_to(live, total)
-      .expect("validated growable decimal fits trailing-zero scratch");
-    total - zeros
+    let zeros = with_stripped(self.coefficient.live(), u32::MAX, |_, zeros| zeros);
+    self.coefficient_digits() - zeros
   }
 
   /// Returns `true` if the value has no nonzero fractional digits.
@@ -258,9 +216,9 @@ where
       return false;
     }
     let live = self.coefficient.live();
-    let zeros = count_trailing_zeros_up_to(live, needed)
-      .expect("validated growable decimal fits trailing-zero scratch");
-    zeros == needed
+    // With fewer twos it has fewer zeros.
+    trailing_zero_bits(live) >= u64::from(needed)
+      && with_stripped(live, needed, |_, zeros| zeros) == needed
   }
 
   /// Removes trailing factors of ten from the coefficient, decreasing the scale down to
@@ -272,14 +230,14 @@ where
     if self.is_zero() {
       return Self::zero();
     }
-    let room = room_to_min(self.scale);
-    let (words, used, dropped) = strip_growable(self.coefficient.live(), room)
-      .expect("validated growable decimal fits normalization scratch");
-    let norm_scale = (i64::from(self.scale) - i64::from(dropped)) as i32;
-    Self::from_valid_parts(
-      Growable::from_parts_raw(self.coefficient.is_negative(), used, words),
-      norm_scale,
-    )
+    let Growable {
+      negative,
+      used,
+      mut words,
+    } = self.coefficient.clone();
+    let (used, zeros) = strip_zeros(&mut words, used, room_to_min(self.scale));
+    let scale = (i64::from(self.scale) - i64::from(zeros)) as i32;
+    Self::from_valid_parts(Growable::from_parts_raw(negative, used, words), scale)
   }
 
   /// Compares two growable dynamic decimals by exact numeric value.
@@ -391,16 +349,10 @@ where
       hash_zero(state);
       return;
     }
-    let neg = self.coefficient.is_negative();
-    let room = room_to_min(self.scale);
-    if room == 0 || (live[0] & 1) != 0 || !divisible_by_5_slice(live) {
-      hash_nonzero_words(neg, self.scale, live, state);
-      return;
-    }
-    let (norm, used, dropped) =
-      strip_growable(live, room).expect("validated growable decimal fits hash scratch");
-    let norm_scale = (i64::from(self.scale) - i64::from(dropped)) as i32;
-    hash_nonzero_words(neg, norm_scale, &norm[..used], state);
+    with_stripped(live, room_to_min(self.scale), |words, zeros| {
+      let scale = (i64::from(self.scale) - i64::from(zeros)) as i32;
+      hash_nonzero_words(self.is_negative(), scale, words, state);
+    });
   }
 }
 
