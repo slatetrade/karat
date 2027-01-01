@@ -1,4 +1,4 @@
-//! Integration tests for [`Growing`] coefficient storage and [`DynamicDecimal<D, Growing>`]
+//! Integration tests for [`Growable`] coefficient storage and [`DynamicDecimal<D, Growable>`]
 //! constructors, parts, word bridge, cloning, and zeroize behavior.
 #![cfg(any(feature = "std", feature = "alloc"))]
 
@@ -8,7 +8,7 @@ use std::{
 };
 
 use karat::{
-  DynamicDecimal, DynamicDecimalError, Growing,
+  DynamicDecimal, DynamicDecimalError, Growable,
   typenum::{U1, U20, U309, U4096, U1048576},
 };
 use num_bigint::BigUint;
@@ -25,10 +25,10 @@ fn biguint_to_le_words(n: &BigUint) -> Vec<u64> {
 
 #[test]
 fn budgets_defaults_parts_and_sign_predicates() {
-  type G1 = DynamicDecimal<U1, Growing>;
-  type G309 = DynamicDecimal<U309, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
-  type GMax = DynamicDecimal<U1048576, Growing>;
+  type G1 = DynamicDecimal<U1, Growable>;
+  type G309 = DynamicDecimal<U309, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
+  type GMax = DynamicDecimal<U1048576, Growable>;
 
   assert_eq!(G1::DIGITS, 1);
   const { assert!(G1::SIGNED) };
@@ -78,10 +78,10 @@ fn budgets_defaults_parts_and_sign_predicates() {
 
 #[test]
 fn decimal_cap_boundaries_m_minus_one_and_m_plus_one() {
-  type G1 = DynamicDecimal<U1, Growing>;
-  type G20 = DynamicDecimal<U20, Growing>;
-  type G309 = DynamicDecimal<U309, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G1 = DynamicDecimal<U1, Growable>;
+  type G20 = DynamicDecimal<U20, Growable>;
+  type G309 = DynamicDecimal<U309, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // D = 1: M = 9 fits, 10 fails.
   assert!(G1::from_le_words(&[9], false, 0).is_ok());
@@ -140,7 +140,7 @@ fn decimal_cap_boundaries_m_minus_one_and_m_plus_one() {
     Some(DynamicDecimalError::OutOfRange)
   );
 
-  // Owned Growing from a larger budget is validated by from_parts when moving to a smaller D.
+  // Owned Growable from a larger budget is validated by from_parts when moving to a smaller D.
   let (big_coeff, _) = v309.into_parts();
   assert_eq!(
     G20::from_parts(big_coeff, 0).err(),
@@ -154,7 +154,7 @@ fn decimal_cap_boundaries_m_minus_one_and_m_plus_one() {
 
 #[test]
 fn clone_independence_reserve_retention_and_eq_hash() {
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   let large = G4096::from_le_words(&[1, 2, 3, 4], true, 5).unwrap();
   let small = G4096::from_le_words(&[99], false, 2).unwrap();
@@ -188,10 +188,10 @@ fn clone_independence_reserve_retention_and_eq_hash() {
 
 #[cfg(feature = "zeroize")]
 #[test]
-fn zeroize_wipes_growing_and_decimal() {
+fn zeroize_wipes_growable_and_decimal() {
   use ::zeroize::Zeroize;
 
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   let mut dec = G4096::from_le_words(&[0x1111, 0x2222, 0x3333], true, -9).unwrap();
   dec.zeroize();

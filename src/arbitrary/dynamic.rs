@@ -1,12 +1,12 @@
-//! `arbitrary` support for [`DynamicDecimal`], `GrowingDecimal`, and [`Scaled`].
+//! `arbitrary` support for [`DynamicDecimal`], `GrowableDecimal`, and [`Scaled`].
 
 use ::arbitrary::{Arbitrary, MaxRecursionReached, Result, Unstructured};
 
 use super::{Bytes, choice_bytes};
 use crate::{
   DynamicDecimal, Scaled,
-  decimal::is_growing,
-  sample::dynamic::{self, GROWING_LARGE_CAP, GROWING_SMALL_CAP},
+  decimal::is_growable,
+  sample::dynamic::{self, GROWABLE_LARGE_CAP, GROWABLE_SMALL_CAP},
   traits::{FixedDecimal, VariableScale},
 };
 
@@ -19,7 +19,7 @@ where
   /// trailing zeros (1/4), paired with a scale in `0..=DIGITS` (7/8) or `-DIGITS..=2 * DIGITS`
   /// (1/8).
   ///
-  /// For `GrowingDecimal`, generated digit lengths are capped at `min(DIGITS, 100)` (7/8) or
+  /// For `GrowableDecimal`, generated digit lengths are capped at `min(DIGITS, 100)` (7/8) or
   /// `min(DIGITS, 1000)` (1/8), and scales use `min(DIGITS, 100)` as their bound. Scales near the
   /// extremes of `i32` are intentionally omitted so sums do not always overflow; construct those
   /// with [`VariableScale::from_parts`]. Empty input yields `0` at scale `0`.
@@ -32,15 +32,15 @@ where
   fn size_hint(depth: usize) -> (usize, Option<usize>) {
     let _ = depth;
     let digits = Self::DIGITS;
-    let growing = is_growing::<Self>();
-    let grow_choice = usize::from(growing && digits > GROWING_SMALL_CAP);
-    let max_cap = if growing && digits > GROWING_LARGE_CAP {
-      GROWING_LARGE_CAP
+    let growable = is_growable::<Self>();
+    let grow_choice = usize::from(growable && digits > GROWABLE_SMALL_CAP);
+    let max_cap = if growable && digits > GROWABLE_LARGE_CAP {
+      GROWABLE_LARGE_CAP
     } else {
       digits
     };
-    let scale_cap = if growing && digits > GROWING_SMALL_CAP {
-      GROWING_SMALL_CAP
+    let scale_cap = if growable && digits > GROWABLE_SMALL_CAP {
+      GROWABLE_SMALL_CAP
     } else {
       digits
     };

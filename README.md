@@ -17,7 +17,7 @@
 
 **A unified, compile-time-checked numeric and fixed-width primitive suite for Rust.**
 
-Exact fixed-point and run-time-scaled decimals (up to 308 fixed digits or 1,048,576 growing digits),
+Exact fixed-point and run-time-scaled decimals (up to 308 fixed digits or 1,048,576 growable digits),
 arbitrary-width integers and non-zero types, selectable inline or off-stack storage, and an
 expanding family of fixed-width bit, byte, hash, floating-point, and atomic primitives — built on a
 zero-allocation `no_std` core for financial engines, cryptography, protocol codecs, and embedded
@@ -57,7 +57,7 @@ and runtime width mismatches are unacceptable.
 |---|---|---|
 | `Decimal<Integral, Fraction, Repr>` | Exact fixed-point decimals up to 307 digits (308 with explicit `u1024`), signed or unsigned storage, `const` parsing & `dec!` literals | Available |
 | `Scaled<D>` | Presentation-scale wrapper over `Decimal` preserving input trailing fraction digits while comparing and hashing by value | Available |
-| `DynamicDecimal<Digits, Repr>`, `GrowingDecimal<D>` | Run-time-scaled decimals (`c * 10^(-s)` for `i32` `s`) with compile-time digit capacity: inline/heap storage up to 307 digits (308 with explicit `u1024`), `aliases::{D18, D28, D38, D76, D100, D307}`, and guarded heap-backed `Growing` storage up to 1,048,576 digits (`GrowingDecimal<D = U4096>`) | Available |
+| `DynamicDecimal<Digits, Repr>`, `GrowableDecimal<D>` | Run-time-scaled decimals (`c * 10^(-s)` for `i32` `s`) with compile-time digit capacity: inline/heap storage up to 307 digits (308 with explicit `u1024`), `aliases::{D18, D28, D38, D76, D100, D307}`, and guarded heap-backed `Growable` storage up to 1,048,576 digits (`GrowableDecimal<D = U4096>`) | Available |
 | `Uint<Bits, Repr>` / `Int<Bits, Repr>` | Arbitrary-width unsigned and two's-complement integers (0–65536 bits default storage, unlimited explicit storage), aliases `u0`–`u1024`, `i0`–`i1024`, `u2048`, `u4096`, `i2048`, `i4096`, `Limbs` | Available |
 | `NonZeroUint<Bits, Repr>` / `NonZeroInt<Bits, Repr>` | Non-zero arbitrary-width integers with `Option` niche optimization on native and heap storages, panic-free `Uint / NonZeroUint` division, aliases `NonZeroU1`–`NonZeroU1024`, `NonZeroI1`–`NonZeroI1024`, `NonZeroU2048`, `NonZeroU4096`, `NonZeroI2048`, `NonZeroI4096`, `NonZeroOf` | Available |
 | `db::OrderedBytes<T>`, `db::CanonicalText<T>`, `db::Coefficient<T>` | One form of a decimal or an integer for a column, a key or a file: bytes of a fixed length that sort as the values do, the one canonical text, or the coefficient of a decimal as an integer | Available |
@@ -208,13 +208,13 @@ Choose the decimal family by where the scale lives:
   depends only on value and drops trailing zeros.
 - **`Scaled<D>`:** computes at a fixed `Decimal` unit while carrying a `u16` minimum display scale
   so parsed trailing zeros round-trip verbatim.
-- **`DynamicDecimal<Digits, Repr>` / `GrowingDecimal<D>`:** fixes the coefficient digit capacity at
+- **`DynamicDecimal<Digits, Repr>` / `GrowableDecimal<D>`:** fixes the coefficient digit capacity at
   compile time and carries a signed `i32` scale with each value at run time; arithmetic keeps its
   promised scale or fails rather than silently rounding or stripping zeros.
 
 ```rust
 use karat::{
-  Decimal, GrowingDecimal, Scaled,
+  Decimal, GrowableDecimal, Scaled,
   aliases::D18,
   typenum::{U2, U4, U10},
 };
@@ -234,8 +234,8 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
   assert_eq!(dynamic.into_parts(), (150, 2));
   assert_eq!(dynamic.div_exact(&D18::parse("2")?)?.to_string(), "0.75");
 
-  // `GrowingDecimal` grows its guarded heap buffer on demand up to `1_048_576` digits.
-  let wide = <GrowingDecimal>::parse("1.25")?.try_pow(20)?;
+  // `GrowableDecimal` grows its guarded heap buffer on demand up to `1_048_576` digits.
+  let wide = <GrowableDecimal>::parse("1.25")?.try_pow(20)?;
   assert_eq!(wide.scale(), 40);
 
   Ok(())
@@ -298,14 +298,14 @@ hashing strictly by numeric value. It implements the full decimal trait hierarch
 `max(lhs.scale, rhs.scale)`, exact products sum scales (saturating at `65535`), and rounded targets
 take the target's `FRACTION`.
 
-### `DynamicDecimal` & `GrowingDecimal`
+### `DynamicDecimal` & `GrowableDecimal`
 
 `DynamicDecimal<Digits, Repr>` stores `coefficient * 10^(-scale)` with a compile-time digit cap
 `Digits` and a run-time signed `i32` scale. Fixed storages cover native integers (`i8`–`i128`,
 `u8`–`u128`), limb arrays (`[u32; N]`, `[u64; N]` up to 307 signed or 308 explicit unsigned
 digits), and heap limb arrays (`Box`, `Rc`, `Arc`, `triomphe::Arc`), with short aliases `D18`,
-`D28`, `D38`, `D76`, `D100`, and `D307` in `karat::aliases`. With `std` or `alloc`, `Growing`
-(`GrowingDecimal<D = U4096>`) allocates a guarded heap buffer on demand up to `1,048,576` digits
+`D28`, `D38`, `D76`, `D100`, and `D307` in `karat::aliases`. With `std` or `alloc`, `Growable`
+(`GrowableDecimal<D = U4096>`) allocates a guarded heap buffer on demand up to `1,048,576` digits
 (zero allocates nothing). Generic code uses `traits::VariableScale` and
 `traits::ConstVariableScale`; exact `+`, `-`, `*`, `%`, unary `-`, `Sum`, and compound assignments
 panic on failure without mutating any operand, while division (`div_exact`, `div_exact_at`,
@@ -321,7 +321,7 @@ Generic code reaches decimals through the traits of the module `karat::traits`.
 | General (`Clone`, no `Copy`) | `FixedDecimal`, `SignedFixedDecimal`, `UnsignedFixedDecimal`, `DecimalOne`, `DecimalAssign` | All storages (inline and heap); provides `zero()`, `min_value()`, `max_value()`, `one()`, arithmetic, and `to_inline`/`from_inline` |
 | Const (`Copy` + constants) | `ConstFixedDecimal`, `ConstDecimalOne` | Inline storages only; exposes `ZERO`, `MIN`, `MAX`, `ONE` for generic `const fn` code |
 | Cross-type & float | `WideningMul`, `WidenTo`, `ConvertTo`, `DivRound`, `DecimalFloat` | One impl per valid pair; avoids repeating type-level layout bounds |
-| Run-time scale | `VariableScale`, `ConstVariableScale`, `DecimalInteger` | All `DynamicDecimal` storages (inline, fixed heap, and `Growing`) |
+| Run-time scale | `VariableScale`, `ConstVariableScale`, `DecimalInteger` | All `DynamicDecimal` storages (inline, fixed heap, and `Growable`) |
 
 ---
 
@@ -438,7 +438,7 @@ them, are type aliases at the root.
 | `Box<[L; N]>` | No (trait layer) | Pointer-sized (`usize`) | In place for integer, `FixedBytes` and `FixedHash` compound assignments and owned boxes; decimal operators reuse an owned box | `std` or `alloc` |
 | `Rc<[L; N]>` / `Arc<[L; N]>` | No (trait layer) | Pointer-sized (`Arc` is `Send + Sync`) | Read-only (allocates result) | `std` or `alloc` |
 | `triomphe::Arc<[L; N]>` | No (trait layer) | Pointer-sized, no weak count (`Send + Sync`) | Read-only (allocates result) | `triomphe` (+ atomic ptrs) |
-| `Growing` (`GrowingDecimal<D>`) | No (trait layer) | Guarded heap buffer (`0` allocates nothing; up to 1,048,576 digits) | Owned operators and compound assignments reuse reserve in place | `std` or `alloc` |
+| `Growable` (`GrowableDecimal<D>`) | No (trait layer) | Guarded heap buffer (`0` allocates nothing; up to 1,048,576 digits) | Owned operators and compound assignments reuse reserve in place | `std` or `alloc` |
 
 Heap storages keep stored values off the stack. A refused operation builds no result: where a
 sum, product, or power is known not to fit before calculation, nothing is allocated at all, while
@@ -514,11 +514,11 @@ ScaledStrategy, ScaledValueTree, DynamicDecimalStrategy, DynamicDecimalValueTree
 RoundedValueTree, UintStrategy, UintValueTree, IntStrategy, IntValueTree, FixedBitsStrategy,
 FixedBitsValueTree, FixedBytesStrategy, FixedBytesValueTree, FixedHashStrategy,
 FixedHashValueTree, FloatStrategy, FloatValueTree}`), and `quickcheck` features share generators
-across `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowingDecimal`), `Rounded`,
+across `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowableDecimal`), `Rounded`,
 `RoundingMode`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`,
 `FixedHash`, `Wrapping<T>`, `Saturating<T>`, and `Float`. Decimals use a magnitude-balanced
 generator (1/8 edge values including rounding ties `5 * 10^k` and `15 * 10^k`, uniform digit-length
-sampling, and decimal-truncation shrinking; `GrowingDecimal` caps drawn digits at 100, or 1000 one
+sampling, and decimal-truncation shrinking; `GrowableDecimal` caps drawn digits at 100, or 1000 one
 time in eight, and `DynamicDecimal` draws bounded scales rather than `i32` extremes). Integers draw
 1/8 edge values (`0`, `1`, `MAX`, `MIN`, `-1`, `2^k`, `2^k ± 1` with limb-border exponents), 1/8
 word-patterned values above 64 bits, and uniform bit-length values otherwise, shrinking by
@@ -539,9 +539,9 @@ toward zero, few significant bits, and one.
 | `serde` | No | `Serialize` and `Deserialize` via `serde_core` plus `karat::serde` helpers; turns on no tier or dependency features |
 | `triomphe` | No | Enables `triomphe::Arc<[L; N]>` read-only heap storage on targets with atomic pointers (no-op elsewhere) |
 | `portable-atomic` | No | `Atomic` of 65 to 128 bits, and of the widths that core lacks on a target, through `portable-atomic` |
-| `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowingDecimal`), `Rounded`, `Float`, `RoundingMode`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`, `FixedHash`, `Wrapping<T>` and `Saturating<T>` (requires a `std` target) |
-| `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies for `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowingDecimal`), `Rounded`, `Float`, `RoundingMode`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`, `FixedHash`, `Wrapping<T>` and `Saturating<T>` (uses `proptest/std`) |
-| `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowingDecimal`), `Rounded`, `Float`, `RoundingMode`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`, `FixedHash`, `Wrapping<T>` and `Saturating<T>` |
+| `arbitrary` | No | `arbitrary::Arbitrary` for `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowableDecimal`), `Rounded`, `Float`, `RoundingMode`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`, `FixedHash`, `Wrapping<T>` and `Saturating<T>` (requires a `std` target) |
+| `proptest` | No | `proptest::arbitrary::Arbitrary` and `karat::proptest` strategies for `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowableDecimal`), `Rounded`, `Float`, `RoundingMode`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`, `FixedHash`, `Wrapping<T>` and `Saturating<T>` (uses `proptest/std`) |
+| `quickcheck` | No | `quickcheck::Arbitrary` for `Decimal`, `Scaled`, `DynamicDecimal` (including `GrowableDecimal`), `Rounded`, `Float`, `RoundingMode`, `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`, `FixedHash`, `Wrapping<T>` and `Saturating<T>` |
 | `maths` | No | Roots, powers, exponentials, logarithms and trigonometric functions of `Decimal`, `Scaled` and `Rounded`, and of `Float`, `f32` and `f64` these with their inverses and the hyperbolic functions, each rounded once from the exact result, in `no_std` without a dependency |
 | `num-traits` | No | The traits of `num-traits` 0.2 for the integers, their `Wrapping` and `Saturating` wrappers, the decimals (including `DynamicDecimal` exact ops and `One`), and the floats; turns on no tier |
 | `rand` | No | Uniform sampling with `rand` 0.10: over every value of an integer or a decimal and over ranges of them, without a bias, and of floats from 0 to 1 and over ranges; turns on no tier |
@@ -568,7 +568,7 @@ toward zero, few significant bits, and one.
 | `diesel-mysql` | No | `diesel`, and MySQL through it: decimals of at most 65 digits as `Numeric`, every integer type of the server, bytes, hashes, and the forms of `karat::db` (requires a `std` target) |
 | `diesel-mariadb` | No | The same for MariaDB, which has a backend of its own in `diesel` |
 | `diesel-sqlite` | No | `diesel`, and SQLite through it: integers to 64 bits, bytes, hashes, and decimals in the three forms of `karat::db`; links the library of SQLite (requires a `std` target) |
-| `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline, `Box`, and `Growing` storages (and `karat::db` wrappers), except non-zero integers, `MontyParams`, and `RoundingMode`, plus zeroing of internal heap working space before freeing |
+| `zeroize` | No | `Zeroize` of `zeroize` 1 for mutable inline, `Box`, and `Growable` storages (and `karat::db` wrappers), except non-zero integers, `MontyParams`, and `RoundingMode`, plus zeroing of internal heap working space before freeing |
 | `bytemuck` | No | The traits of `bytemuck` 1 for the inline storages: slices of values as slices of bytes and back, without a copy; turns on no tier |
 | `zerocopy` | No | `IntoBytes`, `Immutable`, `KnownLayout` and `Unaligned` of `zerocopy` 0.8 for inline storages (`Immutable` and `KnownLayout` only for `DynamicDecimal` and `Scaled`, which may have padding); turns on no tier |
 | `alloy-primitives` | No | Lossless `From` conversions both ways between `Uint`, `Int`, `FixedBits`, `FixedBytes`, `FixedHash` and the `alloy-primitives` 1 types of the same width, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |

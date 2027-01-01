@@ -19,13 +19,13 @@ pub(super) mod sealed {
   /// Seals [`VariableScale`](super::VariableScale) and
   /// [`ConstVariableScale`](super::ConstVariableScale) to validated dynamic decimal rows.
   pub trait Sealed: DynamicExp {
-    /// `true` for the dynamically growing storage `Growing`.
+    /// `true` for the dynamically growable storage `Growable`.
     #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
-    const IS_GROWING: bool = false;
+    const IS_GROWABLE: bool = false;
   }
 
   /// Marks validated fixed-width [`DynamicDecimal`](crate::DynamicDecimal) rows (inline and heap,
-  /// up to 308 digits), keeping dynamically growing storages out of fixed-buffer codecs.
+  /// up to 308 digits), keeping dynamically growable storages out of fixed-buffer codecs.
   #[cfg(feature = "postgres-types")]
   pub trait FixedRow: Sealed {}
 }

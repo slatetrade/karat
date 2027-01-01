@@ -3,7 +3,7 @@
 //! Input syntax matches [`Decimal::parse`](crate::Decimal::parse) verbatim through
 //! `crate::decimal::parse::scan`, while scale calculation and digit counting preserve trailing
 //! zeros and keep `scan_pair` independent of coefficient storage for reuse across fixed and
-//! growing representations.
+//! growable representations.
 
 use core::str::FromStr;
 #[cfg(all(any(feature = "std", feature = "alloc"), target_has_atomic = "ptr"))]

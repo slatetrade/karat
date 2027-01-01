@@ -1,4 +1,4 @@
-//! Integration tests for [`GrowingDecimal`], exact arithmetic operators across every ownership
+//! Integration tests for [`GrowableDecimal`], exact arithmetic operators across every ownership
 //! combination, assignment panic safety, generic [`VariableScale`] interoperability, and optional
 //! `serde`, `num-traits`, `rust-decimal`, and `bigdecimal` integrations.
 #![cfg(any(feature = "std", feature = "alloc"))]
@@ -10,7 +10,7 @@ use core::{
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use karat::{
-  DynamicDecimal, Growing, GrowingDecimal, Int, RoundingMode,
+  DynamicDecimal, Growable, GrowableDecimal, Int, RoundingMode,
   aliases::{D18, D76},
   traits::VariableScale,
   typenum::{U1, U76, U256, U309, U4096},
@@ -40,38 +40,38 @@ where
 }
 
 #[test]
-fn growing_decimal_default_alias_and_generic_parity_without_copy() {
+fn growable_decimal_default_alias_and_generic_parity_without_copy() {
   type BoxD76 = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
 
   // Default budget is U4096.
-  assert_eq!(<GrowingDecimal>::DIGITS, 4096);
-  const { assert!(<GrowingDecimal>::SIGNED) };
-  let z: GrowingDecimal = <GrowingDecimal>::zero();
-  let o: GrowingDecimal = <GrowingDecimal>::one();
+  assert_eq!(<GrowableDecimal>::DIGITS, 4096);
+  const { assert!(<GrowableDecimal>::SIGNED) };
+  let z: GrowableDecimal = <GrowableDecimal>::zero();
+  let o: GrowableDecimal = <GrowableDecimal>::one();
   assert_eq!(z.scale(), 0);
   assert_eq!(o.to_string(), "1");
-  let _: DynamicDecimal<U4096, Growing> = o;
+  let _: DynamicDecimal<U4096, Growable> = o;
 
-  // Generic VariableScale code runs identically across inline, boxed, and growing storages.
+  // Generic VariableScale code runs identically across inline, boxed, and growable storages.
   let r_d18 = generic_workflow::<D18>("12.345", "1.50", "0.05", 4);
   let r_d76 = generic_workflow::<D76>("12.345", "1.50", "0.05", 4);
   let r_box = generic_workflow::<BoxD76>("12.345", "1.50", "0.05", 4);
-  let r_grow = generic_workflow::<GrowingDecimal>("12.345", "1.50", "0.05", 4);
+  let r_grow = generic_workflow::<GrowableDecimal>("12.345", "1.50", "0.05", 4);
   assert_eq!(r_grow, r_d18);
   assert_eq!(r_grow, r_d76);
   assert_eq!(r_grow, r_box);
 
-  // Generic VariableScale trait calls on GrowingDecimal.
-  let a = <GrowingDecimal as VariableScale>::parse("100.250").unwrap();
-  let b = <GrowingDecimal as VariableScale>::parse("4").unwrap();
+  // Generic VariableScale trait calls on GrowableDecimal.
+  let a = <GrowableDecimal as VariableScale>::parse("100.250").unwrap();
+  let b = <GrowableDecimal as VariableScale>::parse("4").unwrap();
   assert_eq!(
-    <GrowingDecimal as VariableScale>::div_exact(&a, &b)
+    <GrowableDecimal as VariableScale>::div_exact(&a, &b)
       .unwrap()
       .to_string(),
     "25.0625"
   );
   assert_eq!(
-    <GrowingDecimal as VariableScale>::div_significant(
+    <GrowableDecimal as VariableScale>::div_significant(
       &a,
       &b,
       NonZeroU32::new(5).unwrap(),
@@ -85,14 +85,14 @@ fn growing_decimal_default_alias_and_generic_parity_without_copy() {
 
 #[test]
 fn all_ownership_pairs_operand_order_sum_and_assignment_panic_safety() {
-  type G1 = GrowingDecimal<U1>;
-  type G309 = GrowingDecimal<U309>;
+  type G1 = GrowableDecimal<U1>;
+  type G309 = GrowableDecimal<U309>;
 
   // Build rhs with larger guarded reserve than lhs to verify &lhs - rhs and &lhs % rhs keep exact
   // operand order when reusing rhs's storage.
-  let a = <GrowingDecimal>::parse("10.5").unwrap();
-  let mut b_big_reserve = <GrowingDecimal>::from_le_words(&[1, 2, 3, 4, 5, 6], false, 1).unwrap();
-  b_big_reserve.clone_from(&<GrowingDecimal>::parse("3.2").unwrap());
+  let a = <GrowableDecimal>::parse("10.5").unwrap();
+  let mut b_big_reserve = <GrowableDecimal>::from_le_words(&[1, 2, 3, 4, 5, 6], false, 1).unwrap();
+  b_big_reserve.clone_from(&<GrowableDecimal>::parse("3.2").unwrap());
   assert_eq!(b_big_reserve.to_string(), "3.2");
 
   // All 4 ownership forms for +, -, *, %.
@@ -121,27 +121,27 @@ fn all_ownership_pairs_operand_order_sum_and_assignment_panic_safety() {
   // Unary Neg (owned & borrowed).
   assert_eq!((-a.clone()).to_string(), "-10.5");
   assert_eq!((-&a).to_string(), "-10.5");
-  let z = <GrowingDecimal>::parse("0.00").unwrap();
+  let z = <GrowableDecimal>::parse("0.00").unwrap();
   assert_eq!((-z.clone()).to_string(), "0.00");
   assert!(!(-z).is_negative());
 
   // Compound assignments (both owned and borrowed RHS).
-  let mut acc = <GrowingDecimal>::parse("1.50").unwrap();
-  acc += <GrowingDecimal>::parse("2.25").unwrap();
+  let mut acc = <GrowableDecimal>::parse("1.50").unwrap();
+  acc += <GrowableDecimal>::parse("2.25").unwrap();
   assert_eq!(acc.to_string(), "3.75");
-  acc += &<GrowingDecimal>::parse("0.250").unwrap();
+  acc += &<GrowableDecimal>::parse("0.250").unwrap();
   assert_eq!(acc.to_string(), "4.000");
-  acc -= <GrowingDecimal>::parse("1.5").unwrap();
+  acc -= <GrowableDecimal>::parse("1.5").unwrap();
   assert_eq!(acc.to_string(), "2.500");
-  acc -= &<GrowingDecimal>::parse("0.500").unwrap();
+  acc -= &<GrowableDecimal>::parse("0.500").unwrap();
   assert_eq!(acc.to_string(), "2.000");
-  acc *= <GrowingDecimal>::parse("3").unwrap();
+  acc *= <GrowableDecimal>::parse("3").unwrap();
   assert_eq!(acc.to_string(), "6.000");
-  acc *= &<GrowingDecimal>::parse("-0.5").unwrap();
+  acc *= &<GrowableDecimal>::parse("-0.5").unwrap();
   assert_eq!(acc.to_string(), "-3.0000");
-  acc %= <GrowingDecimal>::parse("2.0").unwrap();
+  acc %= <GrowableDecimal>::parse("2.0").unwrap();
   assert_eq!(acc.to_string(), "-1.0000");
-  acc %= &<GrowingDecimal>::parse("0.4").unwrap();
+  acc %= &<GrowableDecimal>::parse("0.4").unwrap();
   assert_eq!(acc.to_string(), "-0.2000");
 
   // Assignment panic safety: target stays completely unchanged on overflow or zero remainder.
@@ -167,18 +167,18 @@ fn all_ownership_pairs_operand_order_sum_and_assignment_panic_safety() {
   assert_eq!(wide_sub, wide_a);
 
   // Sum (owned and borrowed): empty -> 0 @ 0, left-to-right fold, panic on first bad prefix.
-  let empty_owned: GrowingDecimal = core::iter::empty::<GrowingDecimal>().sum();
-  let empty_ref: GrowingDecimal = core::iter::empty::<&GrowingDecimal>().sum();
+  let empty_owned: GrowableDecimal = core::iter::empty::<GrowableDecimal>().sum();
+  let empty_ref: GrowableDecimal = core::iter::empty::<&GrowableDecimal>().sum();
   assert!(empty_owned.is_zero() && empty_owned.scale() == 0);
   assert!(empty_ref.is_zero() && empty_ref.scale() == 0);
 
   let items = [
-    <GrowingDecimal>::parse("1.2").unwrap(),
-    <GrowingDecimal>::parse("3.45").unwrap(),
-    <GrowingDecimal>::parse("-0.650").unwrap(),
+    <GrowableDecimal>::parse("1.2").unwrap(),
+    <GrowableDecimal>::parse("3.45").unwrap(),
+    <GrowableDecimal>::parse("-0.650").unwrap(),
   ];
-  let sum_ref: GrowingDecimal = items.iter().sum();
-  let sum_owned: GrowingDecimal = items.into_iter().sum();
+  let sum_ref: GrowableDecimal = items.iter().sum();
+  let sum_owned: GrowableDecimal = items.into_iter().sum();
   assert_eq!(sum_ref.to_string(), "4.000");
   assert_eq!(sum_owned.as_parts(), sum_ref.as_parts());
 
@@ -190,74 +190,74 @@ fn all_ownership_pairs_operand_order_sum_and_assignment_panic_safety() {
   ];
   assert!(catch_unwind(AssertUnwindSafe(|| bad_prefix.iter().sum::<G1>())).is_err());
 
-  // Generic AddAssign works cleanly on GrowingDecimal.
+  // Generic AddAssign works cleanly on GrowableDecimal.
   fn add_twice<T: AddAssign + Clone>(dst: &mut T, x: &T) {
     *dst += x.clone();
     *dst += x.clone();
   }
-  let mut g = <GrowingDecimal>::parse("1.0").unwrap();
-  add_twice(&mut g, &<GrowingDecimal>::parse("0.25").unwrap());
+  let mut g = <GrowableDecimal>::parse("1.0").unwrap();
+  add_twice(&mut g, &<GrowableDecimal>::parse("0.25").unwrap());
   assert_eq!(g.to_string(), "1.50");
 }
 
 #[cfg(feature = "serde")]
 #[test]
-fn serde_json_and_postcard_round_trip_for_growing_decimal() {
+fn serde_json_and_postcard_round_trip_for_growable_decimal() {
   let wide_text = format!("-{}.{}", "1234567890".repeat(40), "9876543210".repeat(40));
-  let val = <GrowingDecimal>::parse(&wide_text).unwrap();
+  let val = <GrowableDecimal>::parse(&wide_text).unwrap();
   let json = serde_json::to_string(&val).unwrap();
   assert_eq!(json, format!("\"{wide_text}\""));
-  let back_json: GrowingDecimal = serde_json::from_str(&json).unwrap();
+  let back_json: GrowableDecimal = serde_json::from_str(&json).unwrap();
   assert_eq!(back_json.as_parts(), val.as_parts());
 
   // Non-string JSON rejected.
-  assert!(serde_json::from_str::<GrowingDecimal>("12.34").is_err());
-  assert!(serde_json::from_str::<GrowingDecimal>("\"NaN\"").is_err());
+  assert!(serde_json::from_str::<GrowableDecimal>("12.34").is_err());
+  assert!(serde_json::from_str::<GrowableDecimal>("\"NaN\"").is_err());
 
   // Binary format (postcard) also encodes as exact Display string.
   let encoded = postcard::to_stdvec(&val).unwrap();
-  let back_pc: GrowingDecimal = postcard::from_bytes(&encoded).unwrap();
+  let back_pc: GrowableDecimal = postcard::from_bytes(&encoded).unwrap();
   assert_eq!(back_pc.as_parts(), val.as_parts());
 }
 
 #[cfg(feature = "num-traits")]
 #[test]
-fn num_traits_generic_checks_on_growing_decimal() {
+fn num_traits_generic_checks_on_growable_decimal() {
   use ::num_traits::{CheckedAdd, CheckedMul, CheckedNeg, CheckedRem, CheckedSub, One};
 
-  let one = <GrowingDecimal as One>::one();
-  let two = <GrowingDecimal>::parse("2.50").unwrap();
-  let zero = <GrowingDecimal>::zero();
+  let one = <GrowableDecimal as One>::one();
+  let two = <GrowableDecimal>::parse("2.50").unwrap();
+  let zero = <GrowableDecimal>::zero();
   assert_eq!(
-    <GrowingDecimal as CheckedAdd>::checked_add(&one, &two)
+    <GrowableDecimal as CheckedAdd>::checked_add(&one, &two)
       .unwrap()
       .to_string(),
     "3.50"
   );
   assert_eq!(
-    <GrowingDecimal as CheckedSub>::checked_sub(&one, &two)
+    <GrowableDecimal as CheckedSub>::checked_sub(&one, &two)
       .unwrap()
       .to_string(),
     "-1.50"
   );
   assert_eq!(
-    <GrowingDecimal as CheckedMul>::checked_mul(&one, &two)
+    <GrowableDecimal as CheckedMul>::checked_mul(&one, &two)
       .unwrap()
       .to_string(),
     "2.50"
   );
   assert_eq!(
-    <GrowingDecimal as CheckedRem>::checked_rem(&two, &one)
+    <GrowableDecimal as CheckedRem>::checked_rem(&two, &one)
       .unwrap()
       .to_string(),
     "0.50"
   );
   assert_eq!(
-    <GrowingDecimal as CheckedRem>::checked_rem(&two, &zero),
+    <GrowableDecimal as CheckedRem>::checked_rem(&two, &zero),
     None
   );
   assert_eq!(
-    <GrowingDecimal as CheckedNeg>::checked_neg(&two)
+    <GrowableDecimal as CheckedNeg>::checked_neg(&two)
       .unwrap()
       .to_string(),
     "-2.50"
@@ -266,11 +266,11 @@ fn num_traits_generic_checks_on_growing_decimal() {
 
 #[cfg(feature = "rust-decimal")]
 #[test]
-fn rust_decimal_round_trip_with_growing_decimal() {
+fn rust_decimal_round_trip_with_growable_decimal() {
   use ::rust_decimal::Decimal as Rd;
 
   let rd = Rd::new(-12_345_678_900, 4);
-  let g = <GrowingDecimal>::try_from(&rd).unwrap();
+  let g = <GrowableDecimal>::try_from(&rd).unwrap();
   assert_eq!(g.scale(), 4);
   assert_eq!(g.to_string(), "-1234567.8900");
   let back = Rd::try_from(&g).unwrap();
@@ -279,7 +279,7 @@ fn rust_decimal_round_trip_with_growing_decimal() {
 
 #[cfg(feature = "bigdecimal")]
 #[test]
-fn bigdecimal_4096_digit_signed_round_trip_with_growing_decimal() {
+fn bigdecimal_4096_digit_signed_round_trip_with_growable_decimal() {
   use ::bigdecimal::{BigDecimal as Bd, num_bigint::BigInt as BdInt};
 
   // Positive and negative 4096-digit signed pairs round-trip through BigDecimal without text or
@@ -289,7 +289,7 @@ fn bigdecimal_4096_digit_signed_round_trip_with_growing_decimal() {
   for (sign_str, scale) in [("", 1234_i64), ("-", -777_i64), ("", 0_i64)] {
     let int_val: BdInt = format!("{sign_str}{mag_digits}").parse().unwrap();
     let bd = Bd::new(int_val, scale);
-    let g = <GrowingDecimal>::try_from(&bd).unwrap();
+    let g = <GrowableDecimal>::try_from(&bd).unwrap();
     assert_eq!(g.scale(), scale as i32);
     assert_eq!(g.coefficient_digits(), 4096);
     assert_eq!(g.is_negative(), sign_str == "-");
@@ -301,7 +301,7 @@ fn bigdecimal_4096_digit_signed_round_trip_with_growing_decimal() {
   let over_int: BdInt = "9".repeat(4097).parse().unwrap();
   let over_bd = Bd::new(over_int, 0);
   assert_eq!(
-    <GrowingDecimal>::try_from(&over_bd),
+    <GrowableDecimal>::try_from(&over_bd),
     Err(karat::DynamicDecimalError::OutOfRange)
   );
 }

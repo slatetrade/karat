@@ -1,11 +1,11 @@
 //! Integration tests for exact alignment, addition, subtraction, negation, summation, rescaling,
-//! and explicit rounding on [`DynamicDecimal<D, Growing>`].
+//! and explicit rounding on [`DynamicDecimal<D, Growable>`].
 #![cfg(any(feature = "std", feature = "alloc"))]
 
 use core::num::NonZeroU32;
 
 use karat::{
-  DynamicDecimal, DynamicDecimalError, Growing, RoundingMode,
+  DynamicDecimal, DynamicDecimalError, Growable, RoundingMode,
   aliases::{D18, D76},
   typenum::{U1, U2, U18, U76, U309, U4096},
 };
@@ -22,9 +22,9 @@ const ALL_MODES: [RoundingMode; 8] = [
   RoundingMode::Up05,
 ];
 
-fn growing_to_bigint<D>(v: &DynamicDecimal<D, Growing>) -> (BigInt, i32)
+fn growable_to_bigint<D>(v: &DynamicDecimal<D, Growable>) -> (BigInt, i32)
 where
-  DynamicDecimal<D, Growing>: core::fmt::Display,
+  DynamicDecimal<D, Growable>: core::fmt::Display,
 {
   let s = v.to_string();
   let mut parts = s.split('e');
@@ -41,7 +41,7 @@ where
 
 #[test]
 fn word_boundary_carry_and_d4096_gap_cancellation() {
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // Cross a 64-bit word boundary: (2^64 - 1) + 1 = 2^64.
   let max_u64 = G4096::from_le_words(&[u64::MAX], false, 0).unwrap();
@@ -91,9 +91,9 @@ fn word_boundary_carry_and_d4096_gap_cancellation() {
 
 #[test]
 fn add_sub_neg_abs_sum_edges_and_fixed_parity() {
-  type G2 = DynamicDecimal<U2, Growing>;
-  type G18 = DynamicDecimal<U18, Growing>;
-  type G76 = DynamicDecimal<U76, Growing>;
+  type G2 = DynamicDecimal<U2, Growable>;
+  type G18 = DynamicDecimal<U18, Growable>;
+  type G76 = DynamicDecimal<U76, Growable>;
 
   // D = 2 contract: 9.9 + 0.1 fails, 1e2 - 99 succeeds, zero participates in scale.
   assert_eq!(
@@ -173,10 +173,10 @@ fn add_sub_neg_abs_sum_edges_and_fixed_parity() {
 
 #[test]
 fn rescale_rounding_ties_sticky_up05_and_significant_carry() {
-  type G1 = DynamicDecimal<U1, Growing>;
-  type G18 = DynamicDecimal<U18, Growing>;
-  type G309 = DynamicDecimal<U309, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G1 = DynamicDecimal<U1, Growable>;
+  type G18 = DynamicDecimal<U18, Growable>;
+  type G309 = DynamicDecimal<U309, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // Exact parity with fixed D18 across all 8 modes on canonical rounding ties and sticky tails.
   let values = [
@@ -318,7 +318,7 @@ fn rescale_rounding_ties_sticky_up05_and_significant_carry() {
     .unwrap();
   assert_eq!(r.to_string(), "100e1");
   assert_eq!(r.scale(), -1);
-  assert_eq!(growing_to_bigint(&r), (BigInt::from(100), -1));
+  assert_eq!(growable_to_bigint(&r), (BigInt::from(100), -1));
 
   // Scale underflow at i32::MIN when dropping digits or carrying to 10^p.
   let at_min = G4096::parse("99e2147483648").unwrap();

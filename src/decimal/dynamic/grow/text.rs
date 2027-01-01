@@ -1,4 +1,4 @@
-//! Bounded exact parsing and formatting for [`DynamicDecimal<D, Growing>`].
+//! Bounded exact parsing and formatting for [`DynamicDecimal<D, Growable>`].
 
 use core::{
   fmt::{self, Formatter},
@@ -8,7 +8,7 @@ use core::{
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
-  Growing,
+  Growable,
   words::{POW10_U64, format_mag_digits, room, space},
 };
 use crate::{
@@ -80,9 +80,9 @@ pub(crate) fn append19(
 }
 
 /// Formats `coeff` at `scale` in plain (`marker == None`) or exponent notation (`marker == Some`).
-fn write_growing(
+fn write_growable(
   f: &mut Formatter<'_>,
-  coeff: &Growing,
+  coeff: &Growable,
   scale: i32,
   marker: Option<u8>,
 ) -> fmt::Result {
@@ -111,7 +111,7 @@ fn write_growing(
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> DynamicDecimal<D, Growing>
+impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -138,18 +138,18 @@ where
     let bytes = text.as_bytes();
     let scanned = scan_pair(bytes, Self::DIGITS, true, limits)?;
     if scanned.is_zero {
-      return Ok(Self::from_valid_parts(Growing::zero(), scanned.scale));
+      return Ok(Self::from_valid_parts(Growable::zero(), scanned.scale));
     }
     let (words, used) = append19(bytes, scanned.start, scanned.end, scanned.digits)?;
     Ok(Self::from_valid_parts(
-      Growing::from_parts_raw(scanned.negative, used, words),
+      Growable::from_parts_raw(scanned.negative, used, words),
       scanned.scale,
     ))
   }
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> FromStr for DynamicDecimal<D, Growing>
+impl<D> FromStr for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -162,22 +162,22 @@ where
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> fmt::Display for DynamicDecimal<D, Growing>
+impl<D> fmt::Display for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
   #[inline]
   fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-    write_growing(f, &self.coefficient, self.scale, None)
+    write_growable(f, &self.coefficient, self.scale, None)
   }
 }
 
-impl<D> sealed::DynamicExp for DynamicDecimal<D, Growing>
+impl<D> sealed::DynamicExp for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
   #[inline]
   fn fmt_exp(&self, f: &mut Formatter<'_>, marker: u8) -> fmt::Result {
-    write_growing(f, &self.coefficient, self.scale, Some(marker))
+    write_growable(f, &self.coefficient, self.scale, Some(marker))
   }
 }

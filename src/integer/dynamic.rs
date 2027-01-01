@@ -407,9 +407,9 @@ mod sealed {
       token: Token,
     ) -> Result<(bool, [u64; 16], usize), DynamicDecimalError>;
 
-    /// Returns `(negative, minimal_word_len)` for a growing decimal import without allocating.
+    /// Returns `(negative, minimal_word_len)` for a growable decimal import without allocating.
     #[cfg(any(feature = "std", feature = "alloc"))]
-    fn magnitude_len_growing(
+    fn magnitude_len_growable(
       &self,
       dst_signed: bool,
       token: Token,
@@ -417,7 +417,7 @@ mod sealed {
 
     /// Copies the minimal little-endian unsigned magnitude words into `out`.
     #[cfg(any(feature = "std", feature = "alloc"))]
-    fn copy_magnitude_growing(&self, out: &mut [u64], token: Token);
+    fn copy_magnitude_growable(&self, out: &mut [u64], token: Token);
 
     /// Builds `Self` from a truncated magnitude `mag` and exact sign, rejecting overflow before
     /// a nonzero discarded tail `lost`.
@@ -440,7 +440,7 @@ mod sealed {
     /// Builds `Self` from an arbitrary-length nonzero magnitude multiplied by `10^k` (`k >= 1`)
     /// in guarded word scratch, supporting widths above 1024 bits.
     #[cfg(any(feature = "std", feature = "alloc"))]
-    fn from_decimal_expanded_growing(
+    fn from_decimal_expanded_growable(
       negative: bool,
       mag: &[u64],
       k: u64,
@@ -471,7 +471,7 @@ macro_rules! impl_native_decimal_integer {
 
       #[cfg(any(feature = "std", feature = "alloc"))]
       #[inline]
-      fn magnitude_len_growing(
+      fn magnitude_len_growable(
         &self,
         dst_signed: bool,
         _: Token,
@@ -481,7 +481,7 @@ macro_rules! impl_native_decimal_integer {
 
       #[cfg(any(feature = "std", feature = "alloc"))]
       #[inline]
-      fn copy_magnitude_growing(&self, out: &mut [u64], _: Token) {
+      fn copy_magnitude_growable(&self, out: &mut [u64], _: Token) {
         copy_magnitude_from_source(self, out);
       }
 
@@ -508,7 +508,7 @@ macro_rules! impl_native_decimal_integer {
 
       #[cfg(any(feature = "std", feature = "alloc"))]
       #[inline]
-      fn from_decimal_expanded_growing(
+      fn from_decimal_expanded_growable(
         negative: bool,
         mag: &[u64],
         k: u64,
@@ -542,7 +542,7 @@ where
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   #[inline]
-  fn magnitude_len_growing(
+  fn magnitude_len_growable(
     &self,
     dst_signed: bool,
     _: Token,
@@ -552,7 +552,7 @@ where
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   #[inline]
-  fn copy_magnitude_growing(&self, out: &mut [u64], _: Token) {
+  fn copy_magnitude_growable(&self, out: &mut [u64], _: Token) {
     copy_magnitude_from_source(self, out);
   }
 
@@ -583,7 +583,7 @@ where
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   #[inline]
-  fn from_decimal_expanded_growing(
+  fn from_decimal_expanded_growable(
     negative: bool,
     mag: &[u64],
     k: u64,
@@ -616,7 +616,7 @@ where
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   #[inline]
-  fn magnitude_len_growing(
+  fn magnitude_len_growable(
     &self,
     dst_signed: bool,
     _: Token,
@@ -626,7 +626,7 @@ where
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   #[inline]
-  fn copy_magnitude_growing(&self, out: &mut [u64], _: Token) {
+  fn copy_magnitude_growable(&self, out: &mut [u64], _: Token) {
     copy_magnitude_from_source(self, out);
   }
 
@@ -659,7 +659,7 @@ where
 
   #[cfg(any(feature = "std", feature = "alloc"))]
   #[inline]
-  fn from_decimal_expanded_growing(
+  fn from_decimal_expanded_growable(
     negative: bool,
     mag: &[u64],
     k: u64,
@@ -685,14 +685,14 @@ pub(crate) fn magnitude_words<U: DecimalInteger>(
   x.magnitude_words_fixed(dst_signed, Token::new())
 }
 
-/// Reads `(negative, guarded_words, used_len)` from a [`DecimalInteger`] for growing import.
+/// Reads `(negative, guarded_words, used_len)` from a [`DecimalInteger`] for growable import.
 #[cfg(any(feature = "std", feature = "alloc"))]
-pub(crate) fn magnitude_words_growing<U: DecimalInteger>(
+pub(crate) fn magnitude_words_growable<U: DecimalInteger>(
   x: &U,
   dst_signed: bool,
   max_words: usize,
 ) -> Result<(bool, WorkBuf<u64>, usize), DynamicDecimalError> {
-  let (negative, used) = x.magnitude_len_growing(dst_signed, Token::new())?;
+  let (negative, used) = x.magnitude_len_growable(dst_signed, Token::new())?;
   if used == 0 {
     return Ok((false, WorkBuf::default(), 0));
   }
@@ -706,7 +706,7 @@ pub(crate) fn magnitude_words_growing<U: DecimalInteger>(
     return Err(DynamicDecimalError::OutOfRange);
   }
   let mut out = WorkBuf::new(std::vec![0_u64; used]);
-  x.copy_magnitude_growing(&mut out, Token::new());
+  x.copy_magnitude_growable(&mut out, Token::new());
   Ok((negative, out, used))
 }
 
@@ -736,10 +736,10 @@ pub(crate) fn build_expanded_integer<U: DecimalInteger>(
 /// (`k >= 1`) in guarded scratch.
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[inline]
-pub(crate) fn build_expanded_growing_integer<U: DecimalInteger>(
+pub(crate) fn build_expanded_growable_integer<U: DecimalInteger>(
   negative: bool,
   mag: &[u64],
   k: u64,
 ) -> Result<U, DynamicDecimalError> {
-  U::from_decimal_expanded_growing(negative, mag, k, Token::new())
+  U::from_decimal_expanded_growable(negative, mag, k, Token::new())
 }

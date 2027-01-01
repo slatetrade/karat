@@ -9,8 +9,8 @@
 //!   must preserve trailing fraction zeros.
 //! - [`DynamicDecimal<Digits, Repr>`](DynamicDecimal) fixes coefficient digit capacity `Digits` at
 //!   compile time and carries a signed `i32` scale with each value at run time (with aliases in
-//!   [`aliases`], generic trait [`traits::VariableScale`], and heap-backed `Growing` /
-//!   `GrowingDecimal` storage up to 1,048,576 digits under `std` or `alloc`).
+//!   [`aliases`], generic trait [`traits::VariableScale`], and heap-backed `Growable` /
+//!   `GrowableDecimal` storage up to 1,048,576 digits under `std` or `alloc`).
 //!
 //! # Fixed-point decimals
 //!
@@ -132,10 +132,10 @@
 //! [`DynamicDecimal<Digits, Repr>`](DynamicDecimal) represents `coefficient * 10^(-scale)` with a
 //! compile-time coefficient digit limit `Digits` (`1..=307` signed, or `308` with explicit
 //! unsigned 1024-bit storage on fixed storages; up to `1,048,576` digits with the guarded
-//! heap-backed `Growing` storage and `GrowingDecimal<D = U4096>` alias under `std` or `alloc`,
+//! heap-backed `Growable` storage and `GrowableDecimal<D = U4096>` alias under `std` or `alloc`,
 //! where zero allocates nothing) and a run-time `i32` scale. Common signed fixed capacities have
 //! aliases in [`aliases`] (`D18`, `D28`, `D38`, `D76`, `D100`, `D307`), kept out of the crate
-//! root; generic code operates over every validated inline, fixed heap, and growing storage via
+//! root; generic code operates over every validated inline, fixed heap, and growable storage via
 //! [`traits::VariableScale`] and [`traits::ConstVariableScale`]. Operators `+`, `-`, `*`, `%`,
 //! unary `-`, `Sum`, and their compound assignments are exact and panic in every build on failure
 //! before mutating any operand; division (`/` and `/=`) is omitted so callers request exact
@@ -736,7 +736,7 @@
 //! Libraries should leave `small-stack` off and let the binary choose it. Code that must
 //! never allocate can call the inherent `const fn` methods or set `karat_work_stack = "max"`. Under
 //! either target default, integers whose storage holds at most 256 bits and decimals of a fixed
-//! width never allocate working space. A `GrowingDecimal` allocates what an operation needs beside
+//! width never allocate working space. A `GrowableDecimal` allocates what an operation needs beside
 //! its result. A power computes at the width of its storage, so a power of an integer
 //! in a wider storage can take the working space of that width.
 //!
@@ -1111,7 +1111,7 @@
 //! # `arbitrary`, `proptest` and `quickcheck`
 //!
 //! The `arbitrary`, `proptest` and `quickcheck` features implement the `Arbitrary` trait of each
-//! crate for [`Decimal`], [`Scaled`], [`DynamicDecimal`] (including `GrowingDecimal`), [`Rounded`],
+//! crate for [`Decimal`], [`Scaled`], [`DynamicDecimal`] (including `GrowableDecimal`), [`Rounded`],
 //! [`Float`], [`RoundingMode`], [`Uint`], [`Int`], [`NonZeroUint`], [`NonZeroInt`], [`FixedBits`],
 //! [`FixedBytes`], [`FixedHash`], [`Wrapping`], and [`Saturating`], for fuzzing and property tests.
 //! All three draw each family the same way.
@@ -1126,9 +1126,9 @@
 //! such as `64250.50`, frequent. A signed storage gives a nonzero value either sign with equal
 //! probability. A [`Scaled`] draws its inner decimal together with a displayed scale uniform in
 //! `0..=FRACTION` with probability 7/8, else in `FRACTION..=FRACTION + 8` (capped at `u16::MAX`).
-//! A [`DynamicDecimal`] draws digits the same way (for `GrowingDecimal`, capped at `min(DIGITS,
+//! A [`DynamicDecimal`] draws digits the same way (for `GrowableDecimal`, capped at `min(DIGITS,
 //! 100)`, or `min(DIGITS, 1000)` with probability 1/8) with a scale uniform in `0..=DIGITS` with
-//! probability 7/8 and in `-DIGITS..=2 * DIGITS` otherwise (for `GrowingDecimal`, with
+//! probability 7/8 and in `-DIGITS..=2 * DIGITS` otherwise (for `GrowableDecimal`, with
 //! `min(DIGITS, 100)` in place of `DIGITS`); extreme `i32` scales are left to
 //! [`from_parts`](traits::VariableScale::from_parts) so two drawn values can still be added without
 //! immediately hitting `OutOfRange`.
@@ -1185,7 +1185,7 @@
 //! its first digit, its first two digits, and so on, and continue from the first candidate that
 //! fails. They stop at a failing value none of whose candidates fail, which is not necessarily the
 //! smallest failing value. [`Scaled`] shrinks its inner decimal first and then its displayed scale
-//! toward zero. [`DynamicDecimal`] and `GrowingDecimal` try zero at scale 0, the positive
+//! toward zero. [`DynamicDecimal`] and `GrowableDecimal` try zero at scale 0, the positive
 //! magnitude of a negative value, the same coefficient at scale 0, and then prefixes of `1, 2, ...`
 //! digits with the scale lowered by the dropped digits. A rounding mode shrinks toward
 //! [`RoundingMode::Down`], which truncates.
@@ -1822,8 +1822,8 @@
 //!     [`MutableStorage`]).
 //!   - [`Monty`] and [`ConstMonty`], which retain their modulus and become zero in that ring.
 //!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`DynamicDecimal`] (over
-//!     mutable inline, `Box`, and `Growing` storages, zeroizing both coefficient and `scale` in
-//!     place to `0 @ 0`, with `Growing` wiping its guarded buffer on replacement, error, unwind,
+//!     mutable inline, `Box`, and `Growable` storages, zeroizing both coefficient and `scale` in
+//!     place to `0 @ 0`, with `Growable` wiping its guarded buffer on replacement, error, unwind,
 //!     and drop), [`Rounded`], [`Wrapping`], [`Saturating`], [`db::OrderedBytes`],
 //!     [`db::CanonicalText`], and [`db::Coefficient`] (whenever their inner type implements
 //!     `zeroize::Zeroize`).
@@ -2325,7 +2325,7 @@ pub use decimal::{
 };
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-pub use decimal::{Growing, GrowingDecimal};
+pub use decimal::{Growable, GrowableDecimal};
 pub use float::{
   FiniteOnly, Float, FloatClass, FloatExceptions, Ieee, NanOnly, ParseFloatError,
   ParseFloatErrorKind, X87,

@@ -1,5 +1,5 @@
 //! Guarded variable-length unsigned word storage and bounded decimal capacity helpers for
-//! [`Growing`](super::Growing).
+//! [`Growable`](super::Growable).
 
 use core::cmp::Ordering;
 

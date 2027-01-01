@@ -781,8 +781,8 @@ fn trees_that_are_done_shrinking_stay_where_they_are() {
   {
     use typenum::U100;
 
-    use crate::GrowingDecimal;
+    use crate::GrowableDecimal;
 
-    check_done_trees(any::<GrowingDecimal<U100>>());
+    check_done_trees(any::<GrowableDecimal<U100>>());
   }
 }

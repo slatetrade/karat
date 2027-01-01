@@ -1,4 +1,4 @@
-//! `proptest` support for [`DynamicDecimal`], `GrowingDecimal`, and [`Scaled`].
+//! `proptest` support for [`DynamicDecimal`], `GrowableDecimal`, and [`Scaled`].
 
 use core::{fmt, marker::PhantomData};
 
@@ -15,10 +15,10 @@ use crate::{
   traits::{FixedDecimal, VariableScale},
 };
 
-/// The strategy of [`DynamicDecimal<D, R>`](DynamicDecimal) (including `GrowingDecimal`), returned
+/// The strategy of [`DynamicDecimal<D, R>`](DynamicDecimal) (including `GrowableDecimal`), returned
 /// by `any::<DynamicDecimal<D, R>>()`.
 ///
-/// For `GrowingDecimal`, generated digit lengths are capped at `min(DIGITS, 100)` with probability
+/// For `GrowableDecimal`, generated digit lengths are capped at `min(DIGITS, 100)` with probability
 /// 7/8 and `min(DIGITS, 1000)` with probability 1/8, and scales use `min(DIGITS, 100)` as their
 /// bound (7/8 in `0..=bound`, 1/8 in `-bound..=2 * bound`). Scales near the ends of `i32` are not
 /// drawn so sums do not always overflow; use [`VariableScale::from_parts`] to test extreme scales.
@@ -59,7 +59,7 @@ where
   }
 }
 
-/// The value tree of [`DynamicDecimal<D, R>`](DynamicDecimal) (including `GrowingDecimal`),
+/// The value tree of [`DynamicDecimal<D, R>`](DynamicDecimal) (including `GrowableDecimal`),
 /// shrinking by zero at scale `0`, magnitude, scale `0`, and decimal truncation toward zero.
 ///
 /// Each truncation keeps the first `1, 2, ..., d - 1` digits and lowers the scale by the digits

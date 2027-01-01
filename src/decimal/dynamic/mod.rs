@@ -4,7 +4,7 @@ use core::marker::PhantomData;
 
 pub use error::DynamicDecimalError;
 #[cfg(any(feature = "std", feature = "alloc"))]
-pub use grow::{Growing, GrowingDecimal};
+pub use grow::{Growable, GrowableDecimal};
 pub use parse::DecimalLimits;
 #[cfg(feature = "zeroize")]
 pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
@@ -12,11 +12,11 @@ pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
 pub(crate) use traits::sealed::FixedRow;
 pub use traits::{ConstVariableScale, VariableScale};
 
-/// Returns `true` when `T` uses the dynamically growing `Growing` storage.
+/// Returns `true` when `T` uses the dynamically growable `Growable` storage.
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
 #[inline]
-pub(crate) const fn is_growing<T: VariableScale>() -> bool {
-  T::IS_GROWING
+pub(crate) const fn is_growable<T: VariableScale>() -> bool {
+  T::IS_GROWABLE
 }
 
 use crate::layout::DigitCount;

@@ -270,7 +270,7 @@ fn read_in_limbs_alloc(
   Ok((bd, out))
 }
 
-/// Separate stack frame holding the 2 KiB [`LONG_LIMBS`] buffer for growing binary float import.
+/// Separate stack frame holding the 2 KiB [`LONG_LIMBS`] buffer for growable binary float import.
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[inline(never)]
 fn read_in_long_limbs_alloc(

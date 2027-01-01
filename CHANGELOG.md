@@ -27,9 +27,9 @@ primitive library.
   comparing and hashing strictly by numeric value.
 - `Rounded<D, P>`: policy-rounded decimals over eight `RoundingMode` strategies (`Up`, `Down`,
   `Ceiling`, `Floor`, `HalfUp`, `HalfDown`, `HalfEven`, `Up05`).
-- `DynamicDecimal<Digits, Repr>` and `GrowingDecimal<D = U4096>`: run-time signed `i32` scale with
+- `DynamicDecimal<Digits, Repr>` and `GrowableDecimal<D = U4096>`: run-time signed `i32` scale with
   compile-time digit capacity up to 307/308 fixed digits (`aliases::{D18, D28, D38, D76, D100, D307}`)
-  or 1,048,576 guarded `Growing` digits; bounded parsing (`DecimalLimits`), exact `+`, `-`, `*`,
+  or 1,048,576 guarded `Growable` digits; bounded parsing (`DecimalLimits`), exact `+`, `-`, `*`,
   `%`, unary `-`, `Sum`, and compound assignments; explicit exact or rounded division, rescaling,
   quantization, and exact/shortest/rounded binary-float conversions via `traits::VariableScale`
   and `traits::ConstVariableScale`.
@@ -77,7 +77,7 @@ primitive library.
 
 - Native integers (`u8`–`u128`, `i8`–`i128`), inline limb arrays (`[u8/u16/u32/u64/u128; N]`), heap
   storages (`Box`, `Rc`, `Arc`, `triomphe::Arc`) under `std` or `alloc`, and guarded on-demand
-  `Growing` storage for `DynamicDecimal` (zero allocates nothing).
+  `Growable` storage for `DynamicDecimal` (zero allocates nothing).
 - Refused heap operations build no result (sums, products, and powers known not to fit before
   calculation allocate nothing at all; operations refused only after calculation—such as next
   multiple, exact division, LCM, inverse, or border products and powers—can take temporary heap
@@ -97,9 +97,9 @@ primitive library.
   `wasm`.
 - Numerics, sampling, and security: `num-traits`, `num-bigint`, `rand`, `arbitrary`, `proptest`,
   `quickcheck` (covering `Uint`, `Int`, `NonZeroUint`, `NonZeroInt`, `FixedBits`, `FixedBytes`,
-  `FixedHash`, `Wrapping`, `Saturating`, `Decimal`, `Scaled`, `DynamicDecimal`, `GrowingDecimal`,
+  `FixedHash`, `Wrapping`, `Saturating`, `Decimal`, `Scaled`, `DynamicDecimal`, `GrowableDecimal`,
   `Rounded`, `RoundingMode`, and `Float`), `subtle`, `zeroize` (including `karat::db` wrappers and
-  wiping internal scratch and `Growing` buffers), `ndarray`, `alloy-primitives`, `rust-decimal`,
+  wiping internal scratch and `Growable` buffers), `ndarray`, `alloy-primitives`, `rust-decimal`,
   and `bigdecimal`.
 - Databases and interop: `karat::db::{OrderedBytes, CanonicalText, Coefficient}`, `postgres-types`,
   `sqlx` (`sqlx-postgres`, `sqlx-mysql`, `sqlx-sqlite`, `sqlx-any`), `diesel` (`diesel-postgres`,

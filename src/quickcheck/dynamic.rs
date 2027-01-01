@@ -1,4 +1,4 @@
-//! `quickcheck` support for [`DynamicDecimal`], `GrowingDecimal`, and [`Scaled`].
+//! `quickcheck` support for [`DynamicDecimal`], `GrowableDecimal`, and [`Scaled`].
 
 use ::quickcheck::{Arbitrary, Gen};
 
@@ -18,7 +18,7 @@ where
   /// trailing zeros (1/4), paired with a scale in `0..=DIGITS` (7/8) or `-DIGITS..=2 * DIGITS`
   /// (1/8).
   ///
-  /// For `GrowingDecimal`, generated digit lengths are capped at `min(DIGITS, 100)` (7/8) or
+  /// For `GrowableDecimal`, generated digit lengths are capped at `min(DIGITS, 100)` (7/8) or
   /// `min(DIGITS, 1000)` (1/8), and scales use `min(DIGITS, 100)` as their bound. Scales near the
   /// extremes of `i32` are omitted so sums do not always overflow; use [`VariableScale::from_parts`]
   /// for extreme scales. The size of `g` is not used.

@@ -1,4 +1,4 @@
-//! Tests for `quickcheck` implementations on [`DynamicDecimal`], `GrowingDecimal`, and [`Scaled`].
+//! Tests for `quickcheck` implementations on [`DynamicDecimal`], `GrowableDecimal`, and [`Scaled`].
 
 use core::fmt::Debug;
 use std::string::ToString;
@@ -12,7 +12,7 @@ use std::boxed::Box;
 use typenum::{U60, U320, U4096};
 
 #[cfg(any(feature = "std", feature = "alloc"))]
-use crate::GrowingDecimal;
+use crate::GrowableDecimal;
 use crate::{
   Decimal, DynamicDecimal, Int, Scaled, Uint, sample::dynamic::is_simpler, traits::VariableScale,
 };
@@ -56,8 +56,8 @@ fn dynamic_quickcheck_shrink_invariants() {
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
     check_dynamic_quickcheck::<U76, Int<U256, Box<[u64; 4]>>>(draws);
-    check_dynamic_quickcheck::<U4096, crate::Growing>(if cfg!(miri) { 3 } else { 16 });
-    let z = GrowingDecimal::<U4096>::zero();
+    check_dynamic_quickcheck::<U4096, crate::Growable>(if cfg!(miri) { 3 } else { 16 });
+    let z = GrowableDecimal::<U4096>::zero();
     assert_eq!(z.shrink().count(), 0);
   }
 }

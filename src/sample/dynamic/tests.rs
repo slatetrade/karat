@@ -1,4 +1,4 @@
-//! Unit tests for the shared [`DynamicDecimal`], `GrowingDecimal`, and [`Scaled`] generators and
+//! Unit tests for the shared [`DynamicDecimal`], `GrowableDecimal`, and [`Scaled`] generators and
 //! shrink chains.
 
 use core::fmt::Debug;
@@ -10,11 +10,11 @@ use typenum::{U9, U18, U28, U38, U76, U96, U256};
 
 #[cfg(any(feature = "proptest", feature = "quickcheck"))]
 use super::{DynamicChain, is_simpler};
-use super::{GROWING_LARGE_CAP, GROWING_SMALL_CAP, dynamic_decimal, scaled_scale};
+use super::{GROWABLE_LARGE_CAP, GROWABLE_SMALL_CAP, dynamic_decimal, scaled_scale};
 #[cfg(any(feature = "std", feature = "alloc"))]
-use crate::GrowingDecimal;
+use crate::GrowableDecimal;
 use crate::{
-  DynamicDecimal, Int, Uint, decimal::is_growing, sample::Source, traits::VariableScale,
+  DynamicDecimal, Int, Uint, decimal::is_growable, sample::Source, traits::VariableScale,
 };
 #[cfg(any(feature = "std", feature = "alloc"))]
 use std::boxed::Box;
@@ -60,13 +60,13 @@ where
     VariableScale::into_parts(DynamicDecimal::<D, R>::zero())
   );
 
-  let digits_cap = if is_growing::<DynamicDecimal<D, R>>() {
-    DynamicDecimal::<D, R>::DIGITS.min(GROWING_LARGE_CAP)
+  let digits_cap = if is_growable::<DynamicDecimal<D, R>>() {
+    DynamicDecimal::<D, R>::DIGITS.min(GROWABLE_LARGE_CAP)
   } else {
     DynamicDecimal::<D, R>::DIGITS
   };
-  let scale_cap = if is_growing::<DynamicDecimal<D, R>>() {
-    DynamicDecimal::<D, R>::DIGITS.min(GROWING_SMALL_CAP) as i32
+  let scale_cap = if is_growable::<DynamicDecimal<D, R>>() {
+    DynamicDecimal::<D, R>::DIGITS.min(GROWABLE_SMALL_CAP) as i32
   } else {
     DynamicDecimal::<D, R>::DIGITS as i32
   };
@@ -79,7 +79,7 @@ where
   let mut saw_trailing_zero = false;
   let mut saw_base_scale = false;
   let mut saw_ext_scale = false;
-  let mut saw_large_growing = false;
+  let mut saw_large_growable = false;
   let one_value = DynamicDecimal::<D, R>::one();
 
   for _ in 0..draws {
@@ -117,8 +117,8 @@ where
     } else {
       saw_ext_scale = true;
     }
-    if d > GROWING_SMALL_CAP {
-      saw_large_growing = true;
+    if d > GROWABLE_SMALL_CAP {
+      saw_large_growable = true;
     }
   }
 
@@ -134,8 +134,9 @@ where
     }
     assert!(saw_base_scale);
     assert!(saw_ext_scale);
-    if is_growing::<DynamicDecimal<D, R>>() && DynamicDecimal::<D, R>::DIGITS > GROWING_SMALL_CAP {
-      assert!(saw_large_growing);
+    if is_growable::<DynamicDecimal<D, R>>() && DynamicDecimal::<D, R>::DIGITS > GROWABLE_SMALL_CAP
+    {
+      assert!(saw_large_growable);
     }
   }
 }
@@ -159,8 +160,8 @@ fn dynamic_generator_covers_types_and_roundtrips() {
   #[cfg(any(feature = "std", feature = "alloc"))]
   {
     check_dynamic_type::<U76, Int<U256, Box<[u64; 4]>>>(draws, dist);
-    check_dynamic_type::<U4096, crate::Growing>(if cfg!(miri) { 8 } else { 768 }, dist);
-    let _g: GrowingDecimal<U4096> = dynamic_decimal(&mut ZeroSource);
+    check_dynamic_type::<U4096, crate::Growable>(if cfg!(miri) { 8 } else { 768 }, dist);
+    let _g: GrowableDecimal<U4096> = dynamic_decimal(&mut ZeroSource);
   }
 }
 

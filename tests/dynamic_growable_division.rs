@@ -1,11 +1,11 @@
 //! Integration tests for explicit-scale division (`div_round`, `checked_div_round`, `div_exact_at`)
-//! and adversarial multi-word unsigned division paths on [`DynamicDecimal<D, Growing>`].
+//! and adversarial multi-word unsigned division paths on [`DynamicDecimal<D, Growable>`].
 #![cfg(any(feature = "std", feature = "alloc"))]
 
 use core::{cmp::Ordering, num::NonZeroU32};
 
 use karat::{
-  DynamicDecimal, DynamicDecimalError, Growing, RoundingMode,
+  DynamicDecimal, DynamicDecimalError, Growable, RoundingMode,
   aliases::{D18, D76},
   typenum::{U1, U18, U76, U309, U4096},
 };
@@ -70,7 +70,7 @@ fn round_bigint_ratio(
 
 #[test]
 fn adversarial_add_back_equal_top_pair_and_shift_boundaries() {
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // V = W^3 / 2 + 1 = [1, 0, 1 << 63] (shift = 0):
   //   U = 2V - 1 = [1, 0, 0, 1] forces trial add-back (Q = 1, R = V - 1).
@@ -152,11 +152,11 @@ fn adversarial_add_back_equal_top_pair_and_shift_boundaries() {
 
 #[test]
 fn wide_sparse_dense_above_16_words_against_bigint_and_fixed_parity() {
-  type G1 = DynamicDecimal<U1, Growing>;
-  type G18 = DynamicDecimal<U18, Growing>;
-  type G76 = DynamicDecimal<U76, Growing>;
-  type G309 = DynamicDecimal<U309, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G1 = DynamicDecimal<U1, Growable>;
+  type G18 = DynamicDecimal<U18, Growable>;
+  type G76 = DynamicDecimal<U76, Growable>;
+  type G309 = DynamicDecimal<U309, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   // Sparse and dense multi-word divisions well past the 16-word (1024-bit) fixed cap.
   let mut sparse_u = vec![0_u64; 36];
@@ -355,10 +355,10 @@ fn wide_sparse_dense_above_16_words_against_bigint_and_fixed_parity() {
 
 #[test]
 fn exact_terminating_and_significant_division_across_widths() {
-  type G1 = DynamicDecimal<U1, Growing>;
-  type G18 = DynamicDecimal<U18, Growing>;
-  type G76 = DynamicDecimal<U76, Growing>;
-  type G4096 = DynamicDecimal<U4096, Growing>;
+  type G1 = DynamicDecimal<U1, Growable>;
+  type G18 = DynamicDecimal<U18, Growable>;
+  type G76 = DynamicDecimal<U76, Growable>;
+  type G4096 = DynamicDecimal<U4096, Growable>;
 
   let one = G4096::one();
   let three = G4096::parse("3").unwrap();

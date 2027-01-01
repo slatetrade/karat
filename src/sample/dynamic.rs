@@ -1,17 +1,17 @@
-//! Shared generators and shrinking chains for [`DynamicDecimal`], `GrowingDecimal`, and
+//! Shared generators and shrinking chains for [`DynamicDecimal`], `GrowableDecimal`, and
 //! [`Scaled`](crate::Scaled).
 
 #[cfg(any(feature = "proptest", feature = "quickcheck"))]
 use crate::RoundingMode;
-use crate::{DynamicDecimal, decimal::is_growing, traits::VariableScale};
+use crate::{DynamicDecimal, decimal::is_growable, traits::VariableScale};
 
 use super::Source;
 
-/// Default upper bound on generated coefficient digits (and scale cap) for `GrowingDecimal`.
-pub(crate) const GROWING_SMALL_CAP: u32 = 100;
+/// Default upper bound on generated coefficient digits (and scale cap) for `GrowableDecimal`.
+pub(crate) const GROWABLE_SMALL_CAP: u32 = 100;
 
-/// Extended upper bound on generated coefficient digits (1/8 of draws) for `GrowingDecimal`.
-pub(crate) const GROWING_LARGE_CAP: u32 = 1000;
+/// Extended upper bound on generated coefficient digits (1/8 of draws) for `GrowableDecimal`.
+pub(crate) const GROWABLE_LARGE_CAP: u32 = 1000;
 
 /// Maximum fixed-width `DynamicDecimal` digit count (`u1024` holds 308 digits).
 const MAX_FIXED_DIGITS: u32 = 308;
@@ -20,14 +20,14 @@ const MAX_FIXED_DIGITS: u32 = 308;
 /// plus headroom.
 const FIXED_TEXT_BUF: usize = 320;
 
-/// Stack buffer size for large `GrowingDecimal` text: sign (1) + 1000 digits + `e-200` (5) plus
+/// Stack buffer size for large `GrowableDecimal` text: sign (1) + 1000 digits + `e-200` (5) plus
 /// headroom.
-const GROWING_TEXT_BUF: usize = 1024;
+const GROWABLE_TEXT_BUF: usize = 1024;
 
 /// Draws a [`DynamicDecimal<D, R>`](DynamicDecimal) using `source`, preserving both coefficient
 /// and scale.
 ///
-/// For `GrowingDecimal`, the digit cap is `min(DIGITS, 100)` with probability 7/8 and
+/// For `GrowableDecimal`, the digit cap is `min(DIGITS, 100)` with probability 7/8 and
 /// `min(DIGITS, 1000)` with probability 1/8, and the scale cap is `min(DIGITS, 100)`.
 /// When `source` returns `0` for every choice (such as empty `arbitrary` input), this produces
 /// `0` at scale `0`.
@@ -36,15 +36,15 @@ where
   DynamicDecimal<D, R>: VariableScale,
 {
   let digits = DynamicDecimal::<D, R>::DIGITS;
-  let growing = is_growing::<DynamicDecimal<D, R>>();
-  let cap = if growing {
-    if digits > GROWING_SMALL_CAP {
+  let growable = is_growable::<DynamicDecimal<D, R>>();
+  let cap = if growable {
+    if digits > GROWABLE_SMALL_CAP {
       if source.below(8) < 7 {
-        GROWING_SMALL_CAP
-      } else if digits < GROWING_LARGE_CAP {
+        GROWABLE_SMALL_CAP
+      } else if digits < GROWABLE_LARGE_CAP {
         digits
       } else {
-        GROWING_LARGE_CAP
+        GROWABLE_LARGE_CAP
       }
     } else {
       digits
@@ -52,8 +52,8 @@ where
   } else {
     digits
   };
-  let scale_cap = if growing && digits > GROWING_SMALL_CAP {
-    GROWING_SMALL_CAP
+  let scale_cap = if growable && digits > GROWABLE_SMALL_CAP {
+    GROWABLE_SMALL_CAP
   } else {
     digits
   };
@@ -72,7 +72,7 @@ fn generate_large<D, R>(source: &mut impl Source, cap: u32, scale_cap: u32) -> D
 where
   DynamicDecimal<D, R>: VariableScale,
 {
-  let mut buf = [0u8; GROWING_TEXT_BUF];
+  let mut buf = [0u8; GROWABLE_TEXT_BUF];
   generate_into(source, cap, scale_cap, &mut buf)
 }
 
@@ -266,7 +266,7 @@ where
 }
 
 /// Shared shrinking candidate list for [`DynamicDecimal<D, R>`](DynamicDecimal) and
-/// `GrowingDecimal`:
+/// `GrowableDecimal`:
 ///
 /// 1. `0` at scale `0`;
 /// 2. the magnitude of a negative value;

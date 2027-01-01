@@ -13,12 +13,12 @@ use typenum::{And, Diff, Max, Maximum, Sum};
 #[cfg(feature = "postgres-types")]
 pub(crate) use dynamic::FixedRow;
 #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
-pub(crate) use dynamic::is_growing;
+pub(crate) use dynamic::is_growable;
 pub use dynamic::{
   ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
 };
 #[cfg(any(feature = "std", feature = "alloc"))]
-pub use dynamic::{Growing, GrowingDecimal};
+pub use dynamic::{Growable, GrowableDecimal};
 #[cfg(feature = "zeroize")]
 pub(crate) use dynamic::{RowDigits, dynamic_array_shapes, dynamic_rows};
 #[cfg(feature = "maths")]

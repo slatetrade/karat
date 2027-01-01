@@ -1,13 +1,13 @@
-//! Exact and single-rounded multiplication for [`DynamicDecimal<D, Growing>`].
+//! Exact and single-rounded multiplication for [`DynamicDecimal<D, Growable>`].
 
 use core::cmp::Ordering;
 
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
-  Growing,
+  Growable,
   order::count_digits,
-  round::shift_growing_diff,
+  round::shift_growable_diff,
   words::{fits_decimal, space, trim_slice, trimmed_len},
 };
 use crate::{
@@ -64,7 +64,7 @@ pub(crate) fn checked_mul_mag(
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
-impl<D> DynamicDecimal<D, Growing>
+impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
@@ -79,7 +79,7 @@ where
     let scale_wide = i64::from(self.scale) + i64::from(rhs.scale);
     let scale = i32::try_from(scale_wide).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
     if self.is_zero() || rhs.is_zero() {
-      return Ok(Self::from_valid_parts(Growing::zero(), scale));
+      return Ok(Self::from_valid_parts(Growable::zero(), scale));
     }
     let (prod, used) = checked_mul_mag(
       self.coefficient.live(),
@@ -88,7 +88,7 @@ where
     )?;
     let neg = self.coefficient.is_negative() ^ rhs.coefficient.is_negative();
     Ok(Self::from_valid_parts(
-      Growing::from_parts_raw(neg, used, prod),
+      Growable::from_parts_raw(neg, used, prod),
       scale,
     ))
   }
@@ -114,7 +114,7 @@ where
     mode: RoundingMode,
   ) -> Result<Self, DynamicDecimalError> {
     if self.is_zero() || rhs.is_zero() {
-      return Ok(Self::from_valid_parts(Growing::zero(), scale));
+      return Ok(Self::from_valid_parts(Growable::zero(), scale));
     }
     let a = self.coefficient.live();
     let b = rhs.coefficient.live();
@@ -135,15 +135,15 @@ where
         let mut out = space(1)?;
         out[0] = 1;
         return Ok(Self::from_valid_parts(
-          Growing::from_parts_raw(neg, 1, out),
+          Growable::from_parts_raw(neg, 1, out),
           scale,
         ));
       }
-      return Ok(Self::from_valid_parts(Growing::zero(), scale));
+      return Ok(Self::from_valid_parts(Growable::zero(), scale));
     }
 
     let (prod, used) = full_product(a, b)?;
-    let coeff = shift_growing_diff(neg, &prod[..used], diff, Self::DIGITS, Some(mode))?;
+    let coeff = shift_growable_diff(neg, &prod[..used], diff, Self::DIGITS, Some(mode))?;
     Ok(Self::from_valid_parts(coeff, scale))
   }
 }
