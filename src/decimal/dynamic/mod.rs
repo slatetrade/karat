@@ -244,8 +244,8 @@ mod words;
 /// `*=`, `%=`) match their `try_*` counterparts and **panic in every build profile** on any error
 /// (overflow, scale overflow, unsigned underflow, or remainder by zero). Compound assignments
 /// check and compute before writing back, so a panicking `+=`, `-=`, `*=`, or `%=` leaves `self`
-/// completely unchanged and allocates no heap result on failure. `/` and `/=` are intentionally
-/// omitted so every division chooses exactness or a rounding policy explicitly.
+/// completely unchanged, and in a storage of a fixed width it has allocated no result. `/` and `/=`
+/// are intentionally omitted so every division chooses exactness or a rounding policy explicitly.
 ///
 /// # Parsing
 ///
