@@ -4,7 +4,6 @@
 use karat::{
   Decimal, DynamicDecimal, GrowingDecimal, H256, HalfEven, Int, Rounded, Scaled, Uint, Up,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
-  traits::VariableScale,
   typenum::{U8, U11, U18, U26, U30, U31, U40, U64, U65, U66, U216, U256, U4096},
   u256,
 };
@@ -100,9 +99,7 @@ fn dynamic_decimal_round_trip_and_errors() {
 
   let client = &mut connect();
   client
-    .batch_execute(
-      "CREATE TEMPORARY TABLE dyn_num (v DECIMAL(20, 4), wide DECIMAL(65, 10))",
-    )
+    .batch_execute("CREATE TEMPORARY TABLE dyn_num (v DECIMAL(20, 4), wide DECIMAL(65, 10))")
     .unwrap();
 
   let p1234 = D18::from_parts(123_400, 4).unwrap();
@@ -126,7 +123,11 @@ fn dynamic_decimal_round_trip_and_errors() {
 
   // Refusals: negative into unsigned, negative scale, scale > 30, > 65 digits on GrowingDecimal.
   assert_eq!(
-    unread(one::<U18Dec>(client, "SELECT CAST(-1.25 AS DECIMAL(10, 2))", &[])),
+    unread(one::<U18Dec>(
+      client,
+      "SELECT CAST(-1.25 AS DECIMAL(10, 2))",
+      &[]
+    )),
     DbError::Negative
   );
   let mut q = sqlx::query::<MySql>("SELECT ?");

@@ -10,7 +10,6 @@ use karat::{
   aliases::{D18, f16, f128},
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
   f80,
-  traits::VariableScale,
   typenum::{U2, U8, U11, U18, U64, U76, U256, U4096},
   u63,
 };
@@ -298,7 +297,11 @@ fn dynamic_decimal_round_trip_and_errors() {
   assert_eq!(wide_back.to_string(), wide_text);
   assert_eq!(wide_back.scale(), 50);
 
-  let grow_list = vec![Some(wide.clone()), None, Some(DynGrow::parse("0.00").unwrap())];
+  let grow_list = vec![
+    Some(wide.clone()),
+    None,
+    Some(DynGrow::parse("0.00").unwrap()),
+  ];
   let grow_list_back: Vec<Option<DynGrow>> =
     one(client, "SELECT $1::numeric[]", &[&grow_list]).unwrap();
   assert_eq!(grow_list_back.len(), 3);

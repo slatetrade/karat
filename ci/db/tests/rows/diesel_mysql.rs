@@ -13,11 +13,12 @@ use diesel::{
   },
 };
 use karat::{
-  Decimal, DynamicDecimal, GrowingDecimal, H256, HalfEven, Int, NonZeroUint, Rounded, Scaled,
-  Uint, Up,
+  Decimal, DynamicDecimal, GrowingDecimal, H256, HalfEven, Int, NonZeroUint, Rounded, Scaled, Uint,
+  Up,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
-  traits::VariableScale,
-  typenum::{U7, U8, U16, U18, U26, U30, U31, U32, U40, U63, U64, U65, U66, U215, U216, U256, U4096},
+  typenum::{
+    U7, U8, U16, U18, U26, U30, U31, U32, U40, U63, U64, U65, U66, U215, U216, U256, U4096,
+  },
   u256,
 };
 use karat_db_tests::{Cents, Form, Price, Small, mysql_column};
@@ -280,9 +281,7 @@ fn dynamic_decimal_round_trip_and_errors() {
 
   let client = &mut connect();
   client
-    .batch_execute(
-      "CREATE TEMPORARY TABLE dyn_num (v DECIMAL(20, 4), wide DECIMAL(65, 10))",
-    )
+    .batch_execute("CREATE TEMPORARY TABLE dyn_num (v DECIMAL(20, 4), wide DECIMAL(65, 10))")
     .unwrap();
 
   let p1234 = D18::from_parts(123_400, 4).unwrap();
@@ -305,7 +304,11 @@ fn dynamic_decimal_round_trip_and_errors() {
   assert_eq!(null_back, None);
 
   assert_eq!(
-    unread(one::<U18Dec>(client, "SELECT CAST(-1.25 AS DECIMAL(10, 2))", &[])),
+    unread(one::<U18Dec>(
+      client,
+      "SELECT CAST(-1.25 AS DECIMAL(10, 2))",
+      &[]
+    )),
     DbError::Negative
   );
   assert_eq!(

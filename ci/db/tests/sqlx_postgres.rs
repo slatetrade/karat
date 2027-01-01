@@ -8,7 +8,6 @@ use karat::{
   B256, Decimal, Down, DynamicDecimal, FixedBits, GrowingDecimal, H256, HalfEven, Int, NonZeroInt,
   NonZeroUint, Rounded, Saturating, Scaled, Uint, Up, Wrapping,
   db::{CanonicalText, Coefficient, DbError, OrderedBytes},
-  traits::VariableScale,
   typenum::{U2, U8, U10, U11, U12, U16, U18, U32, U63, U64, U65, U76, U256, U4096},
   u15, u31, u63, u256,
 };
@@ -90,9 +89,7 @@ fn dynamic_decimal_round_trip_and_errors() {
 
   let client = &mut connect();
   client
-    .batch_execute(
-      "CREATE TEMPORARY TABLE dyn_num (v numeric, fixed_col numeric(10, 2))",
-    )
+    .batch_execute("CREATE TEMPORARY TABLE dyn_num (v numeric, fixed_col numeric(10, 2))")
     .unwrap();
 
   let p1234 = D18::from_parts(123_400, 4).unwrap();
