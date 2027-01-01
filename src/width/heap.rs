@@ -240,6 +240,17 @@ pub trait ArrayLimb: Copy {
     alloc_zero: fn() -> P,
     payload_mut: fn(&mut P) -> &mut [Self; N],
   ) -> Result<P, ParseIntError>;
+  /// `true` if [`from_str_radix_at_with`](Self::from_str_radix_at_with) reads `bytes`. Allocates
+  /// nothing but the working space of a long text.
+  #[cfg(feature = "async-graphql")]
+  fn reads_str_radix_at<const N: usize>(
+    bytes: &[u8],
+    radix: u32,
+    bits: u32,
+    signed: bool,
+    nonzero: bool,
+    place: Work,
+  ) -> bool;
   /// Parses raw digits in `radix` directly into a freshly allocated owner on success.
   fn checked_read_digits_at_with<const N: usize, P>(
     digits: &[u8],
@@ -286,6 +297,10 @@ pub trait ArrayLimb: Copy {
     alloc_zero: fn() -> P,
     payload_mut: fn(&mut P) -> &mut [Self; N],
   ) -> Result<P, ParseIntError>;
+  /// `true` if [`negative_hex_at_with`](Self::negative_hex_at_with) reads `digits`. Allocates
+  /// nothing.
+  #[cfg(feature = "async-graphql")]
+  fn reads_negative_hex_at(digits: &[u8], bits: u32, nonzero: bool) -> bool;
 }
 
 /// An array of limbs, `[u8; N]` to `[u128; N]`, the inline storage of a heap storage. The
@@ -789,6 +804,21 @@ macro_rules! array_limbs {
         )
       }
 
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn reads_str_radix_at<const N: usize>(
+        bytes: &[u8],
+        radix: u32,
+        bits: u32,
+        signed: bool,
+        nonzero: bool,
+        place: Work,
+      ) -> bool {
+        crate::int::unsigned::$layer::reads_str_radix_at::<N>(
+          bytes, radix, bits, signed, nonzero, place,
+        )
+      }
+
       #[inline]
       fn checked_read_digits_at_with<const N: usize, P>(
         digits: &[u8],
@@ -865,6 +895,12 @@ macro_rules! array_limbs {
           alloc_zero,
           payload_mut,
         )
+      }
+
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn reads_negative_hex_at(digits: &[u8], bits: u32, nonzero: bool) -> bool {
+        crate::int::unsigned::$layer::reads_negative_hex_at(digits, bits, nonzero)
       }
 
       #[cfg(feature = "async-graphql")]
@@ -1314,6 +1350,15 @@ macro_rules! heap_rows {
         $zero,
         heap_storage!(@payload_mut $kind),
       )
+    }
+
+    #[cfg(feature = "async-graphql")]
+    #[inline]
+    fn reads_digits(src: &[u8], radix: u32, bits: u32, nonzero: bool, token: Token) -> bool {
+      heap_storage!(@short_late {
+        return <[L; N] as $core>::reads_digits(src, radix, bits, nonzero, token);
+      });
+      L::reads_str_radix_at::<N>(src, radix, bits, $signed, nonzero, token.place())
     }
 
     #[inline]
@@ -3023,6 +3068,15 @@ macro_rules! heap_storage {
           $zero,
           heap_storage!(@payload_mut $kind),
         )
+      }
+
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn reads_negative_hex(digits: &[u8], bits: u32, nonzero: bool, token: Token) -> bool {
+        heap_storage!(@short_late {
+          return <[L; N] as IntCore>::reads_negative_hex(digits, bits, nonzero, token);
+        });
+        L::reads_negative_hex_at(digits, bits, nonzero)
       }
 
       heap_storage!(@writes $kind, IntCore, true);

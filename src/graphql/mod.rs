@@ -19,6 +19,9 @@
 //!   and exact integer `Value::Number` (rejecting floats), and always emit exact `Value::String`.
 //! - [`Rounded`], [`Wrapping`], and [`Saturating`]: delegate transparently to their inner type,
 //!   with its name and its `Description`.
+//!
+//! The check of a scalar, `ScalarType::is_valid`, builds no value, but for an integer in an inline
+//! storage, which it reads and drops.
 
 use core::{
   fmt::{self, NumBuffer},
@@ -36,8 +39,12 @@ use crate::{
   BytesRepr, CheckedCastFrom, Decimal, DynamicDecimal, FitsBits, FitsBytes, FixedBits,
   FixedByteSeq, FixedBytes, FixedHash, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr,
   NonZeroUint, NonZeroUintRepr, ParseBytesError, ParseError, Rounded, Saturating, Scaled, Storage,
-  TryFromSliceError, Uint, UintRepr, VariableScale, Wrapping, bytes::repr::check_hex_str,
-  decimal::reads_text, int::parse_errors, integer::Parts, layout::Token,
+  TryFromSliceError, Uint, UintRepr, VariableScale, Wrapping,
+  bytes::repr::{check_hex_str, sets_unused_bits},
+  decimal::{parse::reads, reads_text},
+  int::parse_errors,
+  integer::{Parts, byte_count},
+  layout::Token,
 };
 
 // With `async-graphql/boxed-trait`, the expansion of `#[Scalar]` writes a bare `Box`, which a build
@@ -136,6 +143,16 @@ where
     Value::String(text) => parse_fixed_bits_hex(text).map_err(BytesError::Hex),
     Value::Binary(bytes) => fixed_bits_of_bytes(bytes).map_err(BytesError::Slice),
     _ => Err(BytesError::Kind),
+  }
+}
+
+/// Tells whether [`read_byte_seq`] and [`read_fixed_bits`] read `value` for a width of `bits` bits.
+fn holds_bytes(value: &Value, bits: u32) -> bool {
+  match value {
+    Value::String(text) => check_hex_str(text, bits).is_ok(),
+    // The length comes first: `sets_unused_bits` reads the first byte.
+    Value::Binary(bytes) => bytes.len() == byte_count(bits) && !sets_unused_bits(bytes, bits),
+    _ => false,
   }
 }
 
@@ -257,26 +274,78 @@ where
   read_int(value, true).map(<NonZeroInt<B, R> as Parts>::known)
 }
 
-/// Reads a decimal with its `FromStr`: a text, or the digits of an integer literal. A float is not
-/// the decimal that was written, so it is of a kind that no decimal reads.
+/// Lends `read` the text of a string, or the digits of an integer literal, and returns `None` for
+/// any other value. A float is not the number that was written, so it is one of those.
+fn with_text<T>(value: &Value, read: impl FnOnce(&str) -> T) -> Option<T> {
+  match value {
+    Value::String(text) => Some(read(text)),
+    Value::Number(number) => {
+      if let Some(literal) = number.as_u64() {
+        Some(read(literal.format_into(&mut NumBuffer::new())))
+      } else {
+        let literal = number.as_i64()?;
+        Some(read(literal.format_into(&mut NumBuffer::new())))
+      }
+    }
+    _ => None,
+  }
+}
+
+/// Tells whether [`read_integer`] reads `value`, where `accepts` answers for the digits that
+/// [`parse_text`] finds. The digits of a literal have no prefix, and are in range and not zero
+/// exactly when the literal is.
+fn reads_integer(value: &Value, accepts: impl FnOnce(&[u8], u32, bool) -> bool) -> bool {
+  let read = with_text(value, |text| {
+    parse_text(text, |digits, radix, negative_hex| {
+      accepts(digits, radix, negative_hex)
+        .then_some(())
+        .ok_or(parse_errors::INVALID_DIGIT)
+    })
+    .is_ok()
+  });
+  read == Some(true)
+}
+
+fn reads_uint<B, R>(value: &Value, reject_zero: bool) -> bool
+where
+  B: FitsBits<R>,
+  R: UintRepr,
+{
+  reads_integer(value, |digits, radix, negative_hex| {
+    !negative_hex
+      && R::reads_digits(
+        digits,
+        radix,
+        B::U32,
+        reject_zero,
+        Token::with_heap(R::HEAP),
+      )
+  })
+}
+
+fn reads_int<B, R>(value: &Value, reject_zero: bool) -> bool
+where
+  B: FitsBits<R>,
+  R: IntRepr,
+{
+  reads_integer(value, |digits, radix, negative_hex| {
+    let token = Token::with_heap(R::HEAP);
+    if negative_hex {
+      R::reads_negative_hex(digits, B::U32, reject_zero, token)
+    } else {
+      R::reads_digits(digits, radix, B::U32, reject_zero, token)
+    }
+  })
+}
+
+/// Reads a decimal with its `FromStr`: a text, or the digits of an integer literal.
 fn read_decimal<T>(value: &Value) -> Result<T, ScalarError<ParseError>>
 where
   T: FromStr<Err = ParseError>,
 {
-  let parsed: Result<T, ParseError> = match value {
-    Value::String(text) => text.parse(),
-    Value::Number(number) => {
-      if let Some(literal) = number.as_u64() {
-        literal.format_into(&mut NumBuffer::new()).parse()
-      } else if let Some(literal) = number.as_i64() {
-        literal.format_into(&mut NumBuffer::new()).parse()
-      } else {
-        return Err(ScalarError::Kind);
-      }
-    }
-    _ => return Err(ScalarError::Kind),
-  };
-  parsed.map_err(ScalarError::Text)
+  with_text(value, str::parse::<T>)
+    .ok_or(ScalarError::Kind)?
+    .map_err(ScalarError::Text)
 }
 
 #[inline]
@@ -370,7 +439,7 @@ where
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    read_byte_seq::<Self>(value).is_ok()
+    holds_bytes(value, B::U32)
   }
 
   #[inline]
@@ -404,7 +473,7 @@ where
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    read_byte_seq::<Self>(value).is_ok()
+    holds_bytes(value, B::U32)
   }
 
   #[inline]
@@ -438,7 +507,7 @@ where
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    read_fixed_bits::<B, R>(value).is_ok()
+    holds_bytes(value, B::U32)
   }
 
   #[inline]
@@ -476,7 +545,7 @@ where
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    read_uint::<B, R>(value, false).is_ok()
+    reads_uint::<B, R>(value, false)
   }
 
   #[inline]
@@ -510,7 +579,7 @@ where
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    read_int::<B, R>(value, false).is_ok()
+    reads_int::<B, R>(value, false)
   }
 
   #[inline]
@@ -544,7 +613,7 @@ where
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    read_nonzero_uint::<B, R>(value).is_ok()
+    reads_uint::<B, R::Integer>(value, true)
   }
 
   #[inline]
@@ -578,7 +647,7 @@ where
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    read_nonzero_int::<B, R>(value).is_ok()
+    reads_int::<B, R::Integer>(value, true)
   }
 
   #[inline]
@@ -626,7 +695,7 @@ where
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    read_decimal::<Self>(value).is_ok()
+    with_text(value, |text| reads::<I, F, R>(text.as_bytes(), false)) == Some(true)
   }
 
   #[inline]
@@ -674,7 +743,7 @@ where
 
   #[inline]
   fn is_valid(value: &Value) -> bool {
-    read_decimal::<Self>(value).is_ok()
+    with_text(value, |text| reads::<I, F, R>(text.as_bytes(), true)) == Some(true)
   }
 
   #[inline]
