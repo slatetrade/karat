@@ -3,7 +3,7 @@
 use std::vec::Vec;
 
 use parity_scale_codec::{Decode, DecodeWithMemTracking, Encode, EncodeLike, MaxEncodedLen};
-use typenum::{U2, U9, U18, U19, U28, U38, U76, U96, U256};
+use typenum::{U2, U9, U18, U19, U28, U38, U64, U76, U96, U256};
 
 use crate::{DynamicDecimal, Int, Uint, VariableScale};
 
@@ -87,6 +87,102 @@ fn fixed_round_trips_and_golden_bytes() {
     [0x00, 0x00, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff]
   );
 
+  // `-1.50` from `DynamicDecimal<U9, i64>` has the 12 bytes of `DynamicDecimal<U18, i64>`:
+  // width follows the storage, not the digit bound.
+  let expected_150_i64 = [
+    0x6a, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02, 0x00, 0x00, 0x00,
+  ];
+  assert_eq!(
+    round_trip_fixed(&DynamicDecimal::<U9, i64>::parse("-1.50").unwrap(), 12),
+    expected_150_i64
+  );
+  assert_eq!(
+    round_trip_fixed(&DynamicDecimal::<U18, i64>::parse("-1.50").unwrap(), 12),
+    expected_150_i64
+  );
+
+  // Equal bytes across `i64`, `Int<U64, [u32; 2]>`, `Int<U64, [u64; 1]>`, and their `Box`.
+  assert_eq!(
+    round_trip_fixed(
+      &DynamicDecimal::<U18, Int<U64, [u32; 2]>>::parse("-1.50").unwrap(),
+      12
+    ),
+    expected_150_i64
+  );
+  assert_eq!(
+    round_trip_fixed(
+      &DynamicDecimal::<U18, Int<U64, [u64; 1]>>::parse("-1.50").unwrap(),
+      12
+    ),
+    expected_150_i64
+  );
+  let multi_i64 = round_trip_fixed(
+    &DynamicDecimal::<U18, i64>::parse("-123456789012.345").unwrap(),
+    12,
+  );
+  assert_eq!(
+    round_trip_fixed(
+      &DynamicDecimal::<U18, Int<U64, [u32; 2]>>::parse("-123456789012.345").unwrap(),
+      12
+    ),
+    multi_i64
+  );
+  assert_eq!(
+    round_trip_fixed(
+      &DynamicDecimal::<U18, Int<U64, [u64; 1]>>::parse("-123456789012.345").unwrap(),
+      12
+    ),
+    multi_i64
+  );
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    use std::boxed::Box;
+
+    assert_eq!(
+      round_trip_fixed(
+        &DynamicDecimal::<U18, Int<U64, Box<[u32; 2]>>>::parse("-1.50").unwrap(),
+        12
+      ),
+      expected_150_i64
+    );
+    assert_eq!(
+      round_trip_fixed(
+        &DynamicDecimal::<U18, Int<U64, Box<[u64; 1]>>>::parse("-1.50").unwrap(),
+        12
+      ),
+      expected_150_i64
+    );
+    assert_eq!(
+      round_trip_fixed(
+        &DynamicDecimal::<U18, Int<U64, Box<[u32; 2]>>>::parse("-123456789012.345").unwrap(),
+        12
+      ),
+      multi_i64
+    );
+    assert_eq!(
+      round_trip_fixed(
+        &DynamicDecimal::<U18, Int<U64, Box<[u64; 1]>>>::parse("-123456789012.345").unwrap(),
+        12
+      ),
+      multi_i64
+    );
+  }
+
+  // One coefficient over `[u32; 3]` whose twelve bytes all differ (`0x01..=0x0c`), scale `2`.
+  let distinct = DynamicDecimal::<U28, Int<U96, [u32; 3]>>::from_le_words(
+    &[0x0807_0605_0403_0201, 0x0c0b_0a09],
+    false,
+    2,
+  )
+  .unwrap();
+  assert_eq!(
+    round_trip_fixed(&distinct, 16),
+    [
+      0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x02, 0x00, 0x00,
+      0x00,
+    ]
+  );
+
   // Out-of-range refusals.
   let mut bad = [0u8; 8];
   bad[..4].copy_from_slice(&1_000_000_000i32.to_le_bytes());
@@ -103,7 +199,7 @@ fn fixed_round_trips_and_golden_bytes() {
 fn heap_and_growing_round_trips() {
   use std::{boxed::Box, rc::Rc};
 
-  use typenum::{U100, U4096};
+  use typenum::{U100, U4096, U1048576};
 
   use crate::GrowingDecimal;
 
@@ -137,19 +233,64 @@ fn heap_and_growing_round_trips() {
     bytes
   }
 
-  // Golden bytes match Borsh octet-for-octet.
+  // Golden bytes for SCALE `Growing` (`(bool, Vec<u8>, i32)` with `Compact<u32>` length).
+  let v150 = GrowingDecimal::<U100>::parse("-1.50").unwrap();
+  assert_eq!(
+    round_trip_growing(&v150),
+    [0x01, 0x04, 0x96, 0x02, 0x00, 0x00, 0x00]
+  );
   let v = GrowingDecimal::<U100>::parse("-123.45").unwrap();
   assert_eq!(
     round_trip_growing(&v),
-    [
-      0x01, 0x02, 0x00, 0x00, 0x00, 0x39, 0x30, 0x02, 0x00, 0x00, 0x00
-    ]
+    [0x01, 0x08, 0x39, 0x30, 0x02, 0x00, 0x00, 0x00]
   );
   let z = GrowingDecimal::<U100>::from_le_words(&[], false, -3).unwrap();
-  assert_eq!(
-    round_trip_growing(&z),
-    [0x00, 0x00, 0x00, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff]
-  );
+  assert_eq!(round_trip_growing(&z), [0x00, 0x00, 0xfd, 0xff, 0xff, 0xff]);
+
+  // Bytes written by `GrowingDecimal<U18>` read back identically as `GrowingDecimal<U4096>`.
+  let g18 = GrowingDecimal::<U18>::parse("-1234567890123456.78").unwrap();
+  let g18_bytes = g18.encode();
+  let mut g18_slice = g18_bytes.as_slice();
+  let g4096 = GrowingDecimal::<U4096>::decode(&mut g18_slice).unwrap();
+  assert!(g18_slice.is_empty());
+  assert_eq!(g4096.into_parts(), g18.into_parts());
+
+  // Bytes match SCALE's own `(bool, Vec<u8>, i32)` encoding across compact-length boundaries.
+  for (idx, &byte_len) in [0usize, 1, 63, 64, 16_383, 16_384].iter().enumerate() {
+    let negative = byte_len > 0 && idx % 2 == 1;
+    let scale = (idx as i32) * 5 - 7;
+    let mut mag_bytes: Vec<u8> = (0..byte_len)
+      .map(|i| ((i * 37 + idx * 13 + 1) & 0xff) as u8)
+      .collect();
+    if let Some(last) = mag_bytes.last_mut() {
+      *last |= 0x80;
+    }
+    let words: Vec<u64> = mag_bytes
+      .chunks(8)
+      .map(|chunk| {
+        let mut buf = [0u8; 8];
+        buf[..chunk.len()].copy_from_slice(chunk);
+        u64::from_le_bytes(buf)
+      })
+      .collect();
+    let val = GrowingDecimal::<U1048576>::from_le_words(&words, negative, scale).unwrap();
+    let expected = (negative, mag_bytes, scale).encode();
+    let encoded = val.encode();
+    assert_eq!(encoded, expected);
+    assert_eq!(val.size_hint(), expected.len());
+    assert_eq!(val.encoded_size(), expected.len());
+    val.using_encoded(|wire| assert_eq!(wire, expected.as_slice()));
+
+    let mut with_tail = encoded.clone();
+    with_tail.extend([0xaa, 0xbb]);
+    let mut rest = with_tail.as_slice();
+    let decoded = GrowingDecimal::<U1048576>::decode(&mut rest).expect("tuple-match decode");
+    assert_eq!(rest, &[0xaa, 0xbb]);
+    assert_eq!(decoded.into_parts(), val.into_parts());
+
+    let mut truncated = &encoded[..encoded.len() - 1];
+    assert!(GrowingDecimal::<U1048576>::decode(&mut truncated).is_err());
+  }
 
   for scale in SCALES {
     let zs = GrowingDecimal::<U100>::from_le_words(&[], false, scale).unwrap();
@@ -173,7 +314,7 @@ fn heap_and_growing_round_trips() {
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
 fn growing_multi_chunk_round_trip() {
-  use parity_scale_codec::{DecodeLimit, MemTrackingInput};
+  use parity_scale_codec::{Compact, CompactLen, DecodeLimit, MemTrackingInput};
   use typenum::U1048576;
 
   use crate::GrowingDecimal;
@@ -184,7 +325,7 @@ fn growing_multi_chunk_round_trip() {
     .collect();
   let v = GrowingDecimal::<U1048576>::from_le_words(&words, true, -17).unwrap();
   let bytes = v.encode();
-  assert!(bytes.len() > 5 + 4096 + 4);
+  assert!(bytes.len() > 1 + 2 + 4096 + 4);
 
   let mut slice = bytes.as_slice();
   let mut reader = MemTrackingInput::new(&mut slice, 625 * 8 + 1);
@@ -213,10 +354,15 @@ fn growing_multi_chunk_round_trip() {
     let scale = (idx as i32) * 3 - 5;
     let val = GrowingDecimal::<U1048576>::from_le_words(&mag, negative, scale).unwrap();
     let encoded = val.encode();
-    assert_eq!(encoded.len(), byte_len + 9);
+    let compact_len = Compact::<u32>::compact_len(&(byte_len as u32));
+    let header_len = 1 + compact_len;
+    assert_eq!(encoded.len(), header_len + byte_len + 4);
     assert_eq!(val.size_hint(), encoded.len());
     assert_eq!(val.encoded_size(), encoded.len());
-    assert_eq!(&encoded[1..5], &(byte_len as u32).to_le_bytes());
+    assert_eq!(
+      &encoded[1..header_len],
+      Compact(byte_len as u32).encode().as_slice()
+    );
     val.using_encoded(|wire| assert_eq!(wire, encoded.as_slice()));
 
     let mut slice = encoded.as_slice();
@@ -238,7 +384,7 @@ fn growing_multi_chunk_round_trip() {
     let mut truncated = &encoded[..encoded.len() - 1];
     assert!(GrowingDecimal::<U1048576>::decode(&mut truncated).is_err());
     let mut trailing_zero = encoded.clone();
-    trailing_zero[5 + byte_len - 1] = 0;
+    trailing_zero[header_len + byte_len - 1] = 0;
     let mut tz_slice = trailing_zero.as_slice();
     assert!(GrowingDecimal::<U1048576>::decode(&mut tz_slice).is_err());
   }
@@ -249,13 +395,25 @@ fn growing_multi_chunk_round_trip() {
 fn growing_refusals_and_memory_tracking() {
   use std::{boxed::Box, vec};
 
-  use parity_scale_codec::{DecodeLimit, MemTrackingInput};
+  use parity_scale_codec::{Compact, DecodeLimit, Error, Input, MemTrackingInput};
   use typenum::{U100, U1048576};
 
   use crate::GrowingDecimal;
 
-  // Header and single-chunk trailing-zero refusals charge 0 bytes; digit-range refusals charge
-  // only the words packed before `fits_decimal`.
+  struct UnknownLen<'a>(&'a [u8]);
+
+  impl Input for UnknownLen<'_> {
+    fn remaining_len(&mut self) -> Result<Option<usize>, Error> {
+      Ok(None)
+    }
+
+    fn read(&mut self, into: &mut [u8]) -> Result<(), Error> {
+      self.0.read(into)
+    }
+  }
+
+  // Header, non-canonical compact length, remaining_len, and single-chunk trailing-zero refusals
+  // charge 0 bytes; digit-range refusals charge only the words packed before `fits_decimal`.
   fn refused<D>(bytes: &[u8], expected_mem: usize)
   where
     GrowingDecimal<D>: VariableScale + DecodeWithMemTracking,
@@ -266,28 +424,45 @@ fn growing_refusals_and_memory_tracking() {
     assert_eq!(reader.used_mem(), expected_mem);
   }
 
-  // Invalid sign, negative zero, trailing zero byte, len > max, len == u32::MAX, mag == 10^D.
-  refused::<U100>(&[2, 0, 0, 0, 0, 0, 0, 0, 0], 0);
-  refused::<U100>(&[1, 0, 0, 0, 0, 0, 0, 0, 0], 0);
-  refused::<U100>(&[0, 1, 0, 0, 0, 0, 0, 0, 0, 0], 0);
-  refused::<U100>(&[0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0], 0);
-  refused::<U2>(&[0, 2, 0, 0, 0, 1, 1, 0, 0, 0, 0], 0);
-  refused::<U100>(&[0, 0xff, 0xff, 0xff, 0xff], 0);
-  refused::<U1048576>(&[0, 0xff, 0xff, 0xff, 0xff], 0);
-  refused::<U2>(&[0, 1, 0, 0, 0, 0x64, 0, 0, 0, 0], 8);
+  // Invalid sign, negative zero, non-canonical compact length (1 in 2-byte form), trailing zero
+  // byte, len > max, len == u32::MAX, mag == 10^D.
+  refused::<U100>(&[2, 0, 0, 0, 0, 0], 0);
+  refused::<U100>(&[1, 0, 0, 0, 0, 0], 0);
+  refused::<U100>(&[0x01, 0x05, 0x00, 0x96, 0x02, 0x00, 0x00, 0x00], 0);
+  refused::<U100>(&[0, 0x04, 0, 0, 0, 0, 0], 0);
+  refused::<U100>(&[0, 0x08, 1, 0, 0, 0, 0, 0], 0);
+  refused::<U2>(&[0, 0x08, 1, 1, 0, 0, 0, 0], 0);
+  refused::<U100>(&[0, 0x03, 0xff, 0xff, 0xff, 0xff], 0);
+  refused::<U1048576>(&[0, 0x03, 0xff, 0xff, 0xff, 0xff], 0);
+  refused::<U2>(&[0, 0x04, 0x64, 0, 0, 0, 0], 8);
 
-  let mut ten18 = vec![0u8, 8, 0, 0, 0];
+  let mut ten18 = vec![0u8, 0x20];
   ten18.extend_from_slice(&1_000_000_000_000_000_000u64.to_le_bytes());
   ten18.extend_from_slice(&0i32.to_le_bytes());
   refused::<U18>(&ten18, 8);
 
-  // Short input claiming 100,000 bytes fails without charging 100,000 bytes.
+  // Known `remaining_len()`: a short slice claiming 100,000 bytes (even with > 256 bytes present)
+  // is refused before the first allocation, charging 0 bytes and 0 depth.
   let mut short = vec![0u8];
-  short.extend_from_slice(&100_000u32.to_le_bytes());
-  short.extend_from_slice(&[1u8; 10]);
+  Compact(100_000u32).encode_to(&mut short);
+  short.extend_from_slice(&[1u8; 300]);
+  refused::<U1048576>(&short, 0);
   let mut short_slice = short.as_slice();
-  let mut short_reader = MemTrackingInput::new(&mut short_slice, 4096);
-  assert!(GrowingDecimal::<U1048576>::decode(&mut short_reader).is_err());
+  assert!(GrowingDecimal::<U1048576>::decode_with_depth_limit(0, &mut short_slice).is_err());
+
+  // Unknown `remaining_len()` (`Ok(None)`): valid values decode and a false length still caps its
+  // first allocation at 4 KiB before EOF.
+  let valid_bytes = GrowingDecimal::<U100>::parse("-1.50").unwrap().encode();
+  let mut unknown_valid = UnknownLen(valid_bytes.as_slice());
+  let decoded_unknown = GrowingDecimal::<U100>::decode(&mut unknown_valid).unwrap();
+  assert_eq!(
+    decoded_unknown.into_parts(),
+    GrowingDecimal::<U100>::parse("-1.50").unwrap().into_parts()
+  );
+  let mut unknown_short = UnknownLen(short.as_slice());
+  let mut unknown_reader = MemTrackingInput::new(&mut unknown_short, 4096 + 1);
+  assert!(GrowingDecimal::<U1048576>::decode(&mut unknown_reader).is_err());
+  assert_eq!(unknown_reader.used_mem(), 4096);
 
   // Zero allocates nothing: depth 0 and memory limit 0 succeed.
   let z_bytes = GrowingDecimal::<U100>::from_le_words(&[], false, 5)
@@ -331,7 +506,7 @@ fn growing_refusals_and_memory_tracking() {
   mag257[32] = 0x7f;
   let val257 = GrowingDecimal::<U1048576>::from_le_words(&mag257, false, 4).unwrap();
   let bytes257 = val257.encode();
-  assert_eq!(bytes257.len(), 257 + 9);
+  assert_eq!(bytes257.len(), 1 + 2 + 257 + 4);
   let exact_mem = 33 * size_of::<u64>();
   let mut s = bytes257.as_slice();
   assert!(GrowingDecimal::<U1048576>::decode_with_depth_limit(0, &mut s).is_err());
@@ -383,13 +558,18 @@ fn dynamic_borsh_agreement() {
   {
     use std::boxed::Box;
 
-    use typenum::{U100, U4096};
+    use typenum::U100;
 
     use crate::GrowingDecimal;
 
     agrees(&DynamicDecimal::<U76, Int<U256, Box<[u64; 4]>>>::parse("-42.50").unwrap());
-    agrees(&GrowingDecimal::<U100>::from_le_words(&[], false, -3).unwrap());
-    agrees(&GrowingDecimal::<U100>::parse("-123.450").unwrap());
-    agrees(&GrowingDecimal::<U4096>::parse(&std::format!("-{}", "9".repeat(120))).unwrap());
+
+    // `GrowingDecimal` uses `Compact<u32>` length in SCALE vs fixed `u32` in Borsh.
+    let v150 = GrowingDecimal::<U100>::parse("-1.50").unwrap();
+    assert_eq!(
+      ::borsh::to_vec(&v150).unwrap(),
+      [0x01, 0x01, 0x00, 0x00, 0x00, 0x96, 0x02, 0x00, 0x00, 0x00]
+    );
+    assert_eq!(v150.encode(), [0x01, 0x04, 0x96, 0x02, 0x00, 0x00, 0x00]);
   }
 }

@@ -7,8 +7,8 @@ use karat::{
   ArchiveError, ArchivedValue, CheckedValue, Decimal, DynamicDecimal, FixedBits, FixedBytes,
   FixedHash, Float, HalfEven, Int, NonZeroInt, NonZeroUint, Rounded, RoundingMode, Saturating,
   Scaled, Uint, Wrapping, X87,
-  traits::ArchiveValue,
-  typenum::{U0, U1, U2, U7, U9, U12, U15, U64, U76, U101, U256},
+  traits::{ArchiveValue, VariableScale},
+  typenum::{U0, U1, U2, U7, U9, U12, U15, U18, U28, U64, U76, U96, U101, U256},
 };
 use rkyv::{
   Archive, Archived, Deserialize, Serialize,
@@ -490,4 +490,81 @@ fn archive_dynamic_decimal_access_and_scale() {
       valid_box.into_parts()
     );
   }
+
+  // `-1.50` from `DynamicDecimal<U9, i64>` has the 12 bytes of `DynamicDecimal<U18, i64>`:
+  // width follows the storage, not the digit bound.
+  let expected_150_i64 = [
+    0x6a, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02, 0x00, 0x00, 0x00,
+  ];
+  let mut buf12 = [0u8; 12];
+  assert_eq!(
+    &*write(
+      &DynamicDecimal::<U9, i64>::parse("-1.50").unwrap(),
+      &mut buf12
+    ),
+    &expected_150_i64
+  );
+  assert_eq!(
+    &*write(
+      &DynamicDecimal::<U18, i64>::parse("-1.50").unwrap(),
+      &mut buf12
+    ),
+    &expected_150_i64
+  );
+  assert_eq!(
+    &*write(
+      &DynamicDecimal::<U18, Int<U64, [u32; 2]>>::parse("-1.50").unwrap(),
+      &mut buf12
+    ),
+    &expected_150_i64
+  );
+  assert_eq!(
+    &*write(
+      &DynamicDecimal::<U18, Int<U64, [u64; 1]>>::parse("-1.50").unwrap(),
+      &mut buf12
+    ),
+    &expected_150_i64
+  );
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    assert_eq!(
+      rkyv::to_bytes::<Failure>(
+        &DynamicDecimal::<U18, Int<U64, Box<[u32; 2]>>>::parse("-1.50").unwrap()
+      )
+      .unwrap()
+      .as_slice(),
+      &expected_150_i64
+    );
+    assert_eq!(
+      rkyv::to_bytes::<Failure>(
+        &DynamicDecimal::<U18, Int<U64, Box<[u64; 1]>>>::parse("-1.50").unwrap()
+      )
+      .unwrap()
+      .as_slice(),
+      &expected_150_i64
+    );
+  }
+
+  // One coefficient over `[u32; 3]` whose twelve bytes all differ (`0x01..=0x0c`), scale `2`.
+  let distinct = DynamicDecimal::<U28, Int<U96, [u32; 3]>>::from_le_words(
+    &[0x0807_0605_0403_0201, 0x0c0b_0a09],
+    false,
+    2,
+  )
+  .unwrap();
+  let expected_distinct = [
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x02, 0x00, 0x00, 0x00,
+  ];
+  let mut buf16 = [0u8; 16];
+  let distinct_bytes = write(&distinct, &mut buf16);
+  assert_eq!(&*distinct_bytes, &expected_distinct);
+  assert_eq!(
+    read::<DynamicDecimal<U28, Int<U96, [u32; 3]>>>(&distinct_bytes)
+      .checked()
+      .unwrap()
+      .try_to_native()
+      .unwrap()
+      .into_parts(),
+    distinct.into_parts()
+  );
 }

@@ -11,7 +11,7 @@ use karat::{
   DynamicDecimal, Int, Uint,
   rand::UniformDynamicDecimal,
   traits::VariableScale,
-  typenum::{U2, U9, U18, U19, U28, U38, U64, U76, U96, U256},
+  typenum::{U2, U9, U18, U19, U28, U38, U64, U76, U96, U128, U256},
 };
 
 use super::{ScriptedU32Rng, SplitMix64};
@@ -225,6 +225,22 @@ fn dynamic_single_value_and_errors() {
     .unwrap_err(),
     Error::EmptyRange
   );
+  assert_eq!(
+    Uniform::new(
+      D2::from_parts(50, 0).unwrap(),
+      D2::from_parts(99, 1).unwrap()
+    )
+    .unwrap_err(),
+    Error::EmptyRange
+  );
+  assert_eq!(
+    Uniform::new_inclusive(
+      D2::from_parts(50, 0).unwrap(),
+      D2::from_parts(99, 1).unwrap()
+    )
+    .unwrap_err(),
+    Error::EmptyRange
+  );
 
   // NonFinite errors (no common scale within `D` digits).
   assert_eq!(
@@ -369,6 +385,59 @@ fn dynamic_cross_storage_determinism() {
       .collect();
     assert_eq!(native_seq, box_seq);
     assert_eq!(native_seq, grow_seq);
+  }
+
+  // One seed and the same bounds yield identical `(coefficient, scale)` sequences across `i128`,
+  // `Int<U128, [u32; 4]>`, its `Box`, and `GrowingDecimal<U38>`, for a 1-word span and a 2-word
+  // span.
+  fn sample_128_parts<T>(seed: u64, lo: &str, hi: &str) -> Vec<(i128, i32)>
+  where
+    T: VariableScale + ::rand::distr::uniform::SampleUniform,
+  {
+    let dist = Uniform::new_inclusive(T::parse(lo).unwrap(), T::parse(hi).unwrap()).unwrap();
+    let mut rng = SplitMix64::new(seed);
+    (0..32)
+      .map(|_| {
+        dist
+          .sample(&mut rng)
+          .to_precision::<DynamicDecimal<U38, i128>>()
+          .unwrap()
+          .into_parts()
+      })
+      .collect()
+  }
+
+  for (seed, lo_str, hi_str) in [
+    // 1-word span: `12_500_000_000_075` (44 bits, 1 u64 word).
+    (
+      0x1357_9bdf_2468_ace0u64,
+      "-50000000000.25",
+      "75000000000.50",
+    ),
+    // 2-word span: `3 * 10^22` (75 bits, 2 u64 words).
+    (
+      0x2468_ace0_1357_9bdfu64,
+      "-100000000000000000000.00",
+      "200000000000000000000.00",
+    ),
+  ] {
+    let native = sample_128_parts::<DynamicDecimal<U38, i128>>(seed, lo_str, hi_str);
+    let array = sample_128_parts::<DynamicDecimal<U38, Int<U128, [u32; 4]>>>(seed, lo_str, hi_str);
+    assert_eq!(native, array);
+
+    #[cfg(any(feature = "std", feature = "alloc"))]
+    {
+      use karat::GrowingDecimal;
+
+      assert_eq!(
+        native,
+        sample_128_parts::<DynamicDecimal<U38, Int<U128, Box<[u32; 4]>>>>(seed, lo_str, hi_str)
+      );
+      assert_eq!(
+        native,
+        sample_128_parts::<GrowingDecimal<U38>>(seed, lo_str, hi_str)
+      );
+    }
   }
 }
 

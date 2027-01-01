@@ -3,7 +3,8 @@
 use ::schemars::JsonSchema;
 use karat::{
   DynamicDecimal, Int, Uint,
-  typenum::{U9, U18, U19, U28, U64, U76, U96, U256},
+  traits::VariableScale,
+  typenum::{U9, U18, U19, U28, U29, U64, U76, U96, U256},
 };
 use regex::Regex;
 use serde_json::json;
@@ -34,6 +35,7 @@ fn dynamic_decimal_schemas() {
       .is_some_and(|d| !d.is_empty())
   );
   assert_eq!(s9.get("x-rust-type"), Some(&json!("karat::DynamicDecimal")));
+  assert_eq!(s9.get("maxLength"), Some(&json!(41)));
   assert_eq!(
     s9.get("x-karat-digits"),
     Some(&json!({ "digits": 9, "signed": true }))
@@ -61,6 +63,7 @@ fn dynamic_decimal_schemas() {
       .and_then(|v| v.as_str())
       .is_some_and(|d| !d.is_empty())
   );
+  assert_eq!(u19.get("maxLength"), Some(&json!(40)));
   assert_eq!(
     u19.get("x-karat-digits"),
     Some(&json!({ "digits": 19, "signed": false }))
@@ -69,6 +72,53 @@ fn dynamic_decimal_schemas() {
   assert_eq!(Signed28::schema_name(), "DynamicDecimal_28");
   assert_eq!(Unsigned28::schema_name(), "UnsignedDynamicDecimal_28");
   assert_eq!(Signed76::schema_name(), "DynamicDecimal_76");
+
+  // `maxLength` equals `longest_text(D)` for signed rows (and one less for unsigned): both
+  // `-(10^D - 1) @ i32::MAX` and `-1 @ 38` fit within `maxLength`, and one of them attains it.
+  fn check_max_length<T: VariableScale + JsonSchema>(expected: usize) {
+    let schema = raw_schema::<T>();
+    let max_len = schema
+      .get("maxLength")
+      .and_then(|v| v.as_u64())
+      .expect("maxLength") as usize;
+    assert_eq!(max_len, expected);
+
+    let nines = "9".repeat(T::DIGITS as usize);
+    let exp_base = if T::SIGNED {
+      T::parse(&format!("-{nines}")).unwrap()
+    } else {
+      T::parse(&nines).unwrap()
+    };
+    let extreme_exp = T::from_parts(exp_base.into_parts().0, i32::MAX).unwrap();
+    let plain_base = if T::SIGNED {
+      T::parse("-1").unwrap()
+    } else {
+      T::parse("1").unwrap()
+    };
+    let extreme_plain = T::from_parts(plain_base.into_parts().0, 38).unwrap();
+
+    let len_exp = extreme_exp.to_string().len();
+    let len_plain = extreme_plain.to_string().len();
+    assert!(len_exp <= max_len, "exp text len {len_exp} > {max_len}");
+    assert!(
+      len_plain <= max_len,
+      "plain text len {len_plain} > {max_len}"
+    );
+    assert_eq!(
+      len_exp.max(len_plain),
+      max_len,
+      "neither extreme attained maxLength {max_len} (exp={len_exp}, plain={len_plain})"
+    );
+  }
+
+  check_max_length::<Signed9>(41);
+  check_max_length::<Signed28>(41);
+  check_max_length::<DynamicDecimal<U29, i128>>(42);
+  check_max_length::<Signed76>(89);
+  check_max_length::<Unsigned19>(40);
+  check_max_length::<Unsigned28>(40);
+  check_max_length::<DynamicDecimal<U29, u128>>(41);
+  check_max_length::<DynamicDecimal<U76, Uint<U256, [u64; 4]>>>(88);
 
   // Pattern validates Display outputs (plain and exponent) and rejects invalid strings.
   let signed_re = Regex::new(s9.get("pattern").unwrap().as_str().unwrap()).unwrap();
@@ -146,18 +196,22 @@ fn dynamic_heap_and_growing_schemas() {
     assert_eq!(raw_schema::<Tri76>(), raw_schema::<Inline76>());
   }
 
-  assert_eq!(GrowingDecimal::<U18>::schema_name(), "GrowableDecimal_18");
+  assert_eq!(GrowingDecimal::<U18>::schema_name(), "DynamicDecimal_18");
   assert_eq!(
     GrowingDecimal::<U18>::schema_id(),
-    "karat::GrowableDecimal<18>"
+    "karat::DynamicDecimal<18, signed>"
+  );
+  assert_eq!(
+    raw_schema::<GrowingDecimal<U18>>(),
+    raw_schema::<DynamicDecimal<U18, i64>>()
   );
   assert_eq!(
     GrowingDecimal::<U4096>::schema_name(),
-    "GrowableDecimal_4096"
+    "DynamicDecimal_4096"
   );
   assert_eq!(
     GrowingDecimal::<U4096>::schema_id(),
-    "karat::GrowableDecimal<4096>"
+    "karat::DynamicDecimal<4096, signed>"
   );
   let g4096 = raw_schema::<GrowingDecimal<U4096>>();
   assert_eq!(g4096.get("type"), Some(&json!("string")));
@@ -165,6 +219,7 @@ fn dynamic_heap_and_growing_schemas() {
     g4096.get("pattern"),
     Some(&json!(r"^-?[0-9]+(\.[0-9]+)?(e-?[0-9]+)?$"))
   );
+  assert_eq!(g4096.get("maxLength"), Some(&json!(4096 + 13)));
   assert!(
     g4096
       .get("description")
@@ -173,15 +228,15 @@ fn dynamic_heap_and_growing_schemas() {
   );
   assert_eq!(
     g4096.get("x-rust-type"),
-    Some(&json!("karat::GrowableDecimal"))
+    Some(&json!("karat::DynamicDecimal"))
   );
   assert_eq!(
     g4096.get("x-karat-digits"),
     Some(&json!({ "digits": 4096, "signed": true }))
   );
 
-  // Signed, unsigned, and growing with identical `D = U18` coexist in `$defs` with zero
-  // definition collisions, while equivalent storage representations deduplicate cleanly.
+  // Signed storages (including `GrowingDecimal<U18>`) deduplicate to a single `DynamicDecimal_18`
+  // definition in `$defs`, while unsigned stays distinct as `UnsignedDynamicDecimal_18`.
   let mut generator = SchemaGenerator::default();
   let ref_signed = generator.subschema_for::<DynamicDecimal<U18, i64>>();
   let ref_signed_arr = generator.subschema_for::<DynamicDecimal<U18, Int<U64, [u64; 1]>>>();
@@ -192,22 +247,18 @@ fn dynamic_heap_and_growing_schemas() {
     &json!({"$ref": "#/$defs/DynamicDecimal_18"})
   );
   assert_eq!(ref_signed_arr, ref_signed);
+  assert_eq!(ref_growing, ref_signed);
   assert_eq!(
     ref_unsigned.as_value(),
     &json!({"$ref": "#/$defs/UnsignedDynamicDecimal_18"})
   );
-  assert_eq!(
-    ref_growing.as_value(),
-    &json!({"$ref": "#/$defs/GrowableDecimal_18"})
-  );
-  assert_eq!(generator.definitions().len(), 3);
+  assert_eq!(generator.definitions().len(), 2);
 }
 
 #[cfg(feature = "serde")]
 #[test]
 fn dynamic_serde_outputs_match_schema_pattern() {
   use ::serde_full::{Serialize, de::DeserializeOwned};
-  use karat::traits::VariableScale;
 
   fn check<T>(values: &[T])
   where
@@ -216,11 +267,19 @@ fn dynamic_serde_outputs_match_schema_pattern() {
   {
     let schema = raw_schema::<T>();
     assert_eq!(schema.get("type"), Some(&json!("string")));
+    let max_len = schema
+      .get("maxLength")
+      .and_then(|v| v.as_u64())
+      .expect("maxLength") as usize;
     let re = Regex::new(schema.get("pattern").unwrap().as_str().unwrap()).unwrap();
     for v in values {
       let json = serde_json::to_string(v).expect("serde_json serialize");
       let text: String = serde_json::from_str(&json).expect("JSON string");
       assert!(re.is_match(&text), "pattern rejected serde text {text:?}");
+      assert!(
+        text.len() <= max_len,
+        "serde text {text:?} exceeds maxLength {max_len}"
+      );
       let back: T = serde_json::from_str(&json).expect("serde_json deserialize");
       assert_eq!(back.into_parts(), v.clone().into_parts());
     }

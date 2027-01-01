@@ -4,7 +4,7 @@ use ::borsh::{BorshDeserialize, BorshSerialize, io::ErrorKind};
 use karat::{
   DynamicDecimal, Int, Uint,
   traits::VariableScale,
-  typenum::{U2, U9, U18, U19, U28, U38, U76, U96, U256},
+  typenum::{U2, U9, U18, U19, U28, U38, U64, U76, U96, U256},
 };
 
 const SCALES: [i32; 5] = [0, 2, -3, i32::MIN, i32::MAX];
@@ -114,6 +114,73 @@ fn dynamic_fixed_golden_bytes() {
     0x39, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff,
   ];
   assert_eq!(round_trip_parts(&u, Some(12)), expected_u);
+
+  // `-1.50` from `DynamicDecimal<U9, i64>` has the 12 bytes of `DynamicDecimal<U18, i64>`:
+  // width follows the storage, not the digit bound.
+  let expected_150_i64 = [
+    0x6a, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02, 0x00, 0x00, 0x00,
+  ];
+  let d9_i64 = DynamicDecimal::<U9, i64>::parse("-1.50").unwrap();
+  let d18_i64 = DynamicDecimal::<U18, i64>::parse("-1.50").unwrap();
+  assert_eq!(round_trip_parts(&d9_i64, Some(12)), expected_150_i64);
+  assert_eq!(round_trip_parts(&d18_i64, Some(12)), expected_150_i64);
+
+  // Equal bytes across `i64`, `Int<U64, [u32; 2]>`, `Int<U64, [u64; 1]>`, and their `Box`.
+  let d18_u32 = DynamicDecimal::<U18, Int<U64, [u32; 2]>>::parse("-1.50").unwrap();
+  let d18_u64 = DynamicDecimal::<U18, Int<U64, [u64; 1]>>::parse("-1.50").unwrap();
+  assert_eq!(round_trip_parts(&d18_u32, Some(12)), expected_150_i64);
+  assert_eq!(round_trip_parts(&d18_u64, Some(12)), expected_150_i64);
+  let multi_i64 = round_trip_parts(
+    &DynamicDecimal::<U18, i64>::parse("-123456789012.345").unwrap(),
+    Some(12),
+  );
+  assert_eq!(
+    round_trip_parts(
+      &DynamicDecimal::<U18, Int<U64, [u32; 2]>>::parse("-123456789012.345").unwrap(),
+      Some(12)
+    ),
+    multi_i64
+  );
+  assert_eq!(
+    round_trip_parts(
+      &DynamicDecimal::<U18, Int<U64, [u64; 1]>>::parse("-123456789012.345").unwrap(),
+      Some(12)
+    ),
+    multi_i64
+  );
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    let d18_box_u32 = DynamicDecimal::<U18, Int<U64, Box<[u32; 2]>>>::parse("-1.50").unwrap();
+    let d18_box_u64 = DynamicDecimal::<U18, Int<U64, Box<[u64; 1]>>>::parse("-1.50").unwrap();
+    assert_eq!(round_trip_parts(&d18_box_u32, Some(12)), expected_150_i64);
+    assert_eq!(round_trip_parts(&d18_box_u64, Some(12)), expected_150_i64);
+    assert_eq!(
+      round_trip_parts(
+        &DynamicDecimal::<U18, Int<U64, Box<[u32; 2]>>>::parse("-123456789012.345").unwrap(),
+        Some(12)
+      ),
+      multi_i64
+    );
+    assert_eq!(
+      round_trip_parts(
+        &DynamicDecimal::<U18, Int<U64, Box<[u64; 1]>>>::parse("-123456789012.345").unwrap(),
+        Some(12)
+      ),
+      multi_i64
+    );
+  }
+
+  // One coefficient over `[u32; 3]` whose twelve bytes all differ (`0x01..=0x0c`), scale `2`.
+  let distinct = DynamicDecimal::<U28, Int<U96, [u32; 3]>>::from_le_words(
+    &[0x0807_0605_0403_0201, 0x0c0b_0a09],
+    false,
+    2,
+  )
+  .unwrap();
+  let expected_distinct = [
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x02, 0x00, 0x00, 0x00,
+  ];
+  assert_eq!(round_trip_parts(&distinct, Some(16)), expected_distinct);
 }
 
 #[test]
@@ -224,7 +291,15 @@ fn dynamic_heap_and_growing_round_trips() {
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
 fn dynamic_growing_golden_bytes() {
-  use karat::{GrowingDecimal, typenum::U100};
+  use karat::{
+    GrowingDecimal,
+    typenum::{U100, U4096, U1048576},
+  };
+
+  // `-1.50` -> sign=1, len=1 LE, mag=0x96, scale=2 LE.
+  let v150 = GrowingDecimal::<U100>::parse("-1.50").unwrap();
+  let expected_150 = [0x01, 0x01, 0x00, 0x00, 0x00, 0x96, 0x02, 0x00, 0x00, 0x00];
+  assert_eq!(round_trip_parts(&v150, Some(10)), expected_150);
 
   // `-123.45` -> sign=1, len=2 LE, mag=0x3039 LE (`[0x39, 0x30]`), scale=2 LE.
   let v = GrowingDecimal::<U100>::parse("-123.45").unwrap();
@@ -237,6 +312,35 @@ fn dynamic_growing_golden_bytes() {
   let z = GrowingDecimal::<U100>::from_le_words(&[], false, -3).unwrap();
   let expected_z = [0x00, 0x00, 0x00, 0x00, 0x00, 0xfd, 0xff, 0xff, 0xff];
   assert_eq!(round_trip_parts(&z, Some(9)), expected_z);
+
+  // Bytes written by `GrowingDecimal<U18>` read back identically as `GrowingDecimal<U4096>`.
+  let g18 = GrowingDecimal::<U18>::parse("-1234567890123456.78").unwrap();
+  let g18_bytes = ::borsh::to_vec(&g18).unwrap();
+  let g4096 = ::borsh::from_slice::<GrowingDecimal<U4096>>(&g18_bytes).unwrap();
+  assert_eq!(g4096.into_parts(), g18.into_parts());
+
+  // Bytes match Borsh's own `(bool, Vec<u8>, i32)` encoding across compact/length boundaries.
+  for (idx, &byte_len) in [0usize, 1, 63, 64, 16_383, 16_384].iter().enumerate() {
+    let negative = byte_len > 0 && idx % 2 == 1;
+    let scale = (idx as i32) * 5 - 7;
+    let mut mag_bytes: Vec<u8> = (0..byte_len)
+      .map(|i| ((i * 37 + idx * 13 + 1) & 0xff) as u8)
+      .collect();
+    if let Some(last) = mag_bytes.last_mut() {
+      *last |= 0x80;
+    }
+    let words: Vec<u64> = mag_bytes
+      .chunks(8)
+      .map(|chunk| {
+        let mut buf = [0u8; 8];
+        buf[..chunk.len()].copy_from_slice(chunk);
+        u64::from_le_bytes(buf)
+      })
+      .collect();
+    let val = GrowingDecimal::<U1048576>::from_le_words(&words, negative, scale).unwrap();
+    let expected = ::borsh::to_vec(&(negative, mag_bytes, scale)).unwrap();
+    assert_eq!(round_trip_parts(&val, Some(expected.len())), expected);
+  }
 }
 
 #[cfg(any(feature = "std", feature = "alloc"))]
