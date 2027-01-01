@@ -2112,6 +2112,16 @@ mod dynamic_bench {
       let wide_b_text = format!("{}.5678", "2345678901".repeat(200));
       let wide_a = <GrowableDecimal>::parse(&wide_a_text).unwrap();
       let wide_b = <GrowableDecimal>::parse(&wide_b_text).unwrap();
+      let small_odd = <GrowableDecimal>::parse("0.07").unwrap();
+      let small_mixed = <GrowableDecimal>::parse("0.75").unwrap();
+      let small_fine = <GrowableDecimal>::parse("0.000007").unwrap();
+      let small_rate = <GrowableDecimal>::parse("1.05").unwrap();
+      let small_zeros = <GrowableDecimal>::parse("1500.00").unwrap();
+      let factor = <GrowableDecimal>::parse("1543.125").unwrap();
+      let mid_product = mid_b.try_mul(&factor).unwrap();
+      let wide_product = wide_b.try_mul(&factor).unwrap();
+      assert_eq!(mid_product.div_exact(&mid_b).unwrap(), factor);
+      assert_eq!(wide_product.div_exact(&wide_b).unwrap(), factor);
 
       let mut group = c.benchmark_group("dynamic_linear/growable");
       group.bench_function("small_add_borrowed", |b| {
@@ -2159,6 +2169,74 @@ mod dynamic_bench {
               .div_round(black_box(&wide_b), 100, RoundingMode::HalfEven)
               .unwrap(),
           )
+        });
+      });
+      group.bench_function("one", |b| {
+        b.iter(|| black_box(<GrowableDecimal>::one()));
+      });
+      group.bench_function("small_div_round_odd", |b| {
+        b.iter(|| {
+          black_box(
+            black_box(&small_a)
+              .div_round(black_box(&small_odd), 6, RoundingMode::HalfEven)
+              .unwrap(),
+          )
+        });
+      });
+      group.bench_function("small_div_exact", |b| {
+        b.iter(|| {
+          black_box(
+            black_box(&small_a)
+              .div_exact(black_box(&small_step))
+              .unwrap(),
+          )
+        });
+      });
+      group.bench_function("d304_div_exact", |b| {
+        b.iter(|| {
+          black_box(
+            black_box(&mid_product)
+              .div_exact(black_box(&mid_b))
+              .unwrap(),
+          )
+        });
+      });
+      group.bench_function("d2004_div_exact", |b| {
+        b.iter(|| {
+          black_box(
+            black_box(&wide_product)
+              .div_exact(black_box(&wide_b))
+              .unwrap(),
+          )
+        });
+      });
+      group.bench_function("small_rem_mixed", |b| {
+        b.iter(|| {
+          black_box(
+            black_box(&small_a)
+              .try_rem(black_box(&small_mixed))
+              .unwrap(),
+          )
+        });
+      });
+      group.bench_function("small_rem_coarse", |b| {
+        b.iter(|| black_box(black_box(&small_b).try_rem(black_box(&small_fine)).unwrap()));
+      });
+      group.bench_function("small_pow_20", |b| {
+        b.iter(|| black_box(black_box(&small_rate).try_pow(black_box(20)).unwrap()));
+      });
+      group.bench_function("small_hash_zeros", |b| {
+        b.iter(|| black_box(hash_one(black_box(&small_zeros))));
+      });
+      group.bench_function("small_from_f64", |b| {
+        b.iter(|| black_box(<GrowableDecimal>::exact_from_f64(black_box(0.1)).unwrap()));
+      });
+      group.bench_function("d2004_display", |b| {
+        let mut text = String::with_capacity(wide_a_text.len());
+        b.iter(|| {
+          text.clear();
+          write!(&mut text, "{}", black_box(&wide_a)).unwrap();
+          black_box(text.as_bytes());
         });
       });
       group.finish();
