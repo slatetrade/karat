@@ -192,3 +192,67 @@ fn chunk_shapes() {
   shape::<U100, Join<Four, Join<Block, Twice<Block>>>>();
   shape::<U8192, Page>();
 }
+
+#[test]
+fn dynamic_storages() {
+  const SCALES: [i32; 5] = [0, 2, -3, i32::MIN, i32::MAX];
+
+  fn exercise<T>(expected_len: usize)
+  where
+    T: Field + VariableScale + Eq + Hash + Debug + core::fmt::Display,
+    T::Repr: PartialEq + Debug,
+  {
+    assert_eq!(size_of::<ArchivedValue<T>>(), expected_len);
+    let max_text = "9".repeat(T::DIGITS as usize);
+    let min_text = format!("-{max_text}");
+    for scale in SCALES {
+      let zero = T::default().rescale_exact(scale).unwrap();
+      let bytes = encode(&zero);
+      let checked = access::<T>(&bytes).checked().unwrap();
+      assert_eq!(
+        checked.try_to_native().unwrap().into_parts(),
+        zero.into_parts()
+      );
+
+      let max_base = T::parse(&max_text).unwrap();
+      let max_val = T::from_parts(max_base.into_parts().0, scale).unwrap();
+      let max_bytes = encode(&max_val);
+      let max_checked = access::<T>(&max_bytes).checked().unwrap();
+      assert_eq!(
+        max_checked.try_to_native().unwrap().into_parts(),
+        max_val.clone().into_parts()
+      );
+      same(max_val);
+
+      if T::SIGNED {
+        let min_base = T::parse(&min_text).unwrap();
+        let min_val = T::from_parts(min_base.into_parts().0, scale).unwrap();
+        let min_bytes = encode(&min_val);
+        let min_checked = access::<T>(&min_bytes).checked().unwrap();
+        assert_eq!(
+          min_checked.try_to_native().unwrap().into_parts(),
+          min_val.clone().into_parts()
+        );
+        same(min_val);
+      }
+    }
+  }
+
+  exercise::<DynamicDecimal<U9, i32>>(8);
+  exercise::<DynamicDecimal<U18, i64>>(12);
+  exercise::<DynamicDecimal<U38, i128>>(20);
+  exercise::<DynamicDecimal<U28, Int<U96, [u32; 3]>>>(16);
+  exercise::<DynamicDecimal<U76, Int<U256, [u64; 4]>>>(36);
+  exercise::<DynamicDecimal<U19, u64>>(12);
+  exercise::<DynamicDecimal<U28, Uint<U96, [u32; 3]>>>(16);
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    exercise::<DynamicDecimal<U76, Int<U256, std::boxed::Box<[u64; 4]>>>>(36);
+    exercise::<DynamicDecimal<U76, Int<U256, std::rc::Rc<[u64; 4]>>>>(36);
+    #[cfg(target_has_atomic = "ptr")]
+    exercise::<DynamicDecimal<U76, Int<U256, std::sync::Arc<[u64; 4]>>>>(36);
+  }
+  #[cfg(all(feature = "triomphe", target_has_atomic = "ptr"))]
+  exercise::<DynamicDecimal<U76, Int<U256, triomphe::Arc<[u64; 4]>>>>(36);
+}
