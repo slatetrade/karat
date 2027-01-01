@@ -713,7 +713,10 @@ fn dynamic_and_growing_share_one_scalar_in_schema() {
     "expected one DynamicDecimal_18 scalar in SDL:\n{sdl}"
   );
   assert_eq!(
-    sdl.matches("scalar ").count(),
+    sdl
+      .lines()
+      .filter(|line| line.starts_with("scalar "))
+      .count(),
     1,
     "expected exactly one scalar declaration in SDL:\n{sdl}"
   );
