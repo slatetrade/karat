@@ -7,12 +7,12 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
-  div::{divide, quotient_raw_growable},
+  div::{divide, with_quotient},
   order::{count_digits, divisible_by_5_slice},
   text::take19,
   words::{
-    bit_length, cmp_mag, ensure, fits_decimal, mul_pow10_assign, room, space, trailing_zero_bits,
-    trim_slice, trimmed_len,
+    bit_length, cmp_mag, cmp_pow10, ensure, fits_decimal, space, trailing_zero_bits, trim_slice,
+    trimmed_len, with_scaled,
   },
 };
 use crate::{
@@ -290,29 +290,13 @@ pub(crate) fn exact_ratio(
 
 /// Returns `floor(log10(a / b))` for trimmed positive magnitudes `a` and `b`.
 fn order_ratio(a: &[u64], b: &[u64]) -> Result<i64, DynamicDecimalError> {
-  let la = count_digits(a)?;
-  let lb = count_digits(b)?;
-  let f = i64::from(la) - i64::from(lb);
-  let smaller = if f == 0 {
-    matches!(cmp_mag(a, b), Ordering::Less)
-  } else if f > 0 {
-    let gap = f as u32;
-    let cap = room(la)?.max(b.len());
-    let mut scaled_b = space(cap)?;
-    scaled_b[..b.len()].copy_from_slice(b);
-    let mut used = b.len();
-    mul_pow10_assign(&mut scaled_b, &mut used, gap)?;
-    matches!(cmp_mag(a, &scaled_b[..used]), Ordering::Less)
-  } else {
-    let gap = (-f) as u32;
-    let cap = room(lb)?.max(a.len());
-    let mut scaled_a = space(cap)?;
-    scaled_a[..a.len()].copy_from_slice(a);
-    let mut used = a.len();
-    mul_pow10_assign(&mut scaled_a, &mut used, gap)?;
-    matches!(cmp_mag(&scaled_a[..used], b), Ordering::Less)
+  let (la, lb) = (count_digits(a)?, count_digits(b)?);
+  let order = match la.cmp(&lb) {
+    Ordering::Equal => cmp_mag(a, b),
+    Ordering::Greater => with_scaled(b, la - lb, |b| cmp_mag(a, b))?,
+    Ordering::Less => with_scaled(a, lb - la, |a| cmp_mag(a, b))?,
   };
-  Ok(if smaller { f - 1 } else { f })
+  Ok(i64::from(la) - i64::from(lb) - i64::from(order.is_lt()))
 }
 
 /// Divides `lhs` by `rhs` and rounds once to precisely `digits` significant digits under `mode`.
@@ -339,24 +323,18 @@ pub(crate) fn significant_ratio(
   }
 
   let neg = a_neg ^ b_neg;
-  let order = order_ratio(a, b)?;
-  let k = i64::from(p) - 1 - order;
-  let mut target_scale = i64::from(a_scale) - i64::from(b_scale) + k;
-  let (mut q, mut q_used) = quotient_raw_growable(neg, a, b, k, Some(mode), max_digits)?;
-  if count_digits(&q[..q_used])? > p {
-    // Rounding carried to 10^p: drop one zero to 10^(p - 1) and decrease scale by 1.
-    let (next_used, rem10) = take19(&mut q, q_used, 1);
-    debug_assert_eq!(rem10, 0);
-    q_used = next_used;
-    target_scale -= 1;
+  let k = i64::from(p) - 1 - order_ratio(a, b)?;
+  let (mut value, _) = with_quotient(neg, a, b, k, Some(mode), max_digits, |quotient| {
+    Ok(Growable::from_words(neg, quotient))
+  })?;
+  let mut scale = i64::from(a_scale) - i64::from(b_scale) + k;
+  if cmp_pow10(value.live(), p)?.is_eq() {
+    // Rounding has carried to `10^p`, which is `10^(p - 1)` at one decimal place less.
+    (value.used, _) = take19(&mut value.words, value.used, 1);
+    scale -= 1;
   }
-
-  let checked_scale =
-    i32::try_from(target_scale).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
-  if !fits_decimal(&q[..q_used], max_digits)? {
-    return Err(DynamicDecimalError::OutOfRange);
-  }
-  Ok((Growable::from_parts_raw(neg, q_used, q), checked_scale))
+  let scale = i32::try_from(scale).map_err(|_| DynamicDecimalError::ScaleOutOfRange)?;
+  Ok((value, scale))
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
