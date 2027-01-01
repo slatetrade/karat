@@ -56,6 +56,7 @@ BYTES = TypeError, "expected bytes"
 RANGE = OverflowError, "the value is outside the range of the type"
 NEGATIVE = OverflowError, "an unsigned value cannot be negative"
 SCALE = OverflowError, "the decimal scale exceeds 65535"
+DYN_SCALE = OverflowError, "the decimal scale is outside i32"
 INEXACT = ValueError, "the type cannot hold the value exactly"
 NONFINITE = ValueError, "a decimal cannot hold infinity or NaN"
 ZERO = ValueError, "a nonzero integer is required"
@@ -408,6 +409,77 @@ def decimals():
         directions("boxed_quote", D("-1.2300"), (raw, 4))
         fails(INEXACT, k.read_boxed_quote, D("1E-9"))
         writes(k.write_boxed_quote, D("-1.23"), (raw, 1))
+    dynamic_decimals()
+
+
+def dynamic_decimals():
+    directions("dyn_i64", D("0"), (0, 0))
+    directions("dyn_i64", D("12.3400"), (123400, 4))
+    directions("dyn_i64", D("0.00"), (0, 2))
+    directions("dyn_i64", D("-5.000"), (-5000, 3))
+    directions("dyn_i64", D("1E+3"), (1, -3))
+    # The scale is the negated exponent, so the two ends of `i32` differ.
+    directions("dyn_i64", D("1E+2147483648"), (1, -2147483648))
+    fails(DYN_SCALE, k.read_dyn_i64, D("1E-2147483648"))
+    same(k.read_dyn_i64(42), (42, 0))
+    same(k.read_dyn_i64(-999), (-999, 0))
+
+    directions("dyn_u64", D("12.3400"), (123400, 4))
+    directions("dyn_u64", D("1E+3"), (1, -3))
+    same(k.read_dyn_u64(42), (42, 0))
+    for x in (-1, D("-1"), D("-0.00")):
+        fails(NEGATIVE, k.read_dyn_u64, x)
+
+    big_coeff = 10**70 + 12345
+    big_raw = big_coeff.to_bytes(32, "big", signed=True)
+    directions("dyn_i256", D(f"{big_coeff}E-10"), (big_raw, 10))
+    neg_raw = (-123400).to_bytes(32, "big", signed=True)
+    directions("dyn_i256", D("-12.3400"), (neg_raw, 4))
+
+    for name in ("dyn_i64", "dyn_u64", "dyn_i256"):
+        read, _ = pair(name)
+        for x in ("NaN", "-sNaN", "sNaN123", "Infinity", "-Infinity"):
+            fails(NONFINITE, read, D(x))
+        fails(DYN_SCALE, read, D("1E+2147483649"))
+        fails(DYN_SCALE, read, D("1E-2147483649"))
+    fails(RANGE, k.read_dyn_i64, D("1" + "0" * 18))
+    fails(RANGE, k.read_dyn_i64, 10**18)
+    fails(RANGE, k.read_dyn_i64, 10**1000)
+    fails(RANGE, k.read_dyn_u64, D("1" + "0" * 18))
+    with long_construction():
+        oversized = D("1" + "0" * 5000)
+    fails(RANGE, k.read_dyn_i64, oversized)
+
+    # A 3-digit local context must never round a 15-digit value in either direction.
+    with localcontext() as ctx:
+        ctx.prec = 3
+        ctx.traps[decimal.Inexact] = True
+        ctx.traps[decimal.Rounded] = True
+        directions("dyn_i64", D("1234567890.12345"), (123456789012345, 5))
+
+    if k.heap:
+        directions("dyn_boxed", D("-12.3400"), (neg_raw, 4))
+        directions("dyn_boxed", D("1E+3"), ((1).to_bytes(32, "big", signed=True), -3))
+        directions("dyn_growable", D("12.3400"), ("12.3400", 4))
+        directions("dyn_growable", D("1E+3"), ("1e3", -3))
+        long_text = "9" * 350 + "." + "0" * 50
+        with long_construction():
+            long_val = D(long_text)
+        same(k.read_dyn_growable(long_val), (long_text, 50))
+        writes(k.write_dyn_growable, long_val, (long_text, 50))
+        # The longest texts of sixteen words and of seventeen.
+        for digits in (str(2**1024 - 1), "9" * 309):
+            text = f"-{digits}e-2147483647"
+            directions("dyn_growable", D(text), (text, 2147483647))
+        fails(NONFINITE, k.read_dyn_growable, D("NaN"))
+        # The payload makes the text longer than any number that the reader accepts.
+        with long_construction():
+            nan, snan = D("NaN" + "1" * 5000), D("-sNaN" + "1" * 5000)
+        fails(NONFINITE, k.read_dyn_growable, nan)
+        fails(NONFINITE, k.read_dyn_growable, snan)
+        fails(NONFINITE, k.read_dyn_i64, nan)
+        fails(DYN_SCALE, k.read_dyn_growable, D("1E+2147483649"))
+        fails(RANGE, k.read_dyn_growable, 10**5000)
 
 
 def contexts():
@@ -520,7 +592,8 @@ def refusals():
     integer_names = ("u0", "i1", "u64", "i128", "u129", "i256", "u65536", "nzi1",
                      "nzu16", "nzi256", "wrapping", "saturating", "nested")
     index_errors(integer_names)
-    amount_names = ("price", "unsigned", "fraction", "whole", "tick", "quote", "rounded", "large")
+    amount_names = ("price", "unsigned", "fraction", "whole", "tick", "quote", "rounded", "large",
+                    "dyn_i64", "dyn_u64", "dyn_i256")
     sequences = ("bits12", "bytes12", "bytes0", "bits65536")
     small = ("e2m1", "e2m3", "e3m2", "e4m3", "e5m2", "bf16", "half")
     wide = ("extended", "packed", "quad")
@@ -598,6 +671,10 @@ def subclasses():
     fails(RANGE, k.read_i64, Integer(1 << 64))
     fails(RANGE, k.read_price, Integer(1 << 500000))
     same(k.read_quote(Amount("1.2300")), (123000000, 4))
+    same(k.read_dyn_i64(Amount("1.2300")), (12300, 4))
+    same(k.read_dyn_i64(Integer(-5)), (-5, 0))
+    fails(NONFINITE, k.read_dyn_i64, Amount("sNaN"))
+    fails(NEGATIVE, k.read_dyn_u64, Amount("-0.000"))
     fails(NONFINITE, k.read_quote, Amount("sNaN"))
     fails(NEGATIVE, k.read_unsigned, Amount("-0.000"))
     fails(RANGE, k.read_price, Amount("1E+999999"))
