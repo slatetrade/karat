@@ -42,7 +42,8 @@ pub enum WasmError {
   Inexact,
   /// A nonzero integer is required.
   Zero,
-  /// The decimal scale exceeds 65535.
+  /// The decimal scale is out of range: above 65535 for a `Scaled`, or outside `i32` for a
+  /// `DynamicDecimal`.
   ScaleTooLarge,
   /// The length does not match the type.
   Length,
@@ -87,7 +88,7 @@ impl WasmError {
       Self::OutOfRange => "the value is outside the range of the type",
       Self::Inexact => "the type cannot hold the value exactly",
       Self::Zero => "a nonzero integer is required",
-      Self::ScaleTooLarge => "the decimal scale exceeds 65535",
+      Self::ScaleTooLarge => "the decimal scale is out of range",
       Self::Length => "the length does not match the type",
       Self::HighBits => "bits above the width must be zero",
       Self::InvalidHex => "invalid hexadecimal prefix, digits or case",

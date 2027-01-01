@@ -7,8 +7,9 @@ use super::{
   buffer::{render, scratch},
 };
 use crate::{
-  BinaryFloat, FixedDecimal, Float, FloatLayout, FloatRepr, FromFloatError, IntegerBytes,
-  ParseBytesError, ParseError, ParseErrorKind, Scaled, TryFromSliceError,
+  BinaryFloat, DynamicDecimalError, FixedDecimal, Float, FloatLayout, FloatRepr, FromFloatError,
+  IntegerBytes, ParseBytesError, ParseError, ParseErrorKind, Scaled, TryFromSliceError,
+  VariableScale,
   bytes::repr::{decode_hex_nibble, sets_unused_bits},
   layout::Token,
 };
@@ -19,6 +20,18 @@ pub(super) const fn width(bits: u32) -> Result<(), WasmError> {
   } else {
     Ok(())
   }
+}
+
+pub(super) fn dynamic_decimal<T: VariableScale>(text: &str) -> Result<T, WasmError> {
+  T::parse(text).map_err(|e| match e {
+    DynamicDecimalError::NotFinite => WasmError::NonFinite,
+    DynamicDecimalError::OutOfRange => WasmError::OutOfRange,
+    DynamicDecimalError::Negative => WasmError::Negative,
+    DynamicDecimalError::Inexact => WasmError::Inexact,
+    DynamicDecimalError::ScaleOutOfRange => WasmError::ScaleTooLarge,
+    DynamicDecimalError::LimitExceeded => WasmError::TooLong,
+    _ => WasmError::InvalidDecimal,
+  })
 }
 
 // A JS length can be larger than a wasm32 usize. A comparison after narrowing could

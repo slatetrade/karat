@@ -4,8 +4,14 @@ use core::fmt;
 
 use super::WasmError;
 
+// The longest text of a growable decimal: 1,048,576 digits, and the 32 characters that its reader
+// allows beside them.
+#[cfg(any(feature = "std", feature = "alloc"))]
+const MAX_LEN: usize = 1_048_576 + 32;
+
 // The longest allowed input is a Scaled with 308 integral digits, a sign, a point,
 // u16::MAX fractional digits and seven extra characters for an exponent.
+#[cfg(not(any(feature = "std", feature = "alloc")))]
 const MAX_LEN: usize = 308 + u16::MAX as usize + 9;
 
 /// Hands `f` exactly `len` zero bytes.

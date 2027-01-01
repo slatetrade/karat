@@ -9,7 +9,8 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use super::{WasmError, WasmValue, buffer::render, codec, field, sealed};
 use crate::{
-  BytesRepr, Decimal, FitsBytes, FixedDecimal, FixedHash, Layout, ParseError, Scaled, Storage,
+  BytesRepr, Decimal, DynamicDecimal, FitsBytes, FixedDecimal, FixedHash, Layout, ParseError,
+  Scaled, Storage, VariableScale, decimal::text_room,
 };
 #[cfg(feature = "bs58")]
 use crate::{FixedBytes, wasm::base58};
@@ -97,6 +98,23 @@ where
 
   fn to_js(&self) -> Result<JsValue, WasmError> {
     codec::scaled(self, |s| Ok(JsValue::from_str(s)))
+  }
+}
+
+impl<D, R> sealed::Sealed for DynamicDecimal<D, R> where Self: VariableScale {}
+
+impl<D, R> WasmValue for DynamicDecimal<D, R>
+where
+  Self: VariableScale,
+{
+  fn from_js(value: &JsValue) -> Result<Self, WasmError> {
+    let limit = Self::DIGITS.saturating_add(32).max(4096);
+    read(value, limit, false, codec::dynamic_decimal)
+  }
+
+  fn to_js(&self) -> Result<JsValue, WasmError> {
+    let cap = text_room(self);
+    render(cap, format_args!("{self}"), |s| Ok(JsValue::from_str(s)))
   }
 }
 
