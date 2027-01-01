@@ -10,6 +10,17 @@
 //! - [`Scaled`]: the same, with any number of zeros after the `F` fraction digits,
 //!   `(\.[0-9]{1,F}0*)?`, plus `"x-rust-type": "karat::Scaled"` and `"x-karat-digits"`. The only
 //!   text that passes and does not read has more than 65535 fraction digits.
+//! - [`DynamicDecimal`](crate::DynamicDecimal) (including `GrowableDecimal`): `"type": "string"`
+//!   with a description, `maxLength` matching the longest `Display` string, and a pattern matching
+//!   every canonical `serde` (`Display`) string including exponent notation
+//!   (`^-?(0\.0*[0-9]{1,D}|[0-9]{1,D}(\.[0-9]{1,D-1}|e-?[0-9]{1,10})?)$` for signed rows, without
+//!   `-?` for unsigned rows), plus `"x-rust-type": "karat::DynamicDecimal"` and
+//!   `"x-karat-digits"`. Above 1000 digits, where some validators take no count, it is
+//!   `^-?[0-9]+(\.[0-9]+|e-?[0-9]{1,10})?$`. The only texts that pass and do not read have more
+//!   than `D` digits on the two sides of the point together, as `10.0` for two digits, an exponent
+//!   of ten digits whose scale is no `i32`, or, above 1000 digits, more than `D` of them. Signed
+//!   (including `GrowableDecimal`) and unsigned schemas carry distinct names
+//!   (`DynamicDecimal_{D}`, `UnsignedDynamicDecimal_{D}`) and IDs.
 //! - [`FixedBits`], [`FixedBytes`], and [`FixedHash`]: `"type": "string"` matching `"^0x$"` at
 //!   zero bits or `"^0x[0-9a-fA-F]*$"`, whose first digits are bounded for a width that is no
 //!   multiple of 8, with exact `minLength` and `maxLength`.
@@ -26,8 +37,13 @@
 //!   significand, or more than 4932 digits before the point.
 //! - [`Rounded`], [`Wrapping`], and [`Saturating`]: transparent delegation to the inner type.
 //! - [`RoundingMode`]: `"type": "string"` enum matching karat's lowercase `serde` variant names.
+//!
+//! The patterns are written for ECMA-262, the dialect that JSON Schema names, where `$` is the end
+//! of the text. In Python `$` also matches before a last line feed, which karat does not read.
 
 extern crate alloc;
+
+mod dynamic;
 
 use self::alloc::{borrow::Cow, format};
 use ::schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};

@@ -6,12 +6,13 @@ use core::fmt::Display;
 use ::defmt::{Display2Format, Format, Formatter};
 
 use crate::{
-  BoundedCastFrom, BytesRepr, ConvertError, Decimal, DivideError, FitsBits, FitsBytes, FixedBits,
-  FixedBytes, FixedDecimal, FixedHash, Float, FloatLayout, FloatRepr, FromFloatError, Int, IntRepr,
-  Layout, NonZeroInt, NonZeroIntRepr, NonZeroUint, NonZeroUintRepr, ParseBitsError,
-  ParseBytesError, ParseError, ParseFloatError, ParseNumberError, QuantizeError, Rounded,
-  RoundingMode, Saturating, Scaled, Storage, TryFromSliceError, TryNewError, Uint, UintRepr,
-  Wrapping, db::DbError, integer::Parts,
+  BoundedCastFrom, BytesRepr, ConvertError, Decimal, DivideError, DynamicDecimal,
+  DynamicDecimalError, FitsBits, FitsBytes, FixedBits, FixedBytes, FixedDecimal, FixedHash, Float,
+  FloatLayout, FloatRepr, FromFloatError, Int, IntRepr, Layout, NonZeroInt, NonZeroIntRepr,
+  NonZeroUint, NonZeroUintRepr, ParseBitsError, ParseBytesError, ParseError, ParseFloatError,
+  ParseNumberError, QuantizeError, Rounded, RoundingMode, Saturating, Scaled, Storage,
+  TryFromSliceError, TryNewError, Uint, UintRepr, VariableScale, Wrapping, db::DbError,
+  integer::Parts,
 };
 
 // Each arm holds the entire range of the source type, so the borrowed casts are exact even
@@ -86,6 +87,7 @@ macro_rules! display {
 display!(
   [I, F, R] Decimal<I, F, R> where [R: Storage, (I, F): Layout<R>],
   [D] Scaled<D> where [D: FixedDecimal],
+  [D, R] DynamicDecimal<D, R> where [Self: VariableScale],
   [D, P] Rounded<D, P> where [D: Display],
   [B, R] FixedBytes<B, R> where [B: FitsBytes<R>, R: BytesRepr],
   [B, R] FixedHash<B, R> where [B: FitsBytes<R>, R: BytesRepr],
@@ -103,5 +105,6 @@ display!(
   [] ParseNumberError,
   [] ParseBytesError,
   [] TryFromSliceError,
+  [] DynamicDecimalError,
   [] DbError,
 );
