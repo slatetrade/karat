@@ -24,8 +24,8 @@ use super::{
   order::digits_exceed,
   rem::with_remainder,
   words::{
-    FAST_BITS, FAST_WORDS, POW10_U64, bit_length, fits_decimal, mul_pow10_in_place, pow10_bits,
-    scale_up, scaled_bits, trimmed_len, wipe_stack,
+    FAST_BITS, FAST_WORDS, POW10_U64, bit_length, cmp_pow10, fits_decimal, mul_pow10_in_place,
+    pow10_bits, scale_up, scaled_bits, trimmed_len, wipe_stack,
   },
 };
 use crate::{
@@ -101,6 +101,54 @@ where
   Ok(value)
 }
 
+/// Stages a sum for [`stage_add_sub`] that can be longer than the lent words: that of `coarse` with
+/// `gap` zeros and of `fine`, which `bits` bits hold.
+///
+/// It is not inlined, so that a short sum does not pay for the frame of a long one.
+#[inline(never)]
+fn add_long(
+  (coarse_neg, coarse): (bool, &[u64]),
+  (fine_neg, fine): (bool, &[u64]),
+  gap: u32,
+  bits: u64,
+  scale: i32,
+  max_digits: u32,
+) -> Result<StagedResult, DynamicDecimalError> {
+  let opposed = coarse_neg != fine_neg && !fine.is_empty();
+  if gap == 0 && opposed && coarse == fine {
+    return Ok(StagedResult::Words(StagedHead {
+      negative: false,
+      used: 0,
+      scale,
+    }));
+  }
+  // At one scale a difference of two values is a value, and so is a sum with a zero.
+  let mut fits = gap == 0 && (opposed || coarse.is_empty() || fine.is_empty());
+  // `coarse` gets `gap` zeros. A `fine` below `10^gap` is less than one unit of it, so that
+  // `coarse` alone tells whether the result fits. A longer `fine` that adds to it can only make
+  // the result longer.
+  let within = bit_length(fine) < pow10_bits(gap);
+  if gap != 0 && (within || !opposed) {
+    let order = match max_digits.checked_sub(gap) {
+      Some(digits) => cmp_pow10(coarse, digits)?,
+      None => Ordering::Greater,
+    };
+    // Where `coarse` is the power itself, only a difference fits.
+    if order.is_gt() || (order.is_eq() && !opposed) {
+      return Err(DynamicDecimalError::OutOfRange);
+    }
+    fits = within;
+  }
+  let (mut sum, _) = scale_up(coarse, gap, bits)?;
+  let negative = add_in_place(coarse_neg, &mut sum, fine_neg, fine);
+  let used = trimmed_len(&sum);
+  let coeff = Growable::from_parts_raw(negative, used, sum);
+  if !fits && !fits_decimal(coeff.live(), max_digits)? {
+    return Err(DynamicDecimalError::OutOfRange);
+  }
+  Ok(StagedResult::Owned(StagedOwned { coeff, scale }))
+}
+
 /// Validates and stages exact `lhs + rhs` (or `lhs - rhs` when `subtract` is `true`) without
 /// mutating any operand.
 pub(super) fn stage_add_sub<D>(
@@ -131,35 +179,20 @@ where
   };
   // One bit more than the longer operand holds the sum.
   let bits = scaled_bits(coarse, gap).max(bit_length(fine)) + 1;
+  let most = pow10_bits(D::U32);
   // With more bits the scaled operand is above `2 * 10^D`, and the other one is below `10^D`.
-  if bits > pow10_bits(D::U32) + 3 {
+  if bits > most + 3 {
     return Err(DynamicDecimalError::OutOfRange);
   }
   if bits > FAST_BITS {
-    let opposed = coarse_neg != fine_neg;
-    if gap == 0 && opposed && coarse == fine {
-      return Ok(StagedResult::Words(StagedHead {
-        negative: false,
-        used: 0,
-        scale,
-      }));
-    }
-    // Where `fine` takes nothing away and is below `10^gap`, the sum fits exactly if `coarse` has
-    // at most `D - gap` digits. So this is checked before the sum is computed, and not after it.
-    let checked = gap != 0 && (!opposed || fine.is_empty()) && bit_length(fine) < pow10_bits(gap);
-    if checked && !fits_decimal(coarse, D::U32.saturating_sub(gap))? {
-      return Err(DynamicDecimalError::OutOfRange);
-    }
-    let (mut sum, _) = scale_up(coarse, gap, bits)?;
-    let negative = add_in_place(coarse_neg, &mut sum, fine_neg, fine);
-    let used = trimmed_len(&sum);
-    // At one scale a difference of two values is a value, and so is a sum with a zero.
-    let closed = gap == 0 && (opposed || coarse.is_empty() || fine.is_empty());
-    if !checked && !closed && !fits_decimal(&sum[..used], D::U32)? {
-      return Err(DynamicDecimalError::OutOfRange);
-    }
-    let coeff = Growable::from_parts_raw(negative, used, sum);
-    return Ok(StagedResult::Owned(StagedOwned { coeff, scale }));
+    return add_long(
+      (coarse_neg, coarse),
+      (fine_neg, fine),
+      gap,
+      bits,
+      scale,
+      D::U32,
+    );
   }
   let sum = &mut words[..bits.div_ceil(64) as usize];
   // The lent words can hold an earlier sum.
@@ -169,7 +202,8 @@ where
   mul_pow10_in_place(sum, coarse.len(), gap);
   let negative = add_in_place(coarse_neg, sum, fine_neg, fine);
   let used = trimmed_len(sum);
-  if !fits_decimal(&sum[..used], D::U32)? {
+  // A sum of fewer bits than the limit fits.
+  if bits >= most && !fits_decimal(&sum[..used], D::U32)? {
     wipe_stack(words);
     return Err(DynamicDecimalError::OutOfRange);
   }
