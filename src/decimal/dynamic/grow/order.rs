@@ -361,7 +361,10 @@ mod tests {
   use typenum::U256;
 
   use super::{
-    super::words::{format_mag_digits, mul_pow10_assign, pow10_words},
+    super::{
+      text::with_digits,
+      words::{mul_pow10_in_place, pow10_bits, pow10_words, scale_up},
+    },
     *,
   };
 
@@ -373,22 +376,14 @@ mod tests {
       2 => count_digits_u128(u128::from(words[0]) | (u128::from(words[1]) << 64)),
       _ => {
         let bits = bit_length(words);
-        let mut lo = ((u128::from(bits - 1) * 301_029_995) / 1_000_000_000) as u32 + 1;
+        let lo = ((u128::from(bits - 1) * 301_029_995) / 1_000_000_000) as u32 + 1;
         let hi = ((u128::from(bits) * 301_029_996) / 1_000_000_000) as u32 + 1;
         if lo == hi {
           return lo;
         }
-        let (mut pow, mut pow_used) = pow10_words(lo).unwrap();
-        while lo < hi {
-          if matches!(cmp_mag(words, &pow[..pow_used]), Ordering::Less) {
-            return lo;
-          }
-          lo += 1;
-          if lo < hi {
-            mul_pow10_assign(&mut pow, &mut pow_used, 1).unwrap();
-          }
-        }
-        lo
+        assert_eq!(hi, lo + 1);
+        let (pow, used) = pow10_words(lo).unwrap();
+        lo + u32::from(cmp_mag(words, &pow[..used]).is_ge())
       }
     }
   }
@@ -455,7 +450,7 @@ mod tests {
   #[test]
   fn count_digits_matches_text_and_exact_from_39_to_5000() {
     let max_k: u32 = if cfg!(miri) { 60 } else { 5_000 };
-    let (mut pow, mut used) = pow10_words(39).unwrap();
+    let (mut pow, mut used) = scale_up(&[1], 39, pow10_bits(max_k)).unwrap();
     let mut state = 0x1234_5678_9abc_def1_u64;
     for k in 39..=max_k {
       let exact = &pow[..used];
@@ -468,12 +463,11 @@ mod tests {
 
       // Check text length for every boundary in full runs (and every step under Miri).
       if cfg!(miri) || k <= 200 || k >= 4_960 || k.is_multiple_of(25) {
-        let (b_text, b_start) = format_mag_digits(&below).unwrap();
-        assert_eq!(b_text.len() - b_start, k as usize);
-        let (e_text, e_start) = format_mag_digits(exact).unwrap();
-        assert_eq!(e_text.len() - e_start, k as usize + 1);
-        let (a_text, a_start) = format_mag_digits(&above).unwrap();
-        assert_eq!(a_text.len() - a_start, k as usize + 1);
+        let digits =
+          |words: &[u64]| with_digits(words, 0, |text, start| text.len() - start).unwrap();
+        assert_eq!(digits(&below), k as usize);
+        assert_eq!(digits(exact), k as usize + 1);
+        assert_eq!(digits(&above), k as usize + 1);
       }
 
       // Cross-check a few hundred values in between against the exact power-building method.
@@ -493,7 +487,7 @@ mod tests {
       }
 
       if k < max_k {
-        mul_pow10_assign(&mut pow, &mut used, 1).unwrap();
+        used = mul_pow10_in_place(&mut pow, used, 1);
       }
     }
   }
