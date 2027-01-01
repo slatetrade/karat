@@ -324,7 +324,7 @@ fn dynamic_growing_refusals() {
 fn dynamic_growing_multi_chunk_round_trip() {
   use karat::{GrowingDecimal, typenum::U1048576};
 
-  // 625 words = 5,000 bytes > 4,096-byte chunk size (~12,041 decimal digits).
+  // 625 words = 5,000 bytes > 4,096-byte initial cap (~12,041 decimal digits).
   let words: Vec<u64> = (0..625u64)
     .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
     .collect();
@@ -332,4 +332,30 @@ fn dynamic_growing_multi_chunk_round_trip() {
   let encoded = round_trip_parts(&v, None);
   // Header (5) + payload (> 4096) + scale (4).
   assert!(encoded.len() > 5 + 4096 + 4);
+
+  // Chunk (256 B) and initial-cap (4,096 B) boundary lengths.
+  for (idx, &byte_len) in [255usize, 256, 257, 4_095, 4_096, 4_097].iter().enumerate() {
+    let word_count = byte_len.div_ceil(8);
+    let top_bytes = ((byte_len - 1) % 8) + 1;
+    let top_mask = if top_bytes == 8 {
+      u64::MAX
+    } else {
+      (1u64 << (top_bytes * 8)) - 1
+    };
+    let top_msb = 1u64 << ((top_bytes - 1) * 8);
+    let mut mag: Vec<u64> = (0..word_count as u64)
+      .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xa5a5_5a5a_1234_5678)
+      .collect();
+    mag[word_count - 1] = (mag[word_count - 1] & top_mask) | top_msb;
+
+    let negative = idx % 2 == 1;
+    let scale = (idx as i32) * 3 - 5;
+    let val = GrowingDecimal::<U1048576>::from_le_words(&mag, negative, scale).unwrap();
+    let encoded = round_trip_parts(&val, Some(byte_len + 9));
+    assert_eq!(&encoded[1..5], &(byte_len as u32).to_le_bytes());
+
+    let mut trailing_zero = encoded.clone();
+    trailing_zero[5 + byte_len - 1] = 0;
+    assert_invalid_data::<GrowingDecimal<U1048576>>(&trailing_zero);
+  }
 }

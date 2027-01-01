@@ -173,12 +173,12 @@ fn heap_and_growing_round_trips() {
 #[cfg(any(feature = "std", feature = "alloc"))]
 #[test]
 fn growing_multi_chunk_round_trip() {
-  use parity_scale_codec::MemTrackingInput;
+  use parity_scale_codec::{DecodeLimit, MemTrackingInput};
   use typenum::U1048576;
 
   use crate::GrowingDecimal;
 
-  // 625 words = 5,000 bytes > 4,096-byte chunk size (~12,041 decimal digits).
+  // 625 words = 5,000 bytes > 4,096-byte initial cap (~12,041 decimal digits).
   let words: Vec<u64> = (0..625u64)
     .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
     .collect();
@@ -192,6 +192,56 @@ fn growing_multi_chunk_round_trip() {
   assert_eq!(reader.used_mem(), 625 * 8);
   assert!(slice.is_empty());
   assert_eq!(decoded.into_parts(), v.into_parts());
+
+  // Chunk (256 B) and initial-cap (4,096 B) boundary lengths.
+  for (idx, &byte_len) in [255usize, 256, 257, 4_095, 4_096, 4_097].iter().enumerate() {
+    let word_count = byte_len.div_ceil(8);
+    let expected_mem = word_count * size_of::<u64>();
+    let top_bytes = ((byte_len - 1) % 8) + 1;
+    let top_mask = if top_bytes == 8 {
+      u64::MAX
+    } else {
+      (1u64 << (top_bytes * 8)) - 1
+    };
+    let top_msb = 1u64 << ((top_bytes - 1) * 8);
+    let mut mag: Vec<u64> = (0..word_count as u64)
+      .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xa5a5_5a5a_1234_5678)
+      .collect();
+    mag[word_count - 1] = (mag[word_count - 1] & top_mask) | top_msb;
+
+    let negative = idx % 2 == 1;
+    let scale = (idx as i32) * 3 - 5;
+    let val = GrowingDecimal::<U1048576>::from_le_words(&mag, negative, scale).unwrap();
+    let encoded = val.encode();
+    assert_eq!(encoded.len(), byte_len + 9);
+    assert_eq!(val.size_hint(), encoded.len());
+    assert_eq!(val.encoded_size(), encoded.len());
+    assert_eq!(&encoded[1..5], &(byte_len as u32).to_le_bytes());
+    val.using_encoded(|wire| assert_eq!(wire, encoded.as_slice()));
+
+    let mut slice = encoded.as_slice();
+    assert!(GrowingDecimal::<U1048576>::decode_with_depth_limit(0, &mut slice).is_err());
+    let mut slice = encoded.as_slice();
+    assert!(GrowingDecimal::<U1048576>::decode_with_depth_limit(1, &mut slice).is_ok());
+
+    let mut slice = encoded.as_slice();
+    let mut tight = MemTrackingInput::new(&mut slice, expected_mem);
+    assert!(GrowingDecimal::<U1048576>::decode(&mut tight).is_err());
+
+    let mut slice = encoded.as_slice();
+    let mut reader = MemTrackingInput::new(&mut slice, expected_mem + 1);
+    let decoded = GrowingDecimal::<U1048576>::decode(&mut reader).expect("boundary decode");
+    assert_eq!(reader.used_mem(), expected_mem);
+    assert!(slice.is_empty());
+    assert_eq!(decoded.into_parts(), val.into_parts());
+
+    let mut truncated = &encoded[..encoded.len() - 1];
+    assert!(GrowingDecimal::<U1048576>::decode(&mut truncated).is_err());
+    let mut trailing_zero = encoded.clone();
+    trailing_zero[5 + byte_len - 1] = 0;
+    let mut tz_slice = trailing_zero.as_slice();
+    assert!(GrowingDecimal::<U1048576>::decode(&mut tz_slice).is_err());
+  }
 }
 
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -204,31 +254,32 @@ fn growing_refusals_and_memory_tracking() {
 
   use crate::GrowingDecimal;
 
-  // Refusals charge 0 bytes of tracked memory.
-  fn refused<D>(bytes: &[u8])
+  // Header and single-chunk trailing-zero refusals charge 0 bytes; digit-range refusals charge
+  // only the words packed before `fits_decimal`.
+  fn refused<D>(bytes: &[u8], expected_mem: usize)
   where
     GrowingDecimal<D>: VariableScale + DecodeWithMemTracking,
   {
     let mut slice = bytes;
     let mut reader = MemTrackingInput::new(&mut slice, usize::MAX);
     assert!(GrowingDecimal::<D>::decode(&mut reader).is_err());
-    assert_eq!(reader.used_mem(), 0);
+    assert_eq!(reader.used_mem(), expected_mem);
   }
 
   // Invalid sign, negative zero, trailing zero byte, len > max, len == u32::MAX, mag == 10^D.
-  refused::<U100>(&[2, 0, 0, 0, 0, 0, 0, 0, 0]);
-  refused::<U100>(&[1, 0, 0, 0, 0, 0, 0, 0, 0]);
-  refused::<U100>(&[0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
-  refused::<U100>(&[0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0]);
-  refused::<U2>(&[0, 2, 0, 0, 0, 1, 1, 0, 0, 0, 0]);
-  refused::<U100>(&[0, 0xff, 0xff, 0xff, 0xff]);
-  refused::<U1048576>(&[0, 0xff, 0xff, 0xff, 0xff]);
-  refused::<U2>(&[0, 1, 0, 0, 0, 0x64, 0, 0, 0, 0]);
+  refused::<U100>(&[2, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+  refused::<U100>(&[1, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+  refused::<U100>(&[0, 1, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+  refused::<U100>(&[0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0], 0);
+  refused::<U2>(&[0, 2, 0, 0, 0, 1, 1, 0, 0, 0, 0], 0);
+  refused::<U100>(&[0, 0xff, 0xff, 0xff, 0xff], 0);
+  refused::<U1048576>(&[0, 0xff, 0xff, 0xff, 0xff], 0);
+  refused::<U2>(&[0, 1, 0, 0, 0, 0x64, 0, 0, 0, 0], 8);
 
   let mut ten18 = vec![0u8, 8, 0, 0, 0];
   ten18.extend_from_slice(&1_000_000_000_000_000_000u64.to_le_bytes());
   ten18.extend_from_slice(&0i32.to_le_bytes());
-  refused::<U18>(&ten18);
+  refused::<U18>(&ten18, 8);
 
   // Short input claiming 100,000 bytes fails without charging 100,000 bytes.
   let mut short = vec![0u8];
@@ -271,6 +322,29 @@ fn growing_refusals_and_memory_tracking() {
   let mut r = MemTrackingInput::new(&mut s, 17);
   assert!(GrowingDecimal::<U100>::decode(&mut r).is_ok());
   assert_eq!(r.used_mem(), 16);
+
+  // Valid 257-byte growing value (33 words, spanning two 256-byte read chunks) charges exactly
+  // the 33 words it keeps (`33 * size_of::<u64>() == 264` bytes).
+  let mut mag257: Vec<u64> = (0..33u64)
+    .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+    .collect();
+  mag257[32] = 0x7f;
+  let val257 = GrowingDecimal::<U1048576>::from_le_words(&mag257, false, 4).unwrap();
+  let bytes257 = val257.encode();
+  assert_eq!(bytes257.len(), 257 + 9);
+  let exact_mem = 33 * size_of::<u64>();
+  let mut s = bytes257.as_slice();
+  assert!(GrowingDecimal::<U1048576>::decode_with_depth_limit(0, &mut s).is_err());
+  let mut s = bytes257.as_slice();
+  assert!(GrowingDecimal::<U1048576>::decode_with_depth_limit(1, &mut s).is_ok());
+  let mut s = bytes257.as_slice();
+  let mut r = MemTrackingInput::new(&mut s, exact_mem);
+  assert!(GrowingDecimal::<U1048576>::decode(&mut r).is_err());
+  let mut s = bytes257.as_slice();
+  let mut r = MemTrackingInput::new(&mut s, exact_mem + 1);
+  let decoded257 = GrowingDecimal::<U1048576>::decode(&mut r).expect("257-byte decode");
+  assert_eq!(r.used_mem(), exact_mem);
+  assert_eq!(decoded257.into_parts(), val257.into_parts());
 
   // Invalid fixed heap decimal charges 0 memory.
   let bad_heap = [0x7fu8; 36];
