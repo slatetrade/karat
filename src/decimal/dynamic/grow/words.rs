@@ -4,9 +4,13 @@
 use core::cmp::Ordering;
 
 use super::super::DynamicDecimalError;
-use crate::int::{
-  self,
-  work::{WorkBuf, with_scratch},
+use crate::{
+  float::power::wide,
+  int::{
+    self,
+    unsigned::b64,
+    work::{WorkBuf, with_scratch},
+  },
 };
 
 /// Powers of ten `10^0` through `10^19`, each fitting in one `u64` limb.
@@ -150,6 +154,17 @@ pub(crate) fn bit_length(words: &[u64]) -> u64 {
   (words.len() as u64 - 1) * 64 + u64::from(64 - top.leading_zeros())
 }
 
+/// Counts trailing zero bits in a trimmed nonzero little-endian `u64` slice.
+#[inline]
+pub(crate) fn trailing_zero_bits(words: &[u64]) -> u64 {
+  for (i, &w) in words.iter().enumerate() {
+    if w != 0 {
+      return (i as u64) * 64 + u64::from(w.trailing_zeros());
+    }
+  }
+  (words.len() as u64) * 64
+}
+
 /// Returns the value of at most two words.
 #[inline]
 pub(crate) fn join_u128(words: &[u64]) -> u128 {
@@ -190,7 +205,7 @@ pub(crate) fn mul_pow10_assign(
   }
   while exp > 0 {
     let step = exp.min(19);
-    let carry = int::unsigned::b64::scale_assign(&mut buf[..*used], POW10_U64[step as usize]);
+    let carry = b64::scale_assign(&mut buf[..*used], POW10_U64[step as usize]);
     if carry != 0 {
       let next_used = used.checked_add(1).ok_or(DynamicDecimalError::OutOfRange)?;
       ensure(buf, *used, next_used)?;
@@ -207,7 +222,7 @@ pub(crate) fn mul_pow10_assign(
 pub(crate) fn mul_pow10_in_place(words: &mut [u64], mut used: usize, mut exp: u32) -> usize {
   while exp > 0 {
     let step = exp.min(19);
-    let carry = int::unsigned::b64::scale_assign(&mut words[..used], POW10_U64[step as usize]);
+    let carry = b64::scale_assign(&mut words[..used], POW10_U64[step as usize]);
     if carry != 0 {
       words[used] = carry;
       used += 1;
@@ -283,12 +298,10 @@ pub(crate) fn pow10_words(exp: u32) -> Result<(WorkBuf<u64>, usize), DynamicDeci
   Ok((buf, used))
 }
 
-/// Returns the bit length of `10^digits`, exact for every `digits <= 2_097_152`: a product of two
-/// coefficients has up to twice the digits of one.
+/// Returns the bit length of `10^digits`, exact for every `u32`.
 #[inline]
 pub(crate) const fn pow10_bits(digits: u32) -> u64 {
-  // `floor(log2(10) * 2^64)`. Across `1..=2_097_152`, `digits * log2(10)` never approaches an
-  // integer closer than `2^-24`, while truncation error is below `2^-43`.
+  // `floor(log2(10) * 2^64)`. What is cut off changes a result first at 25_372_178_849 digits.
   const LOG2_10_Q64: u128 = 61_278_757_397_652_712_441;
   ((digits as u128 * LOG2_10_Q64) >> 64) as u64 + 1
 }
@@ -315,75 +328,117 @@ pub(crate) fn is_pow10(words: &[u64], exp: u32) -> Result<bool, DynamicDecimalEr
   {
     return Ok(false);
   }
-  with_scaled(&[1], exp, |power| words == power)
+  Ok(cmp_pow10(words, exp)?.is_eq())
 }
 
-/// Compares a trimmed nonzero unsigned magnitude `words` against `10^k` using the leading 256
-/// bits of `5^k` from [`crate::float::power::wide::power`].
+/// Returns the leading 256 bits of a trimmed nonzero magnitude, the first of them set.
+fn leading_bits(words: &[u64]) -> [u64; 4] {
+  let word = |from_top: usize| -> u64 {
+    let at = words.len().checked_sub(from_top + 1);
+    at.map_or(0, |at| words[at])
+  };
+  let shift = word(0).leading_zeros();
+  let mut lead = [0_u64; 4];
+  for (i, slot) in lead.iter_mut().rev().enumerate() {
+    *slot = (word(i) << shift) | word(i + 1).unbounded_shr(64 - shift);
+  }
+  lead
+}
+
+/// Returns the leading 256 bits of the product of two numbers of 256 bits whose first bits are set.
+fn multiply_leading(a: &[u64; 4], b: &[u64; 4]) -> [u64; 4] {
+  let mut product = [0_u64; 8];
+  b64::multiply_basecase(&mut product, a, b);
+  // The product has 511 or 512 bits.
+  let shift = product[7].leading_zeros();
+  core::array::from_fn(|i| (product[i + 4] << shift) | product[i + 3].unbounded_shr(64 - shift))
+}
+
+/// Returns the leading 256 bits of `10^exp` for `4967 < exp <= 2_097_152`, at most 2,538 units of
+/// the last of them above the exact ones, and at most 844 below.
+fn leading_pow10(exp: u32) -> [u64; 4] {
+  // The largest exponent of `wide::power`, which is less than 3 units above the exact power. At
+  // most 423 such powers are multiplied, in 422 products that each lose less than one unit. A unit
+  // of any of them is at most two units of the result.
+  const STEP: u32 = 4967;
+  debug_assert!(exp <= 2_097_152);
+  let (times, rest) = (exp / STEP, exp % STEP);
+  let step = wide::power(STEP as i32);
+  let mut lead = step;
+  for bit in (0..times.ilog2()).rev() {
+    lead = multiply_leading(&lead, &lead);
+    if (times >> bit) & 1 != 0 {
+      lead = multiply_leading(&lead, &step);
+    }
+  }
+  multiply_leading(&lead, &wide::power(rest as i32))
+}
+
+/// Compares the trimmed `words` with `10^exp`, for `exp <= 2_097_152`, without the power itself.
 ///
-/// Returns `Some(true)` if `words < 10^k`, `Some(false)` if `words >= 10^k`, or `None` when
-/// `k > 4967` or the leading 256 bits fall inside the narrow undecided band.
-fn less_than_pow10_fast(words: &[u64], k: u32) -> Option<bool> {
-  if k > 4967 {
-    return None;
-  }
-  let bits = bit_length(words);
-  let pow_bits = (crate::float::power::floor_log2_pow5(k as i32) + k as i32 + 1) as u64;
-  match bits.cmp(&pow_bits) {
-    Ordering::Less => return Some(true),
-    Ordering::Greater => return Some(false),
+/// Unequal bit lengths decide. Then the whole value does up to 38 digits, and its leading 256 bits
+/// above that. Returns `None` for a value of more than 110 digits that agrees with the power in
+/// about 240 bits.
+pub(crate) fn cmp_pow10_in_place(words: &[u64], exp: u32) -> Option<Ordering> {
+  match bit_length(words).cmp(&pow10_bits(exp)) {
     Ordering::Equal => {}
+    order => return Some(order),
   }
-  let n = words.len();
-  let shift = words[n - 1].leading_zeros();
-  let mut v = [0_u64; 4];
-  for j in 0..4 {
-    let hi = if j < n { words[n - 1 - j] } else { 0 };
-    let lo = if j + 1 < n { words[n - 2 - j] } else { 0 };
-    v[3 - j] = if shift == 0 {
-      hi
+  // A word holds both up to 19 digits, and two words do up to 38.
+  if exp <= 19 {
+    return Some(words[0].cmp(&POW10_U64[exp as usize]));
+  }
+  if exp <= 38 {
+    return Some(join_u128(words).cmp(&int::u128::pow10(exp)));
+  }
+  cmp_leading(words, exp)
+}
+
+/// Compares a value of as many bits as `10^exp` with the power by their leading 256 bits, for
+/// [`cmp_pow10_in_place`] and `exp > 38`.
+///
+/// It is not inlined, so that the shorter ways there do not pay for the frame of its arrays.
+#[inline(never)]
+fn cmp_leading(words: &[u64], exp: u32) -> Option<Ordering> {
+  let lead = leading_bits(words);
+  // `power` is at most `margin` units away from the exact leading bits of `10^exp`.
+  let (power, margin): ([u64; 4], u64) = match exp {
+    0..=110 => (wide::power(exp as i32), 0),
+    111..=4967 => (wide::power(exp as i32), 3),
+    _ => (leading_pow10(exp), 1 << 12),
+  };
+  let order = b64::cmp(&lead, &power);
+  let (apart, _) = if order.is_lt() {
+    b64::overflowing_sub(&power, &lead)
+  } else {
+    b64::overflowing_sub(&lead, &power)
+  };
+  if apart[1..] != [0; 3] || apart[0] > margin {
+    return Some(order);
+  }
+  if margin == 0 {
+    // `5^exp` has at most 256 bits, so that the power has zeros alone below the leading ones.
+    return Some(if trailing_zero_bits(words) < u64::from(exp) {
+      Ordering::Greater
     } else {
-      (hi << shift) | (lo >> (64 - shift))
-    };
-  }
-  let p = crate::float::power::wide::power(k as i32);
-  if !matches!(int::unsigned::b64::cmp(&v, &p), Ordering::Less) {
-    return Some(false);
-  }
-  let (v_plus_4, carry) = int::unsigned::b64::overflowing_add(&v, &[4, 0, 0, 0]);
-  if !carry && !matches!(int::unsigned::b64::cmp(&v_plus_4, &p), Ordering::Greater) {
-    return Some(true);
+      Ordering::Equal
+    });
   }
   None
 }
 
+/// Compares the trimmed `words` with `10^exp`, for `exp <= 2_097_152`. Only a value that
+/// [`cmp_pow10_in_place`] leaves open is compared with the power itself, in working space.
+pub(crate) fn cmp_pow10(words: &[u64], exp: u32) -> Result<Ordering, DynamicDecimalError> {
+  match cmp_pow10_in_place(words, exp) {
+    Some(order) => Ok(order),
+    None => with_scaled(&[1], exp, |power| cmp_mag(words, power)),
+  }
+}
+
 /// Tests whether an unsigned magnitude `words` satisfies `words < 10^max_digits`.
-///
-/// The bit lengths decide unless they are equal. Then the whole value does up to 38 digits and its
-/// leading 256 bits up to 4967. The exact `10^D` is built only when these fall in the narrow
-/// undecided band, or for more digits, and it takes a block only above sixteen words.
 pub(crate) fn fits_decimal(words: &[u64], max_digits: u32) -> Result<bool, DynamicDecimalError> {
-  let words = trim_slice(words);
-  if words.is_empty() {
-    return Ok(true);
-  }
-  // A magnitude of fewer bits than `10^D` is below it and one of more bits above it. The words
-  // matter for an equal count alone.
-  match bit_length(words).cmp(&pow10_bits(max_digits)) {
-    Ordering::Less => return Ok(true),
-    Ordering::Greater => return Ok(false),
-    Ordering::Equal => {}
-  }
-  if max_digits <= 19 {
-    return Ok(words.len() == 1 && words[0] < POW10_U64[max_digits as usize]);
-  }
-  if max_digits <= 38 {
-    return Ok(join_u128(words) < int::u128::pow10(max_digits));
-  }
-  if let Some(less) = less_than_pow10_fast(words, max_digits) {
-    return Ok(less);
-  }
-  with_scaled(&[1], max_digits, |power| cmp_mag(words, power).is_lt())
+  Ok(cmp_pow10(trim_slice(words), max_digits)?.is_lt())
 }
 
 /// Formats a trimmed multi-word unsigned magnitude (`words.len() >= 1`) into guarded ASCII decimal
@@ -405,8 +460,7 @@ pub(crate) fn format_mag_digits(
   let mut pos = cap;
 
   while cur_len > 0 {
-    let (next_len, rem) =
-      int::unsigned::b64::div_rem_chunk_assign(&mut scratch, cur_len, POW10_U64[19]);
+    let (next_len, rem) = b64::div_rem_chunk_assign(&mut scratch, cur_len, POW10_U64[19]);
     let mut chunk_buf = [0_u8; 20];
     let start = int::u64::write_digits(rem, &mut chunk_buf);
     let digits = &chunk_buf[start..];

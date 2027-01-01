@@ -18,7 +18,7 @@ pub(super) const fn floor_log10_three_quarters_pow2(exponent: i32) -> i32 {
 
 /// `floor(log2(5^exponent))`, for exponents from -5100 to 5000.
 #[inline]
-pub(crate) const fn floor_log2_pow5(exponent: i32) -> i32 {
+pub(super) const fn floor_log2_pow5(exponent: i32) -> i32 {
   ((exponent as i64 * 38_955_489) >> 24) as i32
 }
 
