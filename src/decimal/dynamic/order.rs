@@ -77,7 +77,7 @@ const fn cmp_mag_u128(
 
 /// Compares two `u128`-backed dynamic decimals by numeric value.
 #[inline]
-const fn cmp_u128(
+pub(super) const fn cmp_u128(
   a_neg: bool,
   a_mag: u128,
   a_scale: i32,
@@ -161,7 +161,7 @@ macro_rules! impl_wide_order_kernels {
 
     /// Compares two wide limb dynamic decimals by numeric value.
     #[inline]
-    const fn $cmp<const N: usize>(
+    pub(super) const fn $cmp<const N: usize>(
       signed: bool,
       a: &[$limb; N],
       a_scale: i32,
@@ -249,7 +249,7 @@ pub(crate) fn hash_nonzero_words<H: Hasher>(
 
 /// Hashes a `u128`-backed dynamic decimal by canonical numeric key.
 #[inline]
-fn hash_key_u128<H: Hasher>(negative: bool, mag: u128, scale: i32, state: &mut H) {
+pub(super) fn hash_key_u128<H: Hasher>(negative: bool, mag: u128, scale: i32, state: &mut H) {
   if mag == 0 {
     hash_zero(state);
     return;
@@ -296,7 +296,7 @@ fn hash_nonzero_b32<const N: usize, H: Hasher>(
 
 /// Hashes a wide `u32` limb dynamic decimal by canonical numeric key without allocating.
 #[inline]
-fn hash_key_b32<const N: usize, H: Hasher>(
+pub(super) fn hash_key_b32<const N: usize, H: Hasher>(
   signed: bool,
   limbs: &[u32; N],
   scale: i32,
@@ -337,7 +337,7 @@ fn used_u64_limbs<const N: usize>(mag: &[u64; N]) -> usize {
 
 /// Hashes a wide `u64` limb dynamic decimal by canonical numeric key without allocating.
 #[inline]
-fn hash_key_b64<const N: usize, H: Hasher>(
+pub(super) fn hash_key_b64<const N: usize, H: Hasher>(
   signed: bool,
   limbs: &[u64; N],
   scale: i32,

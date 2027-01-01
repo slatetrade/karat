@@ -52,6 +52,29 @@ pub(crate) fn exponent_text(
   ascii(&buf[start..])
 }
 
+/// The length of the longest `Display` text of a coefficient of up to `digits` digits, with its sign.
+#[cfg(any(
+  feature = "pyo3",
+  all(feature = "schemars", target_has_atomic = "ptr"),
+  all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) const fn longest_text(digits: u32) -> u32 {
+  // `-<digits>e-2147483647`, or `-0.` and 38 digits.
+  if digits > 28 { digits + 13 } else { 41 }
+}
+
+/// Returns the room that the `Display` text of `value` needs at most. It counts no digits, which
+/// can take a power of ten as long as a growable coefficient.
+#[cfg(any(
+  feature = "pyo3",
+  all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn text_room<T: super::VariableScale>(value: &T) -> usize {
+  // A word has at most 20 digits.
+  let digits = (20 * value.magnitude_len() as u32).min(T::DIGITS);
+  longest_text(digits) as usize
+}
+
 /// Formats a decimal pair `(negative, digits, scale)` for [`Display`](fmt::Display).
 ///
 /// `digits` must be nonempty ASCII decimal digits without leading zeros (`b"0"` for zero, with
@@ -153,7 +176,7 @@ pub(crate) fn format_exp(
 
 /// Formats a `u128`-backed magnitude with `Display` (`marker == None`) or exponent notation.
 #[inline]
-fn write_u128(
+pub(super) fn write_u128(
   f: &mut Formatter<'_>,
   negative: bool,
   magnitude: u128,
@@ -176,7 +199,7 @@ macro_rules! impl_wide_format_kernels {
   ($limb:ident, $mod:ident, $write:ident) => {
     /// Formats a wide limb array with `Display` (`marker == None`) or exponent notation.
     #[inline]
-    fn $write<const N: usize>(
+    pub(super) fn $write<const N: usize>(
       f: &mut Formatter<'_>,
       signed: bool,
       limbs: &[$limb; N],

@@ -72,11 +72,12 @@ mod sealed {
     }
   }
 
-  /// Taken by every method of [`StorageCore`], [`InlineCore`] and [`ConvertFrom`]. A bound
-  /// `R: Storage` or `R: InlineStorage` makes the methods of their sealed supertraits callable from
-  /// any crate, although the traits cannot be named, and several have preconditions. Only this
-  /// crate can make a `Token`, which implements no trait that could make one, such as `Default`,
-  /// and which carries whether the operation may place working space on the heap.
+  /// Taken by every method of [`StorageCore`], [`InlineCore`] and [`ConvertFrom`], and by the
+  /// methods behind `VariableScale` that trust their arguments. A bound `R: Storage`,
+  /// `R: InlineStorage` or `T: VariableScale` makes the methods of their sealed supertraits
+  /// callable from any crate, although the traits cannot be named, and several have preconditions.
+  /// Only this crate can make a `Token`, which implements no trait that could make one, such as
+  /// `Default`, and which carries whether the operation may place working space on the heap.
   pub struct Token(Work);
 
   impl Token {

@@ -3,13 +3,34 @@
 use core::marker::PhantomData;
 
 pub use error::DynamicDecimalError;
+#[cfg(all(feature = "schemars", target_has_atomic = "ptr"))]
+pub(crate) use format::longest_text;
+#[cfg(any(
+  feature = "pyo3",
+  all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) use format::text_room;
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub use grow::{Growable, GrowableDecimal};
 pub use parse::DecimalLimits;
+#[cfg(feature = "async-graphql")]
+pub(crate) use parse::reads_text;
 #[cfg(feature = "zeroize")]
 pub(crate) use rows::{RowDigits, dynamic_array_shapes, dynamic_rows};
-#[cfg(feature = "postgres-types")]
+#[cfg(any(
+  feature = "borsh",
+  feature = "parity-scale-codec",
+  feature = "rkyv",
+  feature = "rand"
+))]
 pub(crate) use traits::sealed::FixedRow;
+#[cfg(any(
+  feature = "borsh",
+  feature = "num-traits",
+  feature = "parity-scale-codec",
+  feature = "rand"
+))]
+pub(crate) use traits::sealed::Sealed;
 pub use traits::{ConstVariableScale, VariableScale};
 
 /// Returns `true` when `T` uses the dynamically growable `Growable` storage.
@@ -328,22 +349,32 @@ mod words;
 ///
 /// # Database and `serde`
 ///
-/// - With `postgres-types`, fixed-width `DynamicDecimal` implements `ToSql` and `FromSql` for
-///   PostgreSQL binary `NUMERIC` (and `NUMERIC[]` / `Option`) for scales `0..=16383`. Negative
-///   scales fail with [`DbError::Scale`](crate::db::DbError::Scale), scales above `16383` fail
-///   with [`DbError::ScaleTooLarge`](crate::db::DbError::ScaleTooLarge), and `NaN`/`Infinity` are
-///   rejected on read. An unscaled `NUMERIC` column preserves `(coefficient, scale)` verbatim; a
-///   column declared with a scale such as `NUMERIC(10, 2)` enforces that scale inside PostgreSQL
-///   and may round finer values on write without error.
+/// - With `postgres-types`, `sqlx-postgres`, or `diesel-postgres`, both fixed-width
+///   `DynamicDecimal` and `GrowableDecimal` implement PostgreSQL binary `NUMERIC` (and `NUMERIC[]`
+///   / `Option`) codecs for scales `0..=16383`. Negative scales fail with
+///   [`DbError::Scale`](crate::db::DbError::Scale), scales above `16383` fail with
+///   [`DbError::ScaleTooLarge`](crate::db::DbError::ScaleTooLarge), values with more than 131,072
+///   integral digits fail with [`DbError::OutOfRange`](crate::db::DbError::OutOfRange), and
+///   `NaN`/`Infinity` are rejected on read. An unscaled `NUMERIC` column preserves
+///   `(coefficient, scale)` verbatim; a column declared with a scale such as `NUMERIC(10, 2)`
+///   enforces that scale inside PostgreSQL and may round finer values on write without error.
+/// - With `sqlx-mysql`, `diesel-mysql`, or `diesel-mariadb`, fixed-width `DynamicDecimal` of at
+///   most 65 digits (checked at compile time) and `GrowableDecimal` (checked at run time up to 65
+///   digits) encode plain fixed-point MySQL `DECIMAL` text for scales `0..=30` (negative scales
+///   fail with [`DbError::Scale`](crate::db::DbError::Scale), scales above `30` with
+///   [`DbError::ScaleTooLarge`](crate::db::DbError::ScaleTooLarge)). SQLite (`sqlx-sqlite`,
+///   `diesel-sqlite`) and `sqlx-any` are intentionally omitted because SQLite has no decimal type;
+///   store values in a text column with `to_string()` and read them back with `parse`.
 /// - With `serde`, `DynamicDecimal` serializes as its exact `Display` string through
 ///   `collect_str` and deserializes from a string only under its default parser limits in both
 ///   human-readable and binary formats. Any non-string input is rejected with the fixed message
 ///   `"expected a decimal value as a string"`, and invalid strings report [`DynamicDecimalError`]
 ///   without echoing the rejected input.
 ///
-/// Of the optional features, `DynamicDecimal` has `serde`, `arbitrary`, `proptest`, `quickcheck`,
-/// `num-traits`, `postgres-types`, `zeroize`, `bytemuck`, `zerocopy`, `rust-decimal` and
-/// `bigdecimal`; every other one that names decimals takes the fixed decimals only.
+/// Of the optional decimal features, `DynamicDecimal` intentionally omits `maths`, `sqlx-sqlite`,
+/// `diesel-sqlite`, and `sqlx-any`, `StandardUniform` of `rand`, and `Zero`, `Num`, and `Bounded`
+/// of `num-traits`. `GrowableDecimal` additionally omits the fixed-layout traits `rkyv`,
+/// `bytemuck`, and `zerocopy`.
 ///
 /// # Compile-time rejections
 ///
@@ -402,6 +433,11 @@ mod words;
 #[cfg_attr(
   feature = "zerocopy",
   derive(zerocopy::Immutable, zerocopy::KnownLayout)
+)]
+#[cfg_attr(
+  feature = "diesel",
+  derive(::diesel::expression::AsExpression, ::diesel::deserialize::FromSqlRow),
+  diesel(sql_type = ::diesel::sql_types::Numeric)
 )]
 #[repr(C)]
 pub struct DynamicDecimal<Digits = typenum::U38, Repr = <Digits as DigitCount>::Signed> {
