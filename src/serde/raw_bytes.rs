@@ -14,8 +14,9 @@
 //! rejected. No digits are read from such a string: `"0xa9059cbb"` is 10 bytes, not 4.
 //!
 //! No width allocates, but for a heap storage of the value read. Writing a value over words, and
-//! reading any value from a sequence, holds the bytes of the value on the stack, in a buffer of the
-//! size of its storage, also for a heap storage.
+//! reading any value from a sequence, holds the bytes of the value in a buffer of the size of its
+//! storage. The buffer is on the stack, but a sequence that is read into a heap storage of more
+//! than `min(512, WORK_STACK)` bytes can take a heap block for it.
 //!
 //! Every other input gets the fixed message `expected an array of bytes`, and so does a sequence
 //! element that is not an integer from `0` to `255`. Bytes of another length get `expected n bytes`

@@ -227,12 +227,14 @@ mod wrappers;
 /// heap storage of any widths and signs, and the functions of the cast traits take a borrowed
 /// source, as in `u256::widen_from(&x)`, which copies the limbs and leaves `x` whole.
 ///
-/// The boxed result builder handles bounds, bit operations, shifts, rotations, byte swaps,
-/// midpoints, absolute differences, roots, the next power of two, mixed sums, wrapping, overflowing
-/// or saturating sums, differences, products and powers, quotients and remainders, greatest common
-/// divisor, extended greatest common divisor, modular sums, differences, negations, products,
-/// powers and inverses, ring inverses and Montgomery reductions, word constructors, byte and limb
-/// readers, conversions from floats and integer casts. It can stage one array of up to
+/// How a result reaches its block is not part of the interface (see
+/// [Working space](crate#working-space)). In this release the boxed result builder handles bounds,
+/// bit operations, shifts, rotations, byte swaps, midpoints, absolute differences, roots, the next
+/// power of two, mixed sums, wrapping, overflowing or saturating sums, differences, products and
+/// powers, quotients and remainders, greatest common divisor, extended greatest common divisor,
+/// modular sums, differences, negations, products, powers and inverses, ring inverses and
+/// Montgomery reductions, word constructors, byte and limb readers, conversions from floats and
+/// integer casts. It can stage one array of up to
 /// `min(512, WORK_STACK)` bytes inline, including padding. A carrying product stages at most one
 /// array; a paired division or an extended greatest common divisor of a small width can stage two
 /// or three arrays, together within the same bytes, and wider `extended_gcd` allocates its three
