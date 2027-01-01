@@ -2106,6 +2106,9 @@ mod dynamic_bench {
       let small_a = <GrowableDecimal>::parse("12345678901234.5678").unwrap();
       let small_b = <GrowableDecimal>::parse("23456789012345.6789").unwrap();
       let small_step = <GrowableDecimal>::parse("0.05").unwrap();
+      let small_tick = <GrowableDecimal>::parse("0.0500").unwrap();
+      let long_a =
+        <GrowableDecimal>::parse(&format!("{}123456.1234", "1234567890".repeat(9))).unwrap();
       let mid_a = <GrowableDecimal>::parse(&format!("{}.1234", "1234567890".repeat(30))).unwrap();
       let mid_b = <GrowableDecimal>::parse(&format!("{}.5678", "2345678901".repeat(30))).unwrap();
       let wide_a_text = format!("{}.1234", "1234567890".repeat(200));
@@ -2132,6 +2135,22 @@ mod dynamic_bench {
         b.iter(|| {
           dst.clone_from(black_box(&small_a));
           dst += black_box(&small_b);
+          black_box(&dst);
+        });
+      });
+      group.bench_function("small_rem_assign_tick", |b| {
+        let mut dst = small_a.clone();
+        b.iter(|| {
+          dst.clone_from(black_box(&small_a));
+          dst %= black_box(&small_tick);
+          black_box(&dst);
+        });
+      });
+      group.bench_function("d100_rem_assign_tick", |b| {
+        let mut dst = long_a.clone();
+        b.iter(|| {
+          dst.clone_from(black_box(&long_a));
+          dst %= black_box(&small_tick);
           black_box(&dst);
         });
       });
