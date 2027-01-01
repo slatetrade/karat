@@ -22,7 +22,7 @@ use crate::{
   db::{
     Coefficient, CoefficientValue, DbError,
     number::{FromNumber, Number},
-    pg_numeric::dynamic::format_mysql_dynamic,
+    pg_numeric::dynamic::check_mysql_dynamic,
     sealed::{FitsCoefficient, FitsMysqlDecimal, FitsMysqlDynamic, FitsMysqlInteger},
   },
   integer::Parts,
@@ -328,9 +328,8 @@ where
   /// scales (`DbError::Scale`), scales above 30 (`DbError::ScaleTooLarge`), and coefficients above
   /// 65 digits (`DbError::OutOfRange`).
   fn encode_by_ref(&self, buf: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
-    let mut text = [0_u8; 68];
-    let s = format_mysql_dynamic(self, &mut text)?;
-    <&str as Encode<'_, MySql>>::encode(s, buf)
+    check_mysql_dynamic(self)?;
+    write_decimal(self, buf)
   }
 }
 

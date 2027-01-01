@@ -25,7 +25,7 @@ use crate::{
   db::{
     DbError,
     number::{FromNumber, Number},
-    pg_numeric::dynamic::format_mysql_dynamic,
+    pg_numeric::dynamic::check_mysql_dynamic,
     sealed::{FitsIntegerColumn, FitsMysqlDecimal, FitsMysqlDynamic, FitsMysqlInteger},
   },
   integer::Parts,
@@ -190,9 +190,8 @@ where
   /// (`DbError::Scale`), scales above 30 (`DbError::ScaleTooLarge`), and coefficients above 65
   /// digits (`DbError::OutOfRange`).
   fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, DB>) -> serialize::Result {
-    let mut text = [0_u8; 68];
-    let s = format_mysql_dynamic(self, &mut text)?;
-    DB::write(Parameter::Text(&s), out)
+    check_mysql_dynamic(self)?;
+    DB::write(Parameter::Text(self), out)
   }
 }
 

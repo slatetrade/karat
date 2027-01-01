@@ -1,4 +1,4 @@
-//! Scale-preserving PostgreSQL binary `NUMERIC` codec and MySQL `DECIMAL` text formatter for
+//! Scale-preserving PostgreSQL binary `NUMERIC` codec and MySQL `DECIMAL` bounds check for
 //! [`DynamicDecimal`](crate::DynamicDecimal) and `GrowingDecimal`.
 //!
 //! Fixed-width storages (`<= 308` digits) use stack-only buffers (`[u64; 16]` and 78 base-10000
@@ -119,11 +119,17 @@ where
   }
 
   if total_digits <= i64::from(MAX_FIXED_DIGITS) {
-    decode_dynamic_fixed(&parsed, d)
+    let mut mag = [0_u64; 16];
+    let used = decode_magnitude(&parsed, d, &mut mag)?;
+    T::from_le_words(&mag[..used], parsed.negative, d).map_err(map_dynamic_err)
   } else {
     #[cfg(any(feature = "std", feature = "alloc"))]
     {
-      decode_dynamic_growing(&parsed, d, total_digits as u32)
+      let bits = u64::from(total_digits as u32) * 3_321_929 / 1_000_000 + 64;
+      let words_cap = (bits as usize).div_ceil(64) + 2;
+      let mut mag = WorkBuf::new(alloc::vec![0_u64; words_cap]);
+      let used = decode_magnitude(&parsed, d, &mut mag)?;
+      T::from_le_words(&mag[..used], parsed.negative, d).map_err(map_dynamic_err)
     }
     #[cfg(not(any(feature = "std", feature = "alloc")))]
     {
@@ -132,9 +138,9 @@ where
   }
 }
 
-/// Stack-only decoder for values with at most 308 digits.
-fn decode_dynamic_fixed<T: VariableScale>(parsed: &Parsed<'_>, d: i32) -> Result<T, DbError> {
-  let mut mag = [0_u64; 16];
+/// Decodes the magnitude of `parsed` at display scale `d` into little-endian words in `mag`,
+/// returning how many words are used.
+fn decode_magnitude(parsed: &Parsed<'_>, d: i32, mag: &mut [u64]) -> Result<usize, DbError> {
   let mut used = 0_usize;
   let append = |scale: u64, chunk: u64| -> Option<()> {
     let carry = b64::mul_limb_in_place(&mut mag[..used], scale, chunk);
@@ -168,53 +174,7 @@ fn decode_dynamic_fixed<T: VariableScale>(parsed: &Parsed<'_>, d: i32) -> Result
     append_digits(prefix, tail, count, append).ok_or(DbError::OutOfRange)?;
   }
 
-  T::from_le_words(&mag[..used], parsed.negative, d).map_err(map_dynamic_err)
-}
-
-/// Heap-backed decoder for validated `Growing` values with more than 308 digits.
-#[cfg(any(feature = "std", feature = "alloc"))]
-fn decode_dynamic_growing<T: VariableScale>(
-  parsed: &Parsed<'_>,
-  d: i32,
-  total_digits: u32,
-) -> Result<T, DbError> {
-  let bits = u64::from(total_digits) * 3_321_929 / 1_000_000 + 64;
-  let words_cap = (bits as usize).div_ceil(64) + 2;
-  let mut mag = WorkBuf::new(alloc::vec![0_u64; words_cap]);
-  let mut used = 0_usize;
-  let append = |scale: u64, chunk: u64| -> Option<()> {
-    let carry = b64::mul_limb_in_place(&mut mag[..used], scale, chunk);
-    if carry != 0 {
-      if used == mag.len() {
-        return None;
-      }
-      mag[used] = carry;
-      used += 1;
-    }
-    Some(())
-  };
-
-  let k = 4 * parsed.last_weight() + d;
-  if k >= 0 {
-    let zeros = u32::try_from(k).map_err(|_| DbError::OutOfRange)?;
-    append_digits(parsed.groups, 0, zeros, append).ok_or(DbError::OutOfRange)?;
-  } else {
-    let drop = u32::try_from(-k).map_err(|_| DbError::Malformed)?;
-    if drop > 3 {
-      return Err(DbError::Malformed);
-    }
-    let (last_bytes, prefix) = parsed.groups.split_last().ok_or(DbError::Malformed)?;
-    let last = u16::from_be_bytes(*last_bytes);
-    let divisor = 10_u16.pow(drop);
-    if !last.is_multiple_of(divisor) {
-      return Err(DbError::Malformed);
-    }
-    let tail = last / divisor;
-    let count = 4 - drop;
-    append_digits(prefix, tail, count, append).ok_or(DbError::OutOfRange)?;
-  }
-
-  T::from_le_words(&mag[..used], parsed.negative, d).map_err(map_dynamic_err)
+  Ok(used)
 }
 
 /// Validates and encodes any [`VariableScale`] decimal (fixed-width or `Growing`) into a borrowed
@@ -282,26 +242,6 @@ where
   }
 }
 
-/// Divides little-endian `limbs` in place by `divisor != 0`, returning the remainder.
-#[cfg(all(
-  any(feature = "std", feature = "alloc"),
-  any(
-    feature = "diesel-postgres",
-    feature = "postgres-types",
-    feature = "sqlx-postgres"
-  )
-))]
-fn div_rem_u64_slice(limbs: &mut [u64], divisor: u64) -> u64 {
-  let mut rem = 0_u128;
-  let d = u128::from(divisor);
-  for limb in limbs.iter_mut().rev() {
-    let cur = (rem << 64) | u128::from(*limb);
-    *limb = (cur / d) as u64;
-    rem = cur % d;
-  }
-  rem as u64
-}
-
 /// Heap-backed PostgreSQL binary `NUMERIC` encoder for large `Growing` values (`> 308` digits).
 #[cfg(all(
   any(feature = "std", feature = "alloc"),
@@ -325,30 +265,25 @@ where
   }
   let n_words = value.magnitude_len();
   let mut mag = WorkBuf::new(alloc::vec![0_u64; n_words]);
-  value
-    .copy_magnitude_to(&mut mag[..])
+  let mut len = value
+    .copy_magnitude_to(&mut mag)
     .map_err(|_| DbError::OutOfRange)?;
 
   let groups_cap = (coeff_digits as usize + 3).div_ceil(4) + 1;
   let mut groups = WorkBuf::new(alloc::vec![0_u16; groups_cap]);
   let mut end = groups_cap;
-  let mut len = n_words;
 
   if !s.is_multiple_of(4) {
     let r = s % 4;
-    let rem = div_rem_u64_slice(&mut mag[..len], 10_u64.pow(r));
-    while len > 0 && mag[len - 1] == 0 {
-      len -= 1;
-    }
+    let (new_len, rem) = b64::div_rem_chunk_assign(&mut mag, len, 10_u64.pow(r));
+    len = new_len;
     end -= 1;
     groups[end] = rem as u16 * 10_u16.pow(4 - r);
   }
 
   while len > 0 {
-    let mut chunk = div_rem_u64_slice(&mut mag[..len], CHUNK);
-    while len > 0 && mag[len - 1] == 0 {
-      len -= 1;
-    }
+    let (new_len, mut chunk) = b64::div_rem_chunk_assign(&mut mag, len, CHUNK);
+    len = new_len;
     let top = len == 0;
     for _ in 0..4 {
       if top && chunk == 0 {
@@ -365,17 +300,14 @@ where
   Ok(write(&numeric))
 }
 
-/// Formats any [`VariableScale`] decimal as plain fixed-point MySQL `DECIMAL` text with no
-/// exponent, checking scale (`0..=30`) and coefficient digits (`<= 65`) at run time.
+/// Checks that `value` fits a MySQL `DECIMAL` column: scale in `0..=30` and at most 65 coefficient
+/// digits.
 #[cfg(any(
   feature = "diesel-mariadb",
   feature = "diesel-mysql",
   feature = "sqlx-mysql"
 ))]
-pub(in crate::db) fn format_mysql_dynamic<'a, T: VariableScale>(
-  value: &T,
-  out: &'a mut [u8; 68],
-) -> Result<&'a str, DbError> {
+pub(in crate::db) fn check_mysql_dynamic<T: VariableScale>(value: &T) -> Result<(), DbError> {
   let scale = value.scale();
   if scale < 0 {
     return Err(DbError::Scale);
@@ -383,64 +315,8 @@ pub(in crate::db) fn format_mysql_dynamic<'a, T: VariableScale>(
   if scale > 30 {
     return Err(DbError::ScaleTooLarge);
   }
-  let s = scale as usize;
   if value.coefficient_digits() > 65 {
     return Err(DbError::OutOfRange);
   }
-
-  let mut digits = [0_u8; 65];
-  let start = if value.is_zero() {
-    digits[64] = b'0';
-    64
-  } else {
-    // 10^65 - 1 < 2^216, so 4 u64 words always hold the magnitude.
-    let mut mag = [0_u64; 4];
-    let mut cur_len = value
-      .copy_magnitude_to(&mut mag)
-      .map_err(|_| DbError::OutOfRange)?;
-    let mut idx = 65;
-    while cur_len > 0 {
-      let mut rem = 0_u128;
-      for limb in mag[..cur_len].iter_mut().rev() {
-        let cur = (rem << 64) | u128::from(*limb);
-        *limb = (cur / 10) as u64;
-        rem = cur % 10;
-      }
-      while cur_len > 0 && mag[cur_len - 1] == 0 {
-        cur_len -= 1;
-      }
-      idx -= 1;
-      digits[idx] = b'0' + rem as u8;
-    }
-    idx
-  };
-
-  let slice = &digits[start..];
-  let mut pos = 0;
-  if value.is_negative() {
-    out[pos] = b'-';
-    pos += 1;
-  }
-  if s == 0 {
-    out[pos..pos + slice.len()].copy_from_slice(slice);
-    pos += slice.len();
-  } else if slice.len() > s {
-    let int_len = slice.len() - s;
-    out[pos..pos + int_len].copy_from_slice(&slice[..int_len]);
-    pos += int_len;
-    out[pos] = b'.';
-    pos += 1;
-    out[pos..pos + s].copy_from_slice(&slice[int_len..]);
-    pos += s;
-  } else {
-    out[pos] = b'0';
-    out[pos + 1] = b'.';
-    pos += 2;
-    let zeros = s - slice.len();
-    out[pos..pos + zeros].fill(b'0');
-    pos += zeros;
-    out[pos..pos + slice.len()].copy_from_slice(slice);
-    pos += slice.len();
-  }
-  Ok(core::str::from_utf8(&out[..pos]).expect("generated MySQL decimal is ASCII"))
+  Ok(())
 }
