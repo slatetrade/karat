@@ -7,16 +7,13 @@ use super::{
   Growable,
   order::{divisible_by_5_slice, with_stripped},
   round::{add_one_in_place, shift_growable, with_cut},
-  text::append19,
-  words::{
-    byte_space, fits_decimal, format_mag_digits, join_u128, mul_pow10_assign, mul_pow10_in_place,
-    room, trim_slice,
-  },
+  text::{append19, with_digits},
+  words::{fits_decimal, join_u128, mul_pow10_assign, mul_pow10_in_place, room, trim_slice},
 };
 use crate::{
   BinaryFloat, Decimal, DynamicDecimal, DynamicDecimalError, RoundingMode, Scaled, VariableScale,
   decimal::{
-    dynamic::{digits::strip_u128, fixed::fixed_parts, float::out::write_compact},
+    dynamic::{digits::strip_u128, fixed::fixed_parts, format::exponent_text},
     rounded,
   },
   float::dynamic::{
@@ -24,7 +21,7 @@ use crate::{
     read_binary_digits_alloc, read_target_checked, read_target_exact, shortest_parts,
     shortest_parts_f64,
   },
-  int::{self, float::FloatParts, work::WorkBuf},
+  int::{float::FloatParts, work::WorkBuf},
   integer::{
     DecimalInteger, build_expanded_growable_integer, build_integer, magnitude_words_growable,
   },
@@ -37,33 +34,6 @@ use crate::{
 #[inline]
 pub(crate) fn transfer<T>(live: &[u64], f: impl FnOnce(&[u64]) -> T) -> T {
   f(trim_slice(live))
-}
-
-/// Formats nonzero growable parts `(negative, live, scale)` as compact ASCII `[-]<digits>e<exp>`
-/// in guarded bytes of length at most `digits.len() + 13`.
-fn compact_text_growable(
-  negative: bool,
-  live: &[u64],
-  scale: i32,
-) -> Result<(WorkBuf<u8>, usize), DynamicDecimalError> {
-  debug_assert!(!live.is_empty());
-  if live.len() == 1 {
-    let mut digit_buf = [0_u8; 20];
-    let start = int::u64::write_digits(live[0], &mut digit_buf);
-    let digits = &digit_buf[start..];
-    let mut out = byte_space(digits.len() + 13)?;
-    let len = write_compact(negative, digits, 0, scale, &mut out);
-    return Ok((out, len));
-  }
-  let (digit_buf, start) = format_mag_digits(live)?;
-  let digits = &digit_buf[start..];
-  let cap = digits
-    .len()
-    .checked_add(13)
-    .ok_or(DynamicDecimalError::OutOfRange)?;
-  let mut out = byte_space(cap)?;
-  let len = write_compact(negative, digits, 0, scale, &mut out);
-  Ok((out, len))
 }
 
 /// Converts streamed binary float decimal digits into a validated [`Growable`] coefficient at
@@ -390,6 +360,30 @@ where
     import_binary_parts(parts, scale, Some(mode))
   }
 
+  /// Calls `f` with the nonzero `self` as `[-]<digits>e<exponent>`. `f` runs while working space is
+  /// taken, so it asks for none itself.
+  fn with_compact_text<T>(
+    &self,
+    f: impl FnOnce(&str) -> Result<T, DynamicDecimalError>,
+  ) -> Result<T, DynamicDecimalError> {
+    // `e-2147483647`
+    const TAIL: usize = 12;
+    with_digits(self.coefficient.live(), TAIL, |text, mut start| {
+      let mut exponent = [0; TAIL];
+      let exponent = exponent_text(&mut exponent, b'e', -i64::from(self.scale))
+        .map_err(|_| DynamicDecimalError::InvalidSyntax)?;
+      let digits_end = text.len() - TAIL;
+      let end = digits_end + exponent.len();
+      text[digits_end..end].copy_from_slice(exponent.as_bytes());
+      if self.is_negative() {
+        start -= 1;
+        text[start] = b'-';
+      }
+      let text = core::str::from_utf8(&text[start..end]);
+      f(text.map_err(|_| DynamicDecimalError::InvalidSyntax)?)
+    })?
+  }
+
   /// Tells whether the nonzero `self` equals the shortest decimal of a float, which is given by its
   /// sign, its digits and its scale.
   fn equals_shortest(&self, (negative, digits, scale): (bool, u128, i32)) -> bool {
@@ -412,13 +406,10 @@ where
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
   pub fn exact_to_float<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
-    let live = self.coefficient.live();
-    if live.is_empty() {
+    if self.is_zero() {
       return Ok(B::ZERO);
     }
-    let (buf, len) = compact_text_growable(self.coefficient.is_negative(), live, self.scale)?;
-    let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
-    read_target_exact(text)
+    self.with_compact_text(read_target_exact)
   }
 
   /// Converts `self` directly into any [`BinaryFloat`] when `self` equals the shortest decimal of
@@ -428,14 +419,11 @@ where
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
   pub fn shortest_to_float<B: BinaryFloat>(&self) -> Result<B, DynamicDecimalError> {
-    let live = self.coefficient.live();
-    if live.is_empty() {
+    if self.is_zero() {
       return Ok(B::ZERO);
     }
-    let neg = self.coefficient.is_negative();
-    let (buf, len) = compact_text_growable(neg, live, self.scale)?;
-    let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
-    let candidate: B = read_target_checked(text, RoundingMode::HalfEven)?;
+    let candidate: B =
+      self.with_compact_text(|text| read_target_checked(text, RoundingMode::HalfEven))?;
     if self.equals_shortest(shortest_parts(candidate)?) {
       Ok(candidate)
     } else {
@@ -452,13 +440,10 @@ where
     &self,
     mode: RoundingMode,
   ) -> Result<B, DynamicDecimalError> {
-    let live = self.coefficient.live();
-    if live.is_empty() {
+    if self.is_zero() {
       return Ok(B::ZERO);
     }
-    let (buf, len) = compact_text_growable(self.coefficient.is_negative(), live, self.scale)?;
-    let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
-    read_target_checked(text, mode)
+    self.with_compact_text(|text| read_target_checked(text, mode))
   }
 
   /// Converts `self` directly into `f64` only when `f64` represents the exact numeric value.
@@ -467,13 +452,10 @@ where
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
   pub fn exact_to_f64(&self) -> Result<f64, DynamicDecimalError> {
-    let live = self.coefficient.live();
-    if live.is_empty() {
-      return Ok(0.0_f64);
+    if self.is_zero() {
+      return Ok(0.0);
     }
-    let (buf, len) = compact_text_growable(self.coefficient.is_negative(), live, self.scale)?;
-    let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
-    parse_f64_exact(text)
+    self.with_compact_text(parse_f64_exact)
   }
 
   /// Converts `self` directly into `f64` on shortest-decimal agreement, ignoring trailing zeros.
@@ -482,14 +464,11 @@ where
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] or [`DynamicDecimalError::Inexact`].
   pub fn shortest_to_f64(&self) -> Result<f64, DynamicDecimalError> {
-    let live = self.coefficient.live();
-    if live.is_empty() {
-      return Ok(0.0_f64);
+    if self.is_zero() {
+      return Ok(0.0);
     }
-    let neg = self.coefficient.is_negative();
-    let (buf, len) = compact_text_growable(neg, live, self.scale)?;
-    let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
-    let candidate = parse_f64_checked(text, RoundingMode::HalfEven)?;
+    let candidate =
+      self.with_compact_text(|text| parse_f64_checked(text, RoundingMode::HalfEven))?;
     if self.equals_shortest(shortest_parts_f64(candidate)?) {
       Ok(candidate)
     } else {
@@ -503,12 +482,9 @@ where
   ///
   /// Returns [`DynamicDecimalError::OutOfRange`] on overflow.
   pub fn round_to_f64(&self, mode: RoundingMode) -> Result<f64, DynamicDecimalError> {
-    let live = self.coefficient.live();
-    if live.is_empty() {
-      return Ok(0.0_f64);
+    if self.is_zero() {
+      return Ok(0.0);
     }
-    let (buf, len) = compact_text_growable(self.coefficient.is_negative(), live, self.scale)?;
-    let text = core::str::from_utf8(&buf[..len]).map_err(|_| DynamicDecimalError::InvalidSyntax)?;
-    parse_f64_checked(text, mode)
+    self.with_compact_text(|text| parse_f64_checked(text, mode))
   }
 }

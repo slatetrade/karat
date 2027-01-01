@@ -9,7 +9,8 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
-  words::{POW10_U64, format_mag_digits, room, space},
+  order::digit_bounds,
+  words::{POW10_U64, pow10_bits, space, words_for},
 };
 use crate::{
   DecimalLimits, DynamicDecimal, DynamicDecimalError,
@@ -18,34 +19,83 @@ use crate::{
     parse::{UNRESTRICTED, scan_pair},
     traits::sealed,
   },
-  int::{self, work::WorkBuf},
+  int::{
+    self,
+    unsigned::b64,
+    work::{WorkBuf, with_scratch},
+  },
   width::Canonical,
 };
+
+/// The bytes on the stack for the digits of a number: 308 of them, with what stands around them.
+pub(crate) const TEXT_BYTES: usize = 336;
+
+/// Calls `f` with the digits of a trimmed nonzero magnitude in `text[start..text.len() - tail]`,
+/// without leading zeros. A byte before them and `tail <= 12` bytes behind them are free. `f` runs
+/// while working space is taken, so it asks for none itself.
+pub(crate) fn with_digits<T>(
+  words: &[u64],
+  tail: usize,
+  f: impl FnOnce(&mut [u8], usize) -> T,
+) -> Result<T, DynamicDecimalError> {
+  const TEN_19: u64 = POW10_U64[19];
+  const INVERSE: u64 = b64::reciprocal(TEN_19);
+  if let [word] = *words {
+    let lent = with_scratch::<u8, 33, _>(21 + tail, |text| {
+      let start = int::u64::write_digits(word, &mut text[..21]);
+      f(text, start)
+    });
+    return lent.ok_or(DynamicDecimalError::OutOfRange);
+  }
+  // One buffer holds the number, as bytes at the low end, and its digits, which are written from
+  // the high end down while the number shrinks. A number of `d` digits takes at most `d + 7` bytes
+  // in whole words, so that the digits never reach what is left of it, and a byte stays free.
+  let size = usize::try_from(digit_bounds(words).1 + 8 + tail as u32)
+    .map_err(|_| DynamicDecimalError::OutOfRange)?;
+  let lent = with_scratch::<u8, TEXT_BYTES, _>(size, |text| {
+    let (number, _) = text.as_chunks_mut::<8>();
+    for (chunk, word) in number.iter_mut().zip(words) {
+      *chunk = word.to_le_bytes();
+    }
+    let (mut len, mut start) = (words.len(), size - tail);
+    while len > 0 {
+      let (number, _) = text[..8 * len].as_chunks_mut::<8>();
+      let mut rem = 0;
+      for chunk in number.iter_mut().rev() {
+        let (quotient, next) = b64::div_2by1(rem, u64::from_le_bytes(*chunk), TEN_19, INVERSE);
+        *chunk = quotient.to_le_bytes();
+        rem = next;
+      }
+      // One step takes at most one word away.
+      len -= usize::from(number[len - 1] == [0; 8]);
+      let first = int::u64::write_digits(rem, &mut text[..start]);
+      start = if len == 0 { first } else { start - 19 };
+      text[start..first].fill(b'0');
+    }
+    f(text, start)
+  });
+  lent.ok_or(DynamicDecimalError::OutOfRange)
+}
 
 /// Divides the live prefix `words[..used]` in place by `10^k` (`1 <= k <= 19`) and returns
 /// `(new_used, remainder)`.
 #[inline]
 pub(crate) fn take19(words: &mut [u64], used: usize, k: u32) -> (usize, u64) {
   debug_assert!((1..=19).contains(&k));
-  int::unsigned::b64::div_rem_chunk_assign(words, used, POW10_U64[k as usize])
+  b64::div_rem_chunk_assign(words, used, POW10_U64[k as usize])
 }
 
-/// Parses nonzero mantissa digits from `bytes[start..end]` into guarded `u64` words in chunks of
-/// up to 19 decimal digits using `b64::append_chunk_assign`.
+/// Parses the decimal digits of `bytes[start..end]`, the first of which is not zero, in chunks of
+/// up to 19 into a block for every number of `digits` digits. Returns it with the length in use.
 pub(crate) fn append19(
   bytes: &[u8],
   start: usize,
   end: usize,
   digits: u32,
 ) -> Result<(WorkBuf<u64>, usize), DynamicDecimalError> {
-  let cap = room(digits)?;
-  let bits = u64::try_from(cap)
-    .ok()
-    .and_then(|w| w.checked_mul(64))
-    .and_then(|b| u32::try_from(b).ok())
-    .ok_or(DynamicDecimalError::OutOfRange)?;
+  let bits = u32::try_from(pow10_bits(digits)).map_err(|_| DynamicDecimalError::OutOfRange)?;
   let limit = int::input::Limit::new(bits, false, false);
-  let mut words = space(cap)?;
+  let mut words = space(words_for(u64::from(bits))?)?;
   let mut used = 0_usize;
 
   let mut chunk = 0_u64;
@@ -57,9 +107,8 @@ pub(crate) fn append19(
       chunk = chunk * 10 + u64::from(b - b'0');
       count += 1;
       if count == 19 {
-        used =
-          int::unsigned::b64::append_chunk_assign(&mut words, used, POW10_U64[19], chunk, limit)
-            .ok_or(DynamicDecimalError::OutOfRange)?;
+        used = b64::append_chunk_assign(&mut words, used, POW10_U64[19], chunk, limit)
+          .ok_or(DynamicDecimalError::OutOfRange)?;
         chunk = 0;
         count = 0;
       }
@@ -67,14 +116,9 @@ pub(crate) fn append19(
     i += 1;
   }
   if count > 0 {
-    used = int::unsigned::b64::append_chunk_assign(
-      &mut words,
-      used,
-      POW10_U64[count as usize],
-      chunk,
-      limit,
-    )
-    .ok_or(DynamicDecimalError::OutOfRange)?;
+    let scale = POW10_U64[count as usize];
+    used = b64::append_chunk_assign(&mut words, used, scale, chunk, limit)
+      .ok_or(DynamicDecimalError::OutOfRange)?;
   }
   Ok((words, used))
 }
@@ -86,28 +130,14 @@ fn write_growable(
   scale: i32,
   marker: Option<u8>,
 ) -> fmt::Result {
-  let live = coeff.live();
-  if live.is_empty() {
-    return match marker {
-      Some(m) => format_exp(f, false, b"0", scale, m),
-      None => format_pair(f, false, b"0", scale),
-    };
-  }
-  if live.len() == 1 {
-    let mut buf = [0_u8; 20];
-    let start = int::u64::write_digits(live[0], &mut buf);
-    let digits = &buf[start..];
-    return match marker {
-      Some(m) => format_exp(f, coeff.is_negative(), digits, scale, m),
-      None => format_pair(f, coeff.is_negative(), digits, scale),
-    };
-  }
-  let (buf, start) = format_mag_digits(live).map_err(|_| fmt::Error)?;
-  let digits = &buf[start..];
-  match marker {
-    Some(m) => format_exp(f, coeff.is_negative(), digits, scale, m),
+  let mut write = |digits: &[u8]| match marker {
+    Some(marker) => format_exp(f, coeff.is_negative(), digits, scale, marker),
     None => format_pair(f, coeff.is_negative(), digits, scale),
+  };
+  if coeff.is_zero() {
+    return write(b"0");
   }
+  with_digits(coeff.live(), 0, |text, start| write(&text[start..])).unwrap_or(Err(fmt::Error))
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]

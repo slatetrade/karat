@@ -11,10 +11,7 @@ use std::borrow::Cow;
 use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{DynamicDecimal, DynamicDecimalError};
-use crate::{
-  int::{self, work::WorkBuf},
-  width::Canonical,
-};
+use crate::{format::ascii, int::work::WorkBuf, width::Canonical};
 
 pub(crate) mod add;
 pub(crate) mod convert;
@@ -29,7 +26,10 @@ pub(crate) mod round;
 pub(crate) mod text;
 pub(crate) mod words;
 
-use self::words::{fits_decimal, format_mag_digits, trim_slice};
+use self::{
+  text::with_digits,
+  words::{fits_decimal, trim_slice},
+};
 
 /// A signed [`DynamicDecimal`] whose coefficient grows on demand in guarded `u64` words up to `D`
 /// decimal digits (defaulting to [`U4096`](typenum::U4096), maximum
@@ -525,22 +525,17 @@ impl Hash for Growable {
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
 impl fmt::Debug for Growable {
   fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-    let live = self.live();
-    if live.is_empty() {
+    if self.is_zero() {
       return f.write_str("0");
     }
-    if self.negative {
-      f.write_str("-")?;
-    }
-    if live.len() == 1 {
-      let mut buf = [0_u8; 20];
-      let start = int::u64::write_digits(live[0], &mut buf);
-      let text = core::str::from_utf8(&buf[start..]).map_err(|_| fmt::Error)?;
-      return f.write_str(text);
-    }
-    let (digits, start) = format_mag_digits(live).map_err(|_| fmt::Error)?;
-    let text = core::str::from_utf8(&digits[start..]).map_err(|_| fmt::Error)?;
-    f.write_str(text)
+    with_digits(self.live(), 0, |text, mut start| {
+      if self.negative {
+        start -= 1;
+        text[start] = b'-';
+      }
+      f.write_str(ascii(&text[start..])?)
+    })
+    .unwrap_or(Err(fmt::Error))
   }
 }
 
