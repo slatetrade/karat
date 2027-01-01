@@ -85,7 +85,7 @@ fn messages_and_predicates() {
     (
       E::ScaleTooLarge,
       E::is_scale_too_large,
-      "the decimal scale exceeds 65535",
+      "the decimal scale is out of range",
     ),
     (
       E::Length,
@@ -214,6 +214,15 @@ fn buffer_edges() {
     assert_eq!(result, Err(E::InvalidDecimal));
     assert_eq!(buffer::scratch(len, |bytes| Ok(bytes.len())), Ok(len));
   }
+  // With an allocator, the longest text of a growable decimal fits.
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    for len in [65853, 1_048_608] {
+      assert_eq!(buffer::scratch(len, |bytes| Ok(bytes.len())), Ok(len));
+    }
+    assert_eq!(buffer::scratch(1_048_609, |_| Ok(())), Err(E::TooLong));
+  }
+  #[cfg(not(any(feature = "std", feature = "alloc")))]
   assert_eq!(buffer::scratch(65853, |_| Ok(())), Err(E::TooLong));
   assert_eq!(
     buffer::render(3, format_args!("{}{}", 12, 34), |_| Ok(())),

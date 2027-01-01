@@ -29,7 +29,7 @@ const errors = {
   range: 'the value is outside the range of the type',
   inexact: 'the type cannot hold the value exactly',
   zero: 'a nonzero integer is required',
-  scale: 'the decimal scale exceeds 65535',
+  scale: 'the decimal scale is out of range',
   length: 'the length does not match the type',
   high: 'bits above the width must be zero',
   hex: 'invalid hexadecimal prefix, digits or case',
@@ -72,7 +72,7 @@ function kinds() {
   const types = { bigint: 1n, string: '1', number: 1, bytes: new Uint8Array(2) };
   const readers = {
     bigint: [w.wei, w.change, w.payment, w.offset, w.counter, w.position, w.nested],
-    string: [w.price, w.quote, w.tick, w.rounded_price, w.address, w.hash],
+    string: [w.price, w.quote, w.tick, w.rounded_price, w.dyn_i64, w.dyn_u64, w.dyn_i256, w.address, w.hash],
     number: [w.half, w.brain, w.e4m3, w.e5m2, w.e2m3, w.e3m2, w.e2m1],
     bytes: [w.digest, w.flags, w.half_bits, w.extended, w.quad],
   };
@@ -204,6 +204,24 @@ function amounts() {
   equal(w.large_quote(largest), largest);
   equal(w.large_quote('0'.repeat(65852)), '0');
   fails(() => w.large_quote('0'.repeat(65853)), 'long');
+
+  // DynamicDecimal: exact string round-trip preserving trailing zeros and negative scale.
+  equal(w.dyn_i64('12.3400'), '12.3400');
+  equal(w.dyn_i64('0.00'), '0.00');
+  equal(w.dyn_i64('-5.000'), '-5.000');
+  equal(w.dyn_i64('1E+3'), '1e3');
+  equal(w.dyn_u64('12.3400'), '12.3400');
+  equal(w.dyn_i256('1' + '0'.repeat(70) + '.00'), '1' + '0'.repeat(70) + '.00');
+  fails(() => w.dyn_u64('-0.0'), 'negative');
+  fails(() => w.dyn_i64('1' + '0'.repeat(18)), 'range');
+  fails(() => w.dyn_i64('1e2147483649'), 'scale');
+  for (const read of [w.dyn_i64, w.dyn_u64, w.dyn_i256]) {
+    for (const s of ['', '1..2', ' 1', '1e']) fails(() => read(s), 'decimal');
+    for (const s of ['NaN', '-inf', 'Infinity']) fails(() => read(s), 'finite');
+    for (const s of ['\ud800', '1\udfff']) fails(() => read(s), 'surrogate');
+    for (const s of ['é', '1\ud83d\ude80']) fails(() => read(s), 'ascii');
+  }
+  fails(() => w.dyn_i64('0'.repeat(4097)), 'long');
 }
 
 const checked = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
@@ -462,6 +480,22 @@ function storage() {
   equal(w.shared(-1n << 255n), -1n << 255n);
   fails(() => w.shared(0n), 'zero');
   equal(w.boxed_quote('18.44674407370955162100'), '18.44674407370955162100');
+  equal(w.dyn_boxed('-12.3400'), '-12.3400');
+  equal(w.dyn_boxed('1E+3'), '1e3');
+  equal(w.dyn_growable('12.3400'), '12.3400');
+  equal(w.dyn_growable('1E+3'), '1e3');
+  const wideDyn = '9'.repeat(350) + '.' + '0'.repeat(50);
+  equal(w.dyn_growable(wideDyn), wideDyn);
+  // The longest texts of sixteen words and of seventeen.
+  for (const digits of [((1n << 1024n) - 1n).toString(), '9'.repeat(309)]) {
+    const text = `-${digits}e-2147483647`;
+    equal(w.dyn_growable(text), text);
+  }
+  const longDyn = '9'.repeat(70000) + '.5';
+  equal(w.dyn_long(longDyn), longDyn);
+  fails(() => w.dyn_long('0'.repeat(131105)), 'long');
+  fails(() => w.dyn_growable('NaN'), 'finite');
+  fails(() => w.dyn_growable('1e2147483649'), 'scale');
   equal(w.boxed_address(mixed), lower);
   equal(w.rc_flags(hex('0faa')), hex('0faa'));
   if (w.atomic_pointers()) {

@@ -627,6 +627,158 @@ fn decimal_scaled_and_wrappers_roundtrip_and_errors() {
   );
 }
 
+#[test]
+fn dynamic_decimal_graphql_names_strings_and_rejections() {
+  use karat::{
+    DynamicDecimal,
+    typenum::{U18, U76},
+  };
+
+  type SignedDyn = DynamicDecimal<U18, i64>;
+  type UnsignedDyn = DynamicDecimal<U18, u64>;
+  type WideDyn = DynamicDecimal<U76, i256>;
+
+  assert_scalar_name::<SignedDyn>("DynamicDecimal_18");
+  assert_scalar_name::<UnsignedDyn>("UnsignedDynamicDecimal_18");
+  assert_scalar_name::<WideDyn>("DynamicDecimal_76");
+
+  // String round-trips preserve scale and trailing zeros.
+  let v = <SignedDyn as ScalarType>::parse(Value::String("1.50".into())).unwrap();
+  assert_eq!(v.into_parts(), (150, 2));
+  assert_eq!(
+    <SignedDyn as ScalarType>::to_value(&v),
+    Value::String("1.50".into())
+  );
+
+  let exp = <SignedDyn as ScalarType>::parse(Value::String("1e3".into())).unwrap();
+  assert_eq!(exp.into_parts(), (1, -3));
+  assert_eq!(
+    <SignedDyn as ScalarType>::to_value(&exp),
+    Value::String("1e3".into())
+  );
+
+  // Numbers (both integer and float) are rejected; only strings are accepted.
+  assert!(<SignedDyn as ScalarType>::parse(Value::Number(Number::from(1))).is_err());
+  assert!(<SignedDyn as ScalarType>::parse(float_val(1.5)).is_err());
+  assert!(!<SignedDyn as ScalarType>::is_valid(&Value::Number(
+    Number::from(1)
+  )));
+  assert!(<UnsignedDyn as ScalarType>::parse(Value::String("-1.0".into())).is_err());
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    use karat::{GrowableDecimal, typenum::U4096};
+    type BoxDyn = DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>;
+    assert_scalar_name::<BoxDyn>("DynamicDecimal_76");
+    assert_scalar_name::<GrowableDecimal<U4096>>("DynamicDecimal_4096");
+
+    let g = <GrowableDecimal<U4096> as ScalarType>::parse(Value::String("42.500".into())).unwrap();
+    assert_eq!(g.scale(), 3);
+    assert_eq!(
+      <GrowableDecimal<U4096> as ScalarType>::to_value(&g),
+      Value::String("42.500".into())
+    );
+    assert!(
+      <GrowableDecimal<U4096> as ScalarType>::parse(Value::Number(Number::from(42))).is_err()
+    );
+  }
+}
+
+#[test]
+fn dynamic_decimal_is_valid_agrees_with_parse() {
+  use karat::{
+    DynamicDecimal,
+    typenum::{U18, U76},
+  };
+
+  fn check<T: ScalarType>() {
+    assert!(<T as ScalarType>::is_valid(&Value::String("1.50".into())));
+    assert!(!<T as ScalarType>::is_valid(&Value::String("".into())));
+
+    let mut texts = [
+      "",
+      "0",
+      "-0",
+      "1.50",
+      "-1.50",
+      "+7",
+      "1e3",
+      "1.",
+      ".5",
+      "1_0",
+      " 1",
+      "NaN",
+      "-Infinity",
+      "1e2147483648",
+      "1e-2147483648",
+    ]
+    .map(String::from)
+    .to_vec();
+    texts.extend([18, 19, 76, 77, 4096, 4097].map(|digits| "9".repeat(digits)));
+    texts.push(format!("0.{}1", "0".repeat(5_000)));
+
+    for text in texts {
+      let value = Value::String(text);
+      assert_eq!(
+        <T as ScalarType>::is_valid(&value),
+        <T as ScalarType>::parse(value.clone()).is_ok(),
+        "{value:?}"
+      );
+    }
+  }
+
+  check::<DynamicDecimal<U18, i64>>();
+  check::<DynamicDecimal<U18, u64>>();
+  check::<DynamicDecimal<U76, i256>>();
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    use karat::{GrowableDecimal, typenum::U4096};
+    check::<DynamicDecimal<U76, Int<U256, Box<[u64; 4]>>>>();
+    check::<GrowableDecimal<U4096>>();
+  }
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+struct DynamicPairQuery;
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[Object]
+impl DynamicPairQuery {
+  async fn fixed(
+    &self,
+    v: karat::DynamicDecimal<karat::typenum::U18, i64>,
+  ) -> karat::DynamicDecimal<karat::typenum::U18, i64> {
+    v
+  }
+
+  async fn growable(
+    &self,
+    v: karat::GrowableDecimal<karat::typenum::U18>,
+  ) -> karat::GrowableDecimal<karat::typenum::U18> {
+    v
+  }
+}
+
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn dynamic_and_growable_share_one_scalar_in_schema() {
+  let sdl = Schema::new(DynamicPairQuery, EmptyMutation, EmptySubscription).sdl();
+  assert_eq!(
+    sdl.matches("scalar DynamicDecimal_18\n").count(),
+    1,
+    "expected one DynamicDecimal_18 scalar in SDL:\n{sdl}"
+  );
+  assert_eq!(
+    sdl
+      .lines()
+      .filter(|line| line.starts_with("scalar "))
+      .count(),
+    1,
+    "expected exactly one scalar declaration in SDL:\n{sdl}"
+  );
+}
+
 /// A schema keeps the description of the type that it registers first under a name, so a wrapper
 /// gives the one that its inner scalar gives, as an input and as an output.
 #[test]

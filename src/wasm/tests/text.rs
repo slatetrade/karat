@@ -224,3 +224,49 @@ fn checksummed_address() {
     );
   }
 }
+
+#[test]
+fn dynamic_decimal_wasm_codec() {
+  use crate::{
+    DynamicDecimal, Int, VariableScale,
+    typenum::{U18, U76, U256},
+  };
+
+  type D18 = DynamicDecimal<U18, i64>;
+  type U18Dec = DynamicDecimal<U18, u64>;
+  type Wide = DynamicDecimal<U76, Int<U256, [u64; 4]>>;
+
+  assert_eq!(
+    codec::dynamic_decimal::<D18>("1.50").unwrap().into_parts(),
+    (150, 2)
+  );
+  assert_eq!(
+    codec::dynamic_decimal::<D18>("1e3").unwrap().into_parts(),
+    (1, -3)
+  );
+  assert_eq!(
+    codec::dynamic_decimal::<Wide>("-12.3400")
+      .unwrap()
+      .to_string(),
+    "-12.3400"
+  );
+  assert_eq!(codec::dynamic_decimal::<D18>("NaN"), Err(E::NonFinite));
+  assert_eq!(codec::dynamic_decimal::<U18Dec>("-1.0"), Err(E::Negative));
+  assert_eq!(
+    codec::dynamic_decimal::<D18>("1234567890123456789"),
+    Err(E::OutOfRange)
+  );
+  assert_eq!(
+    codec::dynamic_decimal::<D18>("1e-3000000000"),
+    Err(E::ScaleTooLarge)
+  );
+  assert_eq!(codec::dynamic_decimal::<D18>("abc"), Err(E::InvalidDecimal));
+
+  #[cfg(any(feature = "std", feature = "alloc"))]
+  {
+    use crate::{GrowableDecimal, typenum::U4096};
+    let g = codec::dynamic_decimal::<GrowableDecimal<U4096>>("99.500").unwrap();
+    assert_eq!(g.scale(), 3);
+    assert_eq!(g.to_string(), "99.500");
+  }
+}
