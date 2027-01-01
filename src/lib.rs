@@ -2147,11 +2147,12 @@
 //! write a value with `value.to_js()`. A `Result<JsValue, karat::wasm::WasmError>` throws
 //! a JavaScript `Error` on failure without exposing the value.
 //!
-//! Integers use bigints even for one bit. Decimals use strings, and [`Scaled`] treats its
-//! scale as a minimum. Reading a [`Rounded`] is exact too. Byte and bit arrays use `Uint8Array`,
-//! and hashes use prefixed hex of either case without checking EIP-55. With `eip55`, use
-//! `H160::from_js_eip55` or `H160::from_js_eip55_lenient` to check an address. Small floats
-//! use numbers that fit exactly, [`f80`] and [`aliases::f128`] their big-endian bytes.
+//! Integers use bigints even for one bit. Decimals use strings, [`Scaled`] treats its scale as
+//! a minimum, and a [`DynamicDecimal`] keeps its own. Reading a [`Rounded`] is exact too. Byte
+//! and bit arrays use `Uint8Array`, and hashes use prefixed hex of either case without checking
+//! EIP-55. With `eip55`, use `H160::from_js_eip55` or `H160::from_js_eip55_lenient` to check an
+//! address. Small floats use numbers that fit exactly, [`f80`] and [`aliases::f128`] their
+//! big-endian bytes.
 //! With `bs58`, [`FixedBytes`] and [`FixedHash`] read and write plain Base58 strings through
 //! `from_js_base58` and `to_js_base58`.
 //! The `karat::wasm` module describes the limits and raw float encodings. The bindings link

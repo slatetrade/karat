@@ -9,6 +9,7 @@
 //! |---|---|---|
 //! | `Uint`, `Int`, `NonZeroUint`, `NonZeroInt` | `int` | an object with `__index__` |
 //! | `Decimal`, `Scaled` | `decimal.Decimal`, keeping the zeros of `Scaled` | `int` |
+//! | `DynamicDecimal`, `GrowingDecimal` | `decimal.Decimal`, with the same coefficient and exponent | `int` |
 //! | `Rounded`, `Wrapping`, `Saturating` | as the value | as the value |
 //! | `FixedBytes`, `FixedBits` | `bytes`, most significant first | `bytearray` |
 //! | `FixedHash` | `str` with `0x` and lowercase hex | either case or exact-length `bytes` |
@@ -39,13 +40,20 @@
 //! Reading calls `Decimal.__str__` on the base class, but in `_pydecimal` a subclass can still
 //! intercept access to the private attributes that hold its value.
 //!
+//! A `DynamicDecimal` keeps the coefficient and the exponent of the Python value:
+//! `Decimal("1.50")` has the scale 2 and `Decimal("1E+3")` the scale -3, and both are written
+//! back as they were; an `int` is read at the scale 0.
+//!
 //! Small floats preserve both zeros and any infinity the format has. They refuse NaNs
 //! in both directions. The two wide formats preserve every bit, even of a signaling NaN.
 //! Bytes must fill exactly the width rounded up to whole bytes, with any spare high bits zero.
 //!
 //! A wrong type gives `TypeError`, including a missing `__index__` or a non-integer result.
 //! A number outside the range or a scale above 65535 for `Scaled` gives `OverflowError`, even
-//! for zero with 65536 places. Other invalid values, including inexact ones, give `ValueError`.
+//! for zero with 65536 places, as do more digits than a `DynamicDecimal` holds and an exponent
+//! outside `i32`. On a 32-bit Python, whose exponents are shorter, a value that Python cannot
+//! hold is an `OverflowError` on writing. Other invalid values, including inexact ones, give
+//! `ValueError`.
 //!
 //! Exceptions raised in Python by `__index__` keep their tracebacks, even for `TypeError`.
 //! Warnings turned into errors also propagate. A native index method that raises a plain
