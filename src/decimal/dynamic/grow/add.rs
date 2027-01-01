@@ -7,7 +7,7 @@ use typenum::{B1, IsLessOrEqual, NonZero, U1048576, Unsigned};
 
 use super::{
   Growable,
-  ops::{commit_staged, stage_add_sub},
+  ops::{commit_staged, from_stage, stage_add_sub},
   words::FAST_WORDS,
 };
 use crate::{DynamicDecimal, DynamicDecimalError, int, width::Canonical};
@@ -39,15 +39,6 @@ impl<D> DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
-  /// Returns `self + rhs`, or `self - rhs` to `subtract`.
-  fn combine(&self, rhs: &Self, subtract: bool) -> Result<Self, DynamicDecimalError> {
-    let mut words = [0; FAST_WORDS];
-    let staged = stage_add_sub(self, rhs, subtract, &mut words)?;
-    let mut value = Self::zero();
-    commit_staged(&mut value, &mut words, staged);
-    Ok(value)
-  }
-
   /// Computes the exact sum `self + rhs` at `max(self.scale(), rhs.scale())`.
   ///
   /// # Errors
@@ -55,7 +46,7 @@ where
   /// Returns [`DynamicDecimalError::OutOfRange`] if the exact aligned sum exceeds `DIGITS`
   /// coefficient digits.
   pub fn try_add(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-    self.combine(rhs, false)
+    from_stage(|words| stage_add_sub(self, rhs, false, words))
   }
 
   /// Returns `Some(self + rhs)` or `None` if exact addition fails.
@@ -72,7 +63,7 @@ where
   /// Returns [`DynamicDecimalError::OutOfRange`] if the exact aligned difference exceeds `DIGITS`
   /// coefficient digits.
   pub fn try_sub(&self, rhs: &Self) -> Result<Self, DynamicDecimalError> {
-    self.combine(rhs, true)
+    from_stage(|words| stage_add_sub(self, rhs, true, words))
   }
 
   /// Returns `Some(self - rhs)` or `None` if exact subtraction fails.
