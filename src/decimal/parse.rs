@@ -239,6 +239,23 @@ where
   Ok((value, digits.text_scale, true))
 }
 
+/// Tells whether `FromStr` reads `input` as a decimal over `R`, without building it; `scaled` for a
+/// `Scaled`, which also needs a scale of the text that a `u16` holds.
+#[cfg(feature = "async-graphql")]
+pub(crate) fn reads<I, F, R>(input: &[u8], scaled: bool) -> bool
+where
+  R: Storage,
+  (I, F): Layout<R>,
+{
+  scan(
+    input,
+    Decimal::<I, F, R>::INTEGRAL,
+    Decimal::<I, F, R>::FRACTION,
+    R::SIGNED,
+  )
+  .is_ok_and(|digits| !scaled || digits.text_scale.is_some())
+}
+
 /// The error of a value beyond the range of a decimal over `R`: below zero, an unsigned storage
 /// holds nothing.
 fn beyond<R: Storage>(negative: bool) -> ParseError {

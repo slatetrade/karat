@@ -811,6 +811,15 @@ mod sealed {
         Ok(value)
       }
 
+      /// `true` if [`from_str_radix_bits`](Self::from_str_radix_bits) reads `src`, and not as zero
+      /// where `nonzero`. A heap storage builds no value.
+      #[cfg(feature = "async-graphql")]
+      #[inline]
+      fn reads_digits(src: &[u8], radix: u32, bits: u32, nonzero: bool, token: Token) -> bool {
+        Self::from_str_radix_bits(src, radix, bits, token)
+          .is_ok_and(|value| !nonzero || !value.is_zero(Token::new()))
+      }
+
       /// Writes the low `out.len()` bytes of the storage to `out`, least significant first, or most
       /// significant first if `big_endian`. Requires `out.len()` to be at most the bytes of the
       /// storage.
@@ -1587,6 +1596,15 @@ mod sealed {
         return Err(crate::int::parse_errors::ZERO);
       }
       Ok(value)
+    }
+
+    /// `true` if [`negative_hex`](Self::negative_hex) reads `digits`, and not as zero where
+    /// `nonzero`. A heap storage builds no value.
+    #[cfg(feature = "async-graphql")]
+    #[inline]
+    fn reads_negative_hex(digits: &[u8], bits: u32, nonzero: bool, token: Token) -> bool {
+      Self::negative_hex(digits, bits, token)
+        .is_ok_and(|value| !nonzero || !value.is_zero(Token::new()))
     }
 
     /// Negates `self` in place, forwarding overflow before mutating `self`.

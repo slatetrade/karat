@@ -172,7 +172,11 @@ macro_rules! input_rows {
         all(feature = "triomphe", target_has_atomic = "ptr")
       ))]
       Scalar(u128),
-      #[cfg(any(feature = "std", feature = "alloc"))]
+      #[cfg(any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      ))]
       Native(&'a [Limb]),
       #[cfg(any(
         feature = "std",
@@ -203,7 +207,11 @@ macro_rules! input_rows {
       const fn is_zero(&self) -> bool {
         match *self {
           Self::Scalar(value) => value == 0,
-          #[cfg(any(feature = "std", feature = "alloc"))]
+          #[cfg(any(
+            feature = "std",
+            feature = "alloc",
+            all(feature = "triomphe", target_has_atomic = "ptr")
+          ))]
           Self::Native(x) => slice_significant(x) == 0,
           #[cfg(any(
             feature = "std",
@@ -250,7 +258,11 @@ macro_rules! input_rows {
             set_word(out, 0, value as u64);
             set_word(out, 1, (value >> 64) as u64);
           }
-          #[cfg(any(feature = "std", feature = "alloc"))]
+          #[cfg(any(
+            feature = "std",
+            feature = "alloc",
+            all(feature = "triomphe", target_has_atomic = "ptr")
+          ))]
           Self::Native(x) => copy_limbs(out.split_at_mut(x.len()).0, x),
           #[cfg(any(
             feature = "std",
@@ -809,9 +821,10 @@ macro_rules! input_rows {
     fn with_input_work<const N: usize, R>(
       src: input::Input<'_>,
       limit: input::Limit,
+      known: Option<input::Scan>,
       finish: impl FnOnce(Parsed<'_>) -> R,
     ) -> Result<R, ParseIntError> {
-      let plan = input_plan::<N, true>(src, limit, None)?;
+      let plan = input_plan::<N, true>(src, limit, known)?;
       if let Some(value) = plan.scan.scalar {
         if !limit.scalar(value) {
           return Err(limit.overflow());
@@ -870,7 +883,7 @@ macro_rules! input_rows {
         && const { spills(if N >= INPUT_LIMBS { 8 } else { 1 }, N) }
         && !src.radix.is_power_of_two()
       {
-        return with_input_work::<N, _>(src, limit, |value| value.into_array());
+        return with_input_work::<N, _>(src, limit, None, |value| value.into_array());
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = place;
@@ -1010,6 +1023,36 @@ macro_rules! input_rows {
       }
     }
 
+    /// Validates a power-of-two input read-only, and rejects zero where `nonzero`.
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    #[inline]
+    fn binary_scan(
+      src: input::Input<'_>,
+      limit: input::Limit,
+      nonzero: bool,
+      known: Option<input::Scan>,
+    ) -> Result<input::Scan, ParseIntError> {
+      let shift = src.radix.ilog2();
+      let scan = match known {
+        Some(s) => s,
+        None => src.scan::<false>(limit.capacity().div_ceil(shift) as u64),
+      };
+      if !scan.fits_binary(shift, limit) {
+        return Err(limit.overflow());
+      }
+      if scan.end != src.bytes.len() {
+        return Err(parse_errors::INVALID_DIGIT);
+      }
+      if nonzero && scan.count == 0 {
+        return Err(parse_errors::ZERO);
+      }
+      Ok(scan)
+    }
+
     /// Validates a power-of-two input read-only and packs directly into the freshly allocated
     /// owner, avoiding any stack array of the width.
     #[cfg(any(
@@ -1025,24 +1068,11 @@ macro_rules! input_rows {
       alloc_zero: fn() -> P,
       payload_mut: fn(&mut P) -> &mut [Limb; N],
     ) -> Result<P, ParseIntError> {
-      let shift = src.radix.ilog2();
-      let scan = match known {
-        Some(s) => s,
-        None => src.scan::<false>(limit.capacity().div_ceil(shift) as u64),
-      };
-      if !scan.fits_binary(shift, limit) {
-        return Err(limit.overflow());
-      }
-      if scan.end != src.bytes.len() {
-        return Err(parse_errors::INVALID_DIGIT);
-      }
+      let scan = binary_scan(src, limit, nonzero, known)?;
       if scan.count == 0 {
-        return if nonzero {
-          Err(parse_errors::ZERO)
-        } else {
-          Ok(alloc_zero())
-        };
+        return Ok(alloc_zero());
       }
+      let shift = src.radix.ilog2();
       let mut value = alloc_zero();
       let out = payload_mut(&mut value);
       if src.radix == 16 && matches!(src.kind, input::Kind::Text) {
@@ -1066,44 +1096,22 @@ macro_rules! input_rows {
       )
     ))]
     #[inline(never)]
-    fn stack_input_tree_with<const N: usize, P>(
+    fn stack_input_tree_with<const N: usize, R>(
       src: input::Input<'_>,
       plan: input::Plan,
       limit: input::Limit,
-      nonzero: bool,
-      alloc_zero: fn() -> P,
-      payload_mut: fn(&mut P) -> &mut [Limb; N],
-    ) -> Result<P, ParseIntError> {
+      finish: impl FnOnce(Parsed<'_>) -> Result<R, ParseIntError>,
+    ) -> Result<R, ParseIntError> {
       if const { Limb::BITS == 128 } {
         let mut arrays = [[0u128; N]; 8];
         let work = arrays.as_flattened_mut();
         let n = $crate::int::unsigned::b128::input_tree_in(src, plan, limit, work)?;
-        let parsed = Parsed::Wide(work.split_at(n).0);
-        if nonzero && parsed.is_zero() {
-          return Err(parse_errors::ZERO);
-        }
-        let mut value = alloc_zero();
-        let out = payload_mut(&mut value);
-        parsed.write_into(out);
-        if limit.negative {
-          negate_in_place(out);
-        }
-        Ok(value)
+        finish(Parsed::Wide(work.split_at(n).0))
       } else {
         let mut arrays = [[0u64; N]; LIMB_BYTES];
         let work = arrays.as_flattened_mut();
         let n = $crate::int::unsigned::b64::input_tree_in(src, plan, limit, work)?;
-        let parsed = Parsed::Words(work.split_at(n).0);
-        if nonzero && parsed.is_zero() {
-          return Err(parse_errors::ZERO);
-        }
-        let mut value = alloc_zero();
-        let out = payload_mut(&mut value);
-        parsed.write_into(out);
-        if limit.negative {
-          negate_in_place(out);
-        }
-        Ok(value)
+        finish(Parsed::Words(work.split_at(n).0))
       }
     }
 
@@ -1113,15 +1121,13 @@ macro_rules! input_rows {
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     #[inline(never)]
-    fn plain_region_local<const N: usize, P>(
+    fn plain_region_local<const N: usize, R>(
       src: input::Input<'_>,
       start: usize,
       end: usize,
       limit: input::Limit,
-      nonzero: bool,
-      alloc_zero: fn() -> P,
-      payload_mut: fn(&mut P) -> &mut [Limb; N],
-    ) -> Result<P, ParseIntError> {
+      finish: impl FnOnce(Parsed<'_>) -> Result<R, ParseIntError>,
+    ) -> Result<R, ParseIntError> {
       let mut buf = [0; LOCAL_LIMBS];
       let n = smaller(N, LOCAL_LIMBS);
       let used = if src.decimal_text() {
@@ -1129,16 +1135,7 @@ macro_rules! input_rows {
       } else {
         plain_into::<false>(buf.split_at_mut(n).0, src, start, end, limit)?
       };
-      if nonzero && used == 0 {
-        return Err(parse_errors::ZERO);
-      }
-      let mut value = alloc_zero();
-      let out = payload_mut(&mut value);
-      copy_limbs(out.split_at_mut(used).0, buf.split_at(used).0);
-      if limit.negative {
-        negate_in_place(out);
-      }
-      Ok(value)
+      finish(Parsed::Native(buf.split_at(used).0))
     }
 
     #[cfg(any(
@@ -1147,64 +1144,39 @@ macro_rules! input_rows {
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
     #[inline(never)]
-    fn plain_region_array<const N: usize, P>(
+    fn plain_region_array<const N: usize, R>(
       src: input::Input<'_>,
       start: usize,
       end: usize,
       limit: input::Limit,
-      nonzero: bool,
-      alloc_zero: fn() -> P,
-      payload_mut: fn(&mut P) -> &mut [Limb; N],
-    ) -> Result<P, ParseIntError> {
+      finish: impl FnOnce(Parsed<'_>) -> Result<R, ParseIntError>,
+    ) -> Result<R, ParseIntError> {
       let mut buf = [0; N];
       let used = if src.decimal_text() {
         plain_into::<true>(&mut buf, src, start, end, limit)?
       } else {
         plain_into::<false>(&mut buf, src, start, end, limit)?
       };
-      if nonzero && used == 0 {
-        return Err(parse_errors::ZERO);
-      }
-      let mut value = alloc_zero();
-      let out = payload_mut(&mut value);
-      copy_limbs(out.split_at_mut(used).0, buf.split_at(used).0);
-      if limit.negative {
-        negate_in_place(out);
-      }
-      Ok(value)
+      finish(Parsed::Native(buf.split_at(used).0))
     }
 
+    /// Reads the magnitude of `src`, whose radix is no power of two, into working space and gives
+    /// it to `finish`. A `known` scan has kept the scalar of a short one.
     #[cfg(any(
       feature = "std",
       feature = "alloc",
       all(feature = "triomphe", target_has_atomic = "ptr")
     ))]
-    fn read_at_with<const N: usize, P>(
+    fn with_magnitude<const N: usize, R>(
       src: input::Input<'_>,
       limit: input::Limit,
-      nonzero: bool,
       place: Work,
       known: Option<input::Scan>,
-      alloc_zero: fn() -> P,
-      payload_mut: fn(&mut P) -> &mut [Limb; N],
-    ) -> Result<P, ParseIntError> {
-      if src.radix.is_power_of_two() {
-        return binary_at_with::<N, P>(src, limit, nonzero, known, alloc_zero, payload_mut);
-      }
+      finish: impl FnOnce(Parsed<'_>) -> Result<R, ParseIntError>,
+    ) -> Result<R, ParseIntError> {
       #[cfg(any(feature = "std", feature = "alloc"))]
       if place.is_heap() && const { spills(if N >= INPUT_LIMBS { 8 } else { 1 }, N) } {
-        return with_input_work::<N, Result<P, ParseIntError>>(src, limit, |parsed| {
-          if nonzero && parsed.is_zero() {
-            return Err(parse_errors::ZERO);
-          }
-          let mut value = alloc_zero();
-          let out = payload_mut(&mut value);
-          parsed.write_into(out);
-          if limit.negative {
-            negate_in_place(out);
-          }
-          Ok(value)
-        })?;
+        return with_input_work::<N, _>(src, limit, known, finish)?;
       }
       #[cfg(not(any(feature = "std", feature = "alloc")))]
       let _ = place;
@@ -1219,14 +1191,7 @@ macro_rules! input_rows {
       {
         let plan = input_plan::<N, false>(src, limit, known)?;
         if plan.bits > INPUT_BITS {
-          return stack_input_tree_with::<N, P>(
-            src,
-            plan,
-            limit,
-            nonzero,
-            alloc_zero,
-            payload_mut,
-          );
+          return stack_input_tree_with::<N, R>(src, plan, limit, finish);
         }
         (plan.scan.start, plan.scan.end)
       } else {
@@ -1239,10 +1204,40 @@ macro_rules! input_rows {
       if const { cfg!(target_pointer_width = "16") || N > LOCAL_LIMBS }
         && upper_limbs <= LOCAL_LIMBS as u64
       {
-        plain_region_local::<N, P>(src, start, end, limit, nonzero, alloc_zero, payload_mut)
+        plain_region_local::<N, R>(src, start, end, limit, finish)
       } else {
-        plain_region_array::<N, P>(src, start, end, limit, nonzero, alloc_zero, payload_mut)
+        plain_region_array::<N, R>(src, start, end, limit, finish)
       }
+    }
+
+    #[cfg(any(
+      feature = "std",
+      feature = "alloc",
+      all(feature = "triomphe", target_has_atomic = "ptr")
+    ))]
+    fn read_at_with<const N: usize, P>(
+      src: input::Input<'_>,
+      limit: input::Limit,
+      nonzero: bool,
+      place: Work,
+      alloc_zero: fn() -> P,
+      payload_mut: fn(&mut P) -> &mut [Limb; N],
+    ) -> Result<P, ParseIntError> {
+      if src.radix.is_power_of_two() {
+        return binary_at_with::<N, P>(src, limit, nonzero, None, alloc_zero, payload_mut);
+      }
+      with_magnitude::<N, P>(src, limit, place, None, |parsed| {
+        if nonzero && parsed.is_zero() {
+          return Err(parse_errors::ZERO);
+        }
+        let mut value = alloc_zero();
+        let out = payload_mut(&mut value);
+        parsed.write_into(out);
+        if limit.negative {
+          negate_in_place(out);
+        }
+        Ok(value)
+      })
     }
 
     #[cfg(any(
@@ -1261,7 +1256,47 @@ macro_rules! input_rows {
       payload_mut: fn(&mut P) -> &mut [Limb; N],
     ) -> Result<P, ParseIntError> {
       let (src, limit) = input::Input::string(bytes, radix, bits, SIGNED)?;
-      read_at_with::<N, P>(src, limit, nonzero, place, None, alloc_zero, payload_mut)
+      read_at_with::<N, P>(src, limit, nonzero, place, alloc_zero, payload_mut)
+    }
+
+    /// `true` if [`from_str_radix_at_with`] reads `bytes`. It stores no result: a power of two, a
+    /// value of up to 128 bits and a text of too few digits to pass the width are only scanned, and
+    /// a longer text is read into working space alone.
+    #[cfg(all(
+      feature = "async-graphql",
+      any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      )
+    ))]
+    pub(crate) fn reads_str_radix_at<const N: usize>(
+      bytes: &[u8],
+      radix: u32,
+      bits: u32,
+      signed: bool,
+      nonzero: bool,
+      place: Work,
+    ) -> bool {
+      let Ok((src, limit)) = input::Input::string(bytes, radix, bits, signed) else {
+        return false;
+      };
+      if src.radix.is_power_of_two() {
+        return binary_scan(src, limit, nonzero, None).is_ok();
+      }
+      let log = src.radix.ilog2();
+      // `count` digits are at least `radix^(count - 1)`, so a longer text holds too large a number.
+      let cap = u64::from(limit.capacity() / log) + 1;
+      let scan = src.scan::<true>(cap);
+      if scan.end != src.bytes.len() || scan.count > cap {
+        return false;
+      }
+      if let Some(value) = scan.scalar {
+        return limit.scalar(value) && (!nonzero || value != 0);
+      }
+      // They are below `radix^count`, so only a number of nearly the full width is read.
+      scan.count * u64::from(log + 1) <= u64::from(limit.exponent)
+        || with_magnitude::<N, _>(src, limit, place, Some(scan), |_| Ok(())).is_ok()
     }
 
     #[cfg(any(
@@ -1284,7 +1319,6 @@ macro_rules! input_rows {
         input::Limit::new(bits, false, false),
         false,
         place,
-        None,
         alloc_zero,
         payload_mut,
       )
@@ -1321,7 +1355,6 @@ macro_rules! input_rows {
           limit,
           nonzero,
           place,
-          None,
           alloc_zero,
           payload_mut,
         );
@@ -1380,6 +1413,21 @@ macro_rules! input_rows {
         alloc_zero,
         payload_mut,
       )
+    }
+
+    /// `true` if [`negative_hex_at_with`] reads `digits`.
+    #[cfg(all(
+      feature = "async-graphql",
+      any(
+        feature = "std",
+        feature = "alloc",
+        all(feature = "triomphe", target_has_atomic = "ptr")
+      )
+    ))]
+    #[inline]
+    pub(crate) fn reads_negative_hex_at(digits: &[u8], bits: u32, nonzero: bool) -> bool {
+      let src = input::Input::text(digits, 16, false);
+      binary_scan(src, input::Limit::new(bits, true, true), nonzero, None).is_ok()
     }
   };
 }
