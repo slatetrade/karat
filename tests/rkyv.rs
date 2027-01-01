@@ -7,7 +7,7 @@ use karat::{
   ArchiveError, ArchivedValue, CheckedValue, Decimal, DynamicDecimal, FixedBits, FixedBytes,
   FixedHash, Float, HalfEven, Int, NonZeroInt, NonZeroUint, Rounded, RoundingMode, Saturating,
   Scaled, Uint, Wrapping, X87,
-  traits::{ArchiveValue, VariableScale},
+  traits::ArchiveValue,
   typenum::{U0, U1, U2, U7, U9, U12, U15, U18, U28, U64, U76, U96, U101, U256},
 };
 use rkyv::{
