@@ -12,6 +12,8 @@ use typenum::{And, Diff, Max, Maximum, Sum};
 
 #[cfg(feature = "postgres-types")]
 pub(crate) use dynamic::FixedRow;
+#[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
+pub(crate) use dynamic::is_growing;
 pub use dynamic::{
   ConstVariableScale, DecimalLimits, DynamicDecimal, DynamicDecimalError, VariableScale,
 };

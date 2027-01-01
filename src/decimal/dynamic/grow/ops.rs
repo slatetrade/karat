@@ -637,9 +637,12 @@ where
   }
 }
 
-impl<D> sealed::Sealed for DynamicDecimal<D, Growing> where
-  D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>
+impl<D> sealed::Sealed for DynamicDecimal<D, Growing>
+where
+  D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
+  #[cfg(any(feature = "arbitrary", feature = "proptest", feature = "quickcheck"))]
+  const IS_GROWING: bool = true;
 }
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
