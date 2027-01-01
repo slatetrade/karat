@@ -445,7 +445,7 @@ impl_growable_binary!(
   stage_add_sub,
   try_add,
   BinaryOp::Add,
-  "Computes the exact sum `self + rhs` at `max(self.scale(), rhs.scale())`, reusing an owned guarded buffer when sufficient.\n\n# Panics\n\nPanics in every build if the exact aligned sum exceeds `DIGITS` coefficient digits, without mutating the target.",
+  "Computes the exact sum `self + rhs` at `max(self.scale(), rhs.scale())`, reusing an owned buffer when sufficient.\n\n# Panics\n\nPanics in every build if the exact aligned sum exceeds `DIGITS` coefficient digits, without mutating the target.",
   false
 );
 impl_growable_binary!(
@@ -456,7 +456,7 @@ impl_growable_binary!(
   stage_add_sub,
   try_sub,
   BinaryOp::Sub,
-  "Computes the exact difference `self - rhs` at `max(self.scale(), rhs.scale())`, reusing an owned guarded buffer when sufficient.\n\n# Panics\n\nPanics in every build if the exact aligned difference exceeds `DIGITS` coefficient digits, without mutating the target.",
+  "Computes the exact difference `self - rhs` at `max(self.scale(), rhs.scale())`, reusing an owned buffer when sufficient.\n\n# Panics\n\nPanics in every build if the exact aligned difference exceeds `DIGITS` coefficient digits, without mutating the target.",
   true
 );
 impl_growable_binary!(
@@ -467,7 +467,7 @@ impl_growable_binary!(
   stage_mul,
   try_mul,
   BinaryOp::Mul,
-  "Computes the exact product `self * rhs` at `self.scale() + rhs.scale()`, reusing an owned guarded buffer when sufficient.\n\n# Panics\n\nPanics in every build if `self.scale() + rhs.scale()` overflows `i32` or the exact product exceeds `DIGITS` coefficient digits, without mutating the target."
+  "Computes the exact product `self * rhs` at `self.scale() + rhs.scale()`, reusing an owned buffer when sufficient.\n\n# Panics\n\nPanics in every build if `self.scale() + rhs.scale()` overflows `i32` or the exact product exceeds `DIGITS` coefficient digits, without mutating the target."
 );
 impl_growable_binary!(
   Rem,
@@ -477,7 +477,7 @@ impl_growable_binary!(
   stage_rem,
   try_rem,
   BinaryOp::Rem,
-  "Computes the exact truncating remainder `self % rhs` at `max(self.scale(), rhs.scale())`, reusing an owned guarded buffer when sufficient.\n\n# Panics\n\nPanics in every build if `rhs` is zero, without mutating the target."
+  "Computes the exact truncating remainder `self % rhs` at `max(self.scale(), rhs.scale())`, reusing an owned buffer when sufficient.\n\n# Panics\n\nPanics in every build if `rhs` is zero, without mutating the target."
 );
 
 #[cfg_attr(docsrs, doc(cfg(any(feature = "std", feature = "alloc"))))]
@@ -502,7 +502,7 @@ where
 {
   type Output = DynamicDecimal<D, Growable>;
 
-  /// Reverses the sign while preserving `self.scale()` into independent guarded storage.
+  /// Reverses the sign while preserving `self.scale()`, in a block of its own.
   #[inline]
   fn neg(self) -> Self::Output {
     self
@@ -516,7 +516,7 @@ impl<D> Sum for DynamicDecimal<D, Growable>
 where
   D: Unsigned + Canonical + NonZero + IsLessOrEqual<U1048576, Output = B1>,
 {
-  /// Sums an iterator of owned values left to right, reusing the accumulator's guarded buffer when
+  /// Sums an iterator of owned values left to right, reusing the accumulator's buffer when
   /// sufficient and returning `0` at scale `0` for an empty iterator.
   ///
   /// # Panics
