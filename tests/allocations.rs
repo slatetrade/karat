@@ -9193,20 +9193,32 @@ fn growable_sums_that_cannot_fit_are_not_computed() {
       assert_eq!(refused, Err(OUT_OF_RANGE), "{text}");
     }
   }
+  // These are too long also less one.
+  for text in ["11e1048575", long.as_str()] {
+    let value = parse(text);
+    for refused in [
+      allocates!(0, 0; value.try_sub(&one)),
+      allocates!(0, 0; one.try_sub(&value)),
+    ] {
+      assert_eq!(refused, Err(OUT_OF_RANGE), "{text}");
+    }
+  }
 
-  // One digit less fits, and is not checked again.
+  // One digit less fits, and is not checked again. Nor is the power itself less one.
   type Long = GrowableDecimal<U16384>;
   let parse = |text: &str| black_box(Long::parse(text).expect("a decimal"));
   let (nine, ten, one) = (parse("9e16383"), parse("10e16383"), parse("1"));
   let sum = allocates!(1, 0; nine.try_add(&one)).unwrap();
   assert_eq!(sum.to_string(), format!("9{}1", "0".repeat(16382)));
-
-  // A difference can fit where the sum does not, and a long operand can carry: these are computed
-  // and then compared with the power.
-  let rest = allocates!(2, 1; ten.try_sub(&one)).unwrap();
+  let rest = allocates!(1, 0; ten.try_sub(&one)).unwrap();
   assert_eq!(rest.to_string(), "9".repeat(16384));
+
+  // A long operand can carry: that sum is computed and then compared with the power. What is added
+  // to the power itself makes no difference.
   let carry = parse(&format!("1{}", "0".repeat(16383)));
   assert_eq!(allocates!(2, 2; nine.try_add(&carry)), Err(OUT_OF_RANGE));
+  let nines = parse(&"9".repeat(16384));
+  assert_eq!(allocates!(0, 0; ten.try_add(&nines)), Err(OUT_OF_RANGE));
 }
 
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -9336,14 +9348,6 @@ fn computed_growable_zeros_keep_no_block() {
         .rescale(0, RoundingMode::HalfEven)
         .expect("zero at scale 0")
     });
-  }
-  // A multiple of a divisor of three words, at the scale of the divisor and at a finer one.
-  let divisor = format!("1{}1", "0".repeat(40));
-  let multiples = [format!("{divisor}000"), format!("-{divisor}000.00")];
-  let divisor = parse(&divisor);
-  for multiple in multiples {
-    let multiple = parse(&multiple);
-    check(|| &multiple % &divisor);
   }
 }
 
@@ -9519,6 +9523,181 @@ fn growable_quotients_hold_one_block_of_working_space() {
   assert!(blocks!(1, 0, 1; six.try_add(&three)).is_ok());
   let power = parse(&format!("1{}", "0".repeat(5000)));
   assert_eq!(blocks!(1, 1, 1; power.coefficient_digits()), 5001);
+}
+
+/// A remainder holds one block of working space beside its value, and none where its operands are
+/// short.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growable_remainders_hold_one_block_of_working_space() {
+  use karat::{GrowableDecimal, typenum::U8192};
+
+  type Grown = GrowableDecimal<U8192>;
+  let parse = |text: &str| black_box(Grown::parse(text).expect("a decimal"));
+  let five = parse("5");
+
+  // The digits of a divisor, and the blocks of its working space.
+  for (digits, space) in [(20, 0), (700, 1)] {
+    let sevens = format!("{}9", "7".repeat(digits - 1));
+    let nines = "9".repeat(2 * digits);
+
+    // At one scale, with a finer dividend, with coarser ones, and as far apart as scales can be.
+    for (exponent, divisor_exponent) in [
+      (0, 0),
+      (-3, 0),
+      (3, 0),
+      (1000, 0),
+      (2_147_483_648_i64, -2_147_483_647_i64),
+    ] {
+      let mut dividend = parse(&format!("{nines}e{exponent}"));
+      let divisor = parse(&format!("{sevens}e{divisor_exponent}"));
+      let rem = blocks!(1 + space, space, 1 + space; dividend.try_rem(&divisor));
+      assert!(!blocks!(space, space, space; dividend.is_multiple_of(&divisor)));
+      // The dividend has room for the remainder: the block in which that is computed is freed.
+      blocks!(2 * space, 2 * space, 2 * space; dividend %= &divisor);
+      assert_eq!(rem, Ok(dividend));
+    }
+
+    let (divisor, multiple) = (parse(&sevens), parse(&format!("{sevens}00000")));
+    let zero = blocks!(space, space, space; multiple.try_rem(&divisor));
+    assert!(zero.expect("zero").is_zero());
+    assert!(blocks!(space, space, space; multiple.is_multiple_of(&divisor)));
+
+    // By a longer divisor nothing is divided.
+    let rem = blocks!(1, 0, 1; five.try_rem(&divisor));
+    assert_eq!(rem.as_ref(), Ok(&five));
+    assert!(!blocks!(0, 0, 0; five.is_multiple_of(&divisor)));
+  }
+
+  // The space is free before a short remainder takes its block.
+  let (nines, divisor) = (parse(&"9".repeat(3000)), parse("7919"));
+  assert!(blocks!(2, 1, 1; nines.try_rem(&divisor)).is_ok());
+  assert!(!blocks!(1, 1, 1; nines.is_multiple_of(&divisor)));
+}
+
+/// A product is computed in the block that it keeps. One that is cut, and a power, hold one block
+/// of working space beside their value, and none where they are short.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn growable_products_hold_one_block_of_working_space() {
+  use core::ops::MulAssign;
+
+  use karat::{
+    DynamicDecimalError, GrowableDecimal,
+    RoundingMode::{self, Ceiling, Down, Floor, HalfDown, HalfEven, HalfUp, Up, Up05},
+    traits::VariableScale,
+    typenum::{U38, U4096, U8192},
+  };
+
+  const MODES: [RoundingMode; 8] = [Up, Down, Ceiling, Floor, HalfUp, HalfDown, HalfEven, Up05];
+  const OUT_OF_RANGE: DynamicDecimalError = DynamicDecimalError::OutOfRange;
+
+  /// Products of two numbers of `len` digits, and products that are refused, with the blocks of
+  /// their working space.
+  fn check_products<T>(len: usize, space: usize)
+  where
+    T: VariableScale + for<'a> MulAssign<&'a T>,
+  {
+    let parse = |text: &str| black_box(T::parse(text).expect("a decimal"));
+    let with_zeros = |digits: &str, zeros| parse(&format!("{digits}{}", "0".repeat(zeros)));
+    let (sevens, eights) = (parse(&"7".repeat(len)), parse(&"8".repeat(len)));
+
+    let product = blocks!(1, 0, 1; sevens.try_mul(&eights)).expect("a product");
+    assert!(blocks!(1, 0, 1; sevens.mul_round(&eights, 3, HalfEven)).is_ok());
+    for mode in MODES {
+      let cut = blocks!(1 + space, space, 1 + space; sevens.mul_round(&eights, -5, mode));
+      assert!(cut.is_ok());
+    }
+    // A value with room for the product: the block in which that is computed is freed.
+    let mut assigned = black_box(product.clone());
+    assigned.clone_from(&sevens);
+    blocks!(space, space, space; assigned *= &eights);
+    assert_eq!(assigned, product);
+
+    // The bits of the factors tell that a product is rounded to zero, or their digits do, or only
+    // the product does.
+    let places = 2 * len as i32 + 2;
+    let (nineties, three) = (with_zeros("95", len - 1), with_zeros("3", len));
+    for zero in [
+      blocks!(0, 0, 0; sevens.mul_round(&eights, -places, HalfEven)),
+      blocks!(0, 0, 0; nineties.mul_round(&nineties, -places - 1, HalfEven)),
+      blocks!(space, space, space; three.mul_round(&three, -places, HalfEven)),
+    ] {
+      assert!(zero.expect("zero").is_zero());
+    }
+
+    // The bits of the factors tell that a product is too long, or only their digits do:
+    // `1.21 * 10^DIGITS` has as many bits as the power.
+    let (digits, half) = (T::DIGITS as usize, T::DIGITS as usize / 2);
+    let (nines, thousand) = (parse(&"9".repeat(digits)), parse("1000"));
+    let eleven = with_zeros("11", half - 1);
+    for refused in [
+      blocks!(0, 0, 0; nines.try_mul(&thousand)),
+      blocks!(0, 0, 0; eleven.try_mul(&eleven)),
+      blocks!(0, 0, 0; eleven.mul_round(&eleven, 0, Down)),
+    ] {
+      assert_eq!(refused, Err(OUT_OF_RANGE));
+    }
+    // Only the product tells: `1.2 * 10^DIGITS` has one digit less than its factors together.
+    let (four, forty) = (with_zeros("4", half - 1), with_zeros("4", half));
+    let three = with_zeros("3", half);
+    for refused in [
+      blocks!(space, space, space; four.try_mul(&three)),
+      blocks!(1, 1, 1; four.mul_round(&three, 0, Down)),
+      blocks!(space, space, space; forty.mul_round(&three, -1, Down)),
+    ] {
+      assert_eq!(refused, Err(OUT_OF_RANGE));
+    }
+
+    // The digits of a long power of ten are not counted where their bounds tell enough, because
+    // the count builds the power.
+    let (power, nine) = (with_zeros("1", digits - 19), with_zeros("9", 18));
+    assert!(blocks!(1, 0, 1; power.try_mul(&nine)).is_ok());
+    let refused = blocks!(0, 0, 0; power.mul_round(&nines, 0, Down));
+    assert_eq!(refused, Err(OUT_OF_RANGE));
+    let zero = blocks!(0, 0, 0; power.mul_round(&nine, -2 * T::DIGITS as i32, HalfEven));
+    assert!(zero.expect("zero").is_zero());
+  }
+  check_products::<GrowableDecimal<U38>>(15, 0);
+  check_products::<GrowableDecimal<U8192>>(2500, 1);
+
+  type Grown = GrowableDecimal<U4096>;
+  let parse = |text: &str| black_box(Grown::parse(text).expect("a decimal"));
+  let (growth, two, three) = (parse("1.05"), parse("2"), parse("3"));
+  let (ten, power) = (parse("10"), parse(&format!("1{}", "0".repeat(1000))));
+  assert!(blocks!(1, 0, 1; growth.try_pow(20)).is_ok());
+  assert!(blocks!(1, 0, 1; two.try_pow(1000)).is_ok());
+  assert!(blocks!(2, 1, 2; three.try_pow(8000)).is_ok());
+  assert!(blocks!(2, 1, 2; power.try_pow(4)).is_ok());
+  // The base tells that a power is too long, or the factors of a product on the way do, or only
+  // the power itself does, which is `1.06 * 10^4096` here.
+  let above = parse(&format!("22{}", "0".repeat(1364)));
+  for (base, exponent, taken) in [
+    (&two, u32::MAX, 0),
+    (&power, 5, 0),
+    (&ten, 4096, 0),
+    (&three, 10_000, 1),
+    (&above, 3, 1),
+  ] {
+    let refused = blocks!(taken, taken, taken; base.try_pow(exponent));
+    assert_eq!(refused, Err(OUT_OF_RANGE), "{base}^{exponent}");
+  }
+}
+
+/// A difference that is much shorter than its operands gives back the block in which it was
+/// computed.
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[test]
+fn short_growable_differences_keep_no_long_block() {
+  use karat::{GrowableDecimal, typenum::U8192};
+
+  let parse = |text: &str| black_box(GrowableDecimal::<U8192>::parse(text).expect("a decimal"));
+  let (sevens, more) = (
+    parse(&"7".repeat(6000)),
+    parse(&format!("{}8", "7".repeat(5999))),
+  );
+  let one = blocks!(2, 1, 2; more.try_sub(&sevens)).expect("a difference");
+  assert_eq!(one.magnitude_len(), 1);
 }
 
 /// Above the 512-byte staging limit (`U4160` = 520 bytes and `U8192` = 1024 bytes), every
