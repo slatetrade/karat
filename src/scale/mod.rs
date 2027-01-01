@@ -1,6 +1,14 @@
-//! Fixed-width SCALE (plus variable-length `GrowingDecimal`), with the same layout and validity
-//! checks as Borsh. The size of an integer is its wire width, whereas a fixed decimal uses the
-//! full width of the coefficient.
+//! SCALE (`parity-scale-codec` 3, `no_std` + `alloc`) implementations for karat's types.
+//!
+//! Fixed storages share the exact wire layout and validity checks of Borsh (the size of an
+//! integer is its wire width, whereas a fixed decimal uses the full width of its coefficient).
+//! `GrowingDecimal` encodes as SCALE's `(bool, Vec<u8>, i32)` (`sign: u8`, `Compact<u32>`
+//! magnitude length, minimal little-endian magnitude bytes, `scale: i32` little-endian),
+//! differing from Borsh in the length prefix alone. For [`DynamicDecimal`](crate::DynamicDecimal),
+//! one `(coefficient, scale)` pair has one encoding, whereas equal numeric values can have
+//! different bytes (`1.5` and `1.50`): call
+//! [`normalize()`](crate::traits::VariableScale::normalize) before bytes are hashed, signed, or
+//! compared.
 
 use parity_scale_codec::{
   Decode, DecodeWithMemTracking, Encode, EncodeLike, Error, Input, MaxEncodedLen, Output,

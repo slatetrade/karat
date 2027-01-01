@@ -1,9 +1,9 @@
 //! Exact coefficient-and-scale interchange with `bigdecimal::BigDecimal`.
 //!
 //! Both conversions borrow their input and preserve every decimal digit and signed `i32` scale
-//! without rounding, normalizing, or going through text. All fixed-capacity storages use stack
-//! scratch buffers exclusively, even when `std` or `alloc` is enabled; only the returned foreign
-//! `BigDecimal` allocation escapes on export.
+//! without rounding, normalizing, or going through text. Convert values through `TryFrom`, never
+//! raw bytes. All fixed-capacity storages use stack scratch buffers exclusively, even when `std`
+//! or `alloc` is enabled; only the returned foreign `BigDecimal` allocation escapes on export.
 
 use ::bigdecimal::num_bigint::{BigInt, BigUint, Sign};
 

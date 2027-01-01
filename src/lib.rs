@@ -1536,16 +1536,19 @@
 //! available. The feature uses zerocopy derives internally. It enables neither the native
 //! `zerocopy` integration nor a particular archive format setting.
 //!
-//! Every field has alignment one. Integers, fixed bytes, hashes, bits, decimals, scales and
-//! rounding modes have the same bytes as Borsh and SCALE. Integers and [`FixedBits`] use
-//! `ceil(BITS / 8)` little-endian bytes. High bits are zero or copies of the sign. The
+//! Every field has alignment one. Integers, fixed bytes, hashes, bits, fixed-storage decimals,
+//! scales and rounding modes have the same bytes as Borsh and SCALE. Integers and [`FixedBits`]
+//! use `ceil(BITS / 8)` little-endian bytes. High bits are zero or copies of the sign. The
 //! nonzero types also reject zero. [`FixedBytes`] and [`FixedHash`] use that many big-endian
 //! bytes. Zero bits take no bytes. [`Decimal`] uses its full inline coefficient width,
 //! little-endian, and checks the digit bound. [`Scaled<Decimal>`](Scaled) adds a little-endian
 //! `u16`. Fixed-width [`DynamicDecimal`] writes its full-width little-endian two's-complement
 //! coefficient followed by `scale: i32` little-endian, checks the digit bound on validation,
 //! exposes `CheckedValue::scale()`, and compares and hashes by numeric value in agreement with the
-//! native `Ord` and `Hash` (so `1.5` and `1.50` compare equal and hash identically).
+//! native `Ord` and `Hash` (so `1.5` and `1.50` compare equal and hash identically). One
+//! `(coefficient, scale)` pair has one encoding, whereas equal numeric values can have different
+//! bytes (`1.5` and `1.50`): call [`normalize()`](traits::VariableScale::normalize) before bytes
+//! are hashed, signed, or compared.
 //! `GrowingDecimal` is intentionally omitted because an `ArchivedValue` has a fixed width and
 //! holds no pointer; archive its text or its `borsh` bytes instead. [`RoundingMode`] takes one
 //! byte, 0 through 7 in declaration order.
@@ -1557,7 +1560,8 @@
 //!
 //! [`Rounded`], [`Wrapping`] and [`Saturating`] take exactly the bytes of an archivable karat
 //! value inside them.
-//! Limb size, excess capacity and heap ownership change no bytes. Changing a decimal's
+//! Among fixed storages, limb size, excess capacity and heap ownership change no bytes (the
+//! variable-length encoding of `Growing` is not that of a fixed storage). Changing a decimal's
 //! coefficient width changes its layout. A shared pointer is read back as a fresh value.
 //! Serializing a wide field can use stack space proportional to its archived width.
 //!
@@ -1569,13 +1573,19 @@
 //!
 //! # Optional `parity-scale-codec` integration
 //!
-//! SCALE (`parity-scale-codec` 3, `no_std` with `alloc`) uses the Borsh layout below.
-//! Integers of 8, 16, 32, 64 and 128 bits match the native SCALE integers. [`FixedBits`] is
-//! little-endian, [`FixedBytes`] and [`FixedHash`] big-endian. A [`Scaled`] decimal appends its
-//! two-byte little-endian scale, fixed-width [`DynamicDecimal`] appends its four-byte
-//! little-endian `i32` scale, and `GrowingDecimal` uses the canonical variable-length Borsh byte
-//! encoding (validating headers before allocating, so a false length allocates at most 4 KiB
-//! before its bytes arrive). [`Float`] is excluded because `Encode` cannot reject a NaN.
+//! For every fixed storage, SCALE (`parity-scale-codec` 3, `no_std` with `alloc`) uses the Borsh
+//! layout below. Integers of 8, 16, 32, 64 and 128 bits match the native SCALE integers.
+//! [`FixedBits`] is little-endian, [`FixedBytes`] and [`FixedHash`] big-endian. A [`Scaled`]
+//! decimal appends its two-byte little-endian scale, and fixed-width [`DynamicDecimal`] appends
+//! its four-byte little-endian `i32` scale. `GrowingDecimal` uses SCALE's encoding of
+//! `(bool, Vec<u8>, i32)` (`sign: u8`, magnitude byte length as `Compact<u32>`, minimal
+//! little-endian magnitude bytes with a non-zero last byte, and `scale: i32` little-endian),
+//! differing from Borsh in the length prefix alone; decoding checks the sign, digit capacity, and
+//! `input.remaining_len()` before allocating (and allocates at most 4 KiB for a false length when
+//! the input length is unknown). For [`DynamicDecimal`] (fixed and `Growing`), one
+//! `(coefficient, scale)` pair has one encoding, whereas equal numeric values can have different
+//! bytes (`1.5` and `1.50`): call [`normalize()`](traits::VariableScale::normalize) before bytes
+//! are hashed, signed, or compared. [`Float`] is excluded because `Encode` cannot reject a NaN.
 //! There is no `Compact` implementation. Convert an unsigned value of at most 128 bits to a
 //! native unsigned integer first for compact encoding.
 //!
@@ -1665,7 +1675,8 @@
 //! implementations are enabled only on `cfg(target_has_atomic = "ptr")`.
 //!
 //! - `borsh` implements `BorshSerialize` and `BorshDeserialize` across all inline and heap
-//!   storages with fixed-size, length-prefix-free encodings:
+//!   storages (fixed-size and length-prefix-free for every fixed storage; canonical and
+//!   length-prefixed for `GrowingDecimal`):
 //!   - [`FixedBytes`] and [`FixedHash`] encode as exact `BYTES` big-endian wire bytes (`0` bytes
 //!     at zero bits), matching `[u8; 20]` and `[u8; 32]` byte-for-byte, and reject non-zero unused
 //!     high bits on decode.
@@ -1676,21 +1687,27 @@
 //!     `|c| <= 10^(Integral + Fraction) - 1`; [`Scaled`] appends `scale: u16` in little-endian.
 //!   - Fixed-width [`DynamicDecimal`] encodes as the full-width little-endian two's-complement
 //!     coefficient followed by `scale: i32` little-endian (constant size) and validates
-//!     `|c| <= 10^DIGITS - 1`. `GrowingDecimal` encodes canonically as `sign: u8` (`0` or `1`),
-//!     `len: u32` little-endian byte length of the minimal little-endian magnitude (with a non-zero
-//!     last byte, and zero encoded as `sign = 0, len = 0`), the magnitude bytes, and `scale: i32`
-//!     little-endian; decoding refuses invalid signs, sign `1` on zero, trailing zero bytes,
-//!     lengths above what `DIGITS` requires before allocating, and out-of-range magnitudes as
-//!     `InvalidData`, and a false length allocates at most 4 KiB before its bytes arrive.
+//!     `|c| <= 10^DIGITS - 1`. `GrowingDecimal` encodes canonically as Borsh's
+//!     `(bool, Vec<u8>, i32)`: `sign: u8` (`0` or `1`), `len: u32` little-endian byte length of
+//!     the minimal little-endian magnitude (with a non-zero last byte, and zero encoded as
+//!     `sign = 0, len = 0`), the magnitude bytes, and `scale: i32` little-endian; decoding refuses
+//!     invalid signs, sign `1` on zero, trailing zero bytes, lengths above what `DIGITS` requires
+//!     before allocating, and out-of-range magnitudes as `InvalidData`, and a false length
+//!     allocates at most 4 KiB before its bytes arrive. One `(coefficient, scale)` pair has one
+//!     encoding, whereas equal numeric values can have different bytes (`1.5` and `1.50`): call
+//!     [`normalize()`](traits::VariableScale::normalize) before bytes are hashed, signed, or
+//!     compared.
 //!   - [`Float`] encodes as the `ceil(BITS / 8)` little-endian bytes of its encoding, as `borsh`
 //!     writes an `f32`. A NaN is refused in both directions, as that of an `f32` is, so a value has
 //!     one encoding: a pseudo-denormal of [`f80`] is written as the normal number of its value, and
 //!     does not read. Only `+0` and `-0`, which are equal, have one each.
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently to their inner values,
 //!     and [`RoundingMode`] encodes as a deterministic single-byte tag (`0..=7`).
-//!   - Only the storage of a value takes a heap block, once its bytes have passed every check. A
-//!     collection of values of zero bits, which write no bytes, is refused, as `borsh` refuses one
-//!     of `()`.
+//!   - For fixed storages, only the storage of a value takes a heap block, once its bytes have
+//!     passed every check; `GrowingDecimal` grows its guarded word buffer incrementally as chunks
+//!     arrive (allocating at most 4 KiB for a false length before its bytes arrive, and wiping and
+//!     freeing it if a later check fails). A collection of values of zero bits, which write no
+//!     bytes, is refused, as `borsh` refuses one of `()`.
 //! - `schemars` implements `JsonSchema` aligned with karat's canonical `serde` serialization
 //!   output regardless of `generator.contract()`:
 //!   - [`Decimal`] and [`Scaled`] emit `"type": "string"` with exact decimal patterns, in which a
@@ -1700,8 +1717,11 @@
 //!     passes it and does not read.
 //!   - [`DynamicDecimal`] and `GrowingDecimal` emit `"type": "string"` with a description, a
 //!     pattern matching every canonical `serde` (`Display`) string including exponent notation,
-//!     `"x-rust-type"`, `"x-karat-digits"`, and distinct schema names (`DynamicDecimal_{D}`,
-//!     `UnsignedDynamicDecimal_{D}`, `GrowableDecimal_{D}`) and IDs.
+//!     `"maxLength"` equal to the longest `Display` text (`max(41, DIGITS + 13)` for signed rows,
+//!     one less for unsigned rows), `"x-rust-type": "karat::DynamicDecimal"`, `"x-karat-digits"`,
+//!     and distinct signed/unsigned schema names (`DynamicDecimal_{D}`,
+//!     `UnsignedDynamicDecimal_{D}`) and IDs; `GrowingDecimal<D>` shares the name, ID,
+//!     description, `"x-rust-type"`, and schema of signed `DynamicDecimal<D, _>`.
 //!   - [`FixedBits`], [`FixedBytes`], and [`FixedHash`] emit `"type": "string"` matching `"^0x$"`
 //!     at zero bits or `"^0x[0-9a-fA-F]*$"`, with the first digits bounded for a width that is no
 //!     multiple of 8, and exact `minLength` / `maxLength`.
@@ -2085,6 +2105,10 @@
 //! the exact signed coefficient and decimal scale without rounding or normalizing. See the
 //! `TryFrom` implementations on [`DynamicDecimal`] for full error conditions and explicit
 //! rescaling before export.
+//!
+//! Convert values through `TryFrom`, never raw bytes: the wire representations are unrelated, and
+//! the 16 bytes of a `rust_decimal::Decimal` read as a 16-byte [`DynamicDecimal`] are another
+//! number, without an error.
 //!
 //! - `rust-decimal` (`1`, `default-features = false`, pure `no_std`): exchanges 96-bit
 //!   coefficients and scales `0..=28` with `rust_decimal::Decimal` without allocating temporary

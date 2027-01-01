@@ -543,7 +543,7 @@ uniform bits otherwise, and shrinks toward zero, few significant bits and one.
 | `alloy-rlp` | No | Canonical Ethereum unsigned scalars and fixed byte strings, bits and hashes, in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere) |
 | `subtle` | No | Equality for integers, bytes, bits and hashes without allocation. `Uint` also supports ordering. Selection requires `Copy` and excludes signed integers. Arithmetic, parsing and formatting remain variable-time |
 | `num-bigint` | No | Exact integer conversions with `BigUint` and `BigInt` 0.5, in `no_std` with `alloc` |
-| `parity-scale-codec` | No | Fixed-width SCALE (plus variable-length `GrowingDecimal` without `MaxEncodedLen`) with the same bytes as Borsh, excluding floats, in `no_std` with `alloc` |
+| `parity-scale-codec` | No | Fixed-width SCALE with the same bytes as Borsh, plus variable-length `GrowingDecimal` without `MaxEncodedLen` (encoded as `(bool, Vec<u8>, i32)` with a `Compact<u32>` length), excluding floats, in `no_std` with `alloc` |
 | `ndarray` | No | Scalar right operands for array operators (including `DynamicDecimal` and `GrowingDecimal`), in `no_std` with `alloc` on targets with atomic pointers (no-op elsewhere). Enable `num-traits` too for `sum` and `dot` |
 | `defmt` | No | `defmt::Format` on bare metal (`target_os = "none"`, no-op elsewhere). Integers through 128 bits use native formats. Wider integers, decimals (including `DynamicDecimal` and `GrowingDecimal`), floats, bits, bytes, hashes, modes and errors send their `Display` text |
 | `pyo3` | No | Exact Python conversions for integers, decimals, bytes, hashes and floats. Links `std`. The extension chooses its ABI |

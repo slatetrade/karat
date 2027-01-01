@@ -1,8 +1,12 @@
-//! Fixed-size `borsh` (`1`, `no_std` + `alloc`) serialization and deserialization for karat's
-//! types.
+//! `borsh` (`1`, `no_std` + `alloc`) serialization and deserialization for karat's types.
 //!
-//! All encodings are deterministic, length-prefix-free, and storage-independent (inline and heap
-//! storages produce identical wire bytes):
+//! All fixed-width encodings are deterministic, length-prefix-free, and storage-independent
+//! (inline and heap fixed storages of the same width produce identical wire bytes);
+//! `GrowingDecimal` uses a canonical length-prefixed variable-width encoding. For
+//! [`DynamicDecimal`](crate::DynamicDecimal), one `(coefficient, scale)` pair has one encoding,
+//! whereas equal numeric values can have different bytes (`1.5` and `1.50`): call
+//! [`normalize()`](crate::traits::VariableScale::normalize) before bytes are hashed, signed, or
+//! compared.
 //!
 //! - [`FixedBytes`] and [`FixedHash`]: exact `BYTES` **big-endian** wire bytes (zero bytes at
 //!   `Bits = U0`). Deserialization validates that unused top `8 * BYTES - Bits` bits are zero.
