@@ -558,8 +558,8 @@ mod word;
 /// `const fn`s of every storage, and [`FromStr`](core::str::FromStr) read the texts that `f64`
 /// reads: a sign or none, then `inf`, `infinity` or `nan` in any case, or a number. A number is at
 /// least one digit, with at most one point among, before or after the digits, and with an exponent
-/// after `e` or `E` or without one. Spaces and `_` are errors. Neither the digits nor the exponent
-/// have a limit, and the number of the text is rounded once:
+/// or without one: `e` or `E`, a sign or none, and at least one digit. Spaces and `_` are errors.
+/// Neither the digits nor the exponent have a limit, and the number of the text is rounded once:
 ///
 /// | Method | Rounds | A number beyond the finite range |
 /// |---|---|---|
@@ -569,10 +569,10 @@ mod word;
 /// | `checked_from_str` | with any mode | an error |
 /// | `exact_from_str` | never: a number that the format does not hold is an error | an error |
 ///
-/// `parse` reads back every value from its text without a precision, a NaN as the default NaN.
-/// `exact_from_str` does not, because the shortest text is seldom the exact value. The text of an
-/// infinity or a NaN is an error in a format that has none. The error is a
-/// [`ParseFloatError`](crate::ParseFloatError).
+/// `parse` reads back every value from its text without a precision, a NaN as the default NaN. A
+/// `-` before `nan` sets the sign bit of that NaN. `exact_from_str` does not read every value back,
+/// because the shortest text is seldom the exact value. The text of an infinity or a NaN is an
+/// error in a format that has none. The error is a [`ParseFloatError`](crate::ParseFloatError).
 ///
 /// # `serde`
 ///
