@@ -1941,10 +1941,13 @@ mod boxed {
     assert!(allocates!(1, 0; "0x0fff".parse::<PartialBoxBits>()).is_ok());
     allocates!(1, 0; BoxBits::from_be_bytes([0xa5; 32]));
     allocates!(1, 0; BoxBits::from_le_bytes([0x5a; 32]));
+    allocates!(1, 0; BoxBits::from_ne_bytes([0x3c; 32]));
     assert!(allocates!(1, 0; PartialBoxBits::checked_from_be_bytes([0x0f, 0xff])).is_some());
     assert!(allocates!(0, 0; PartialBoxBits::checked_from_be_bytes([0x1f, 0xff])).is_none());
     assert!(allocates!(1, 0; PartialBoxBits::checked_from_le_bytes([0xff, 0x0f])).is_some());
     assert!(allocates!(0, 0; PartialBoxBits::checked_from_le_bytes([0xff, 0x1f])).is_none());
+    assert!(allocates!(1, 0; PartialBoxBits::checked_from_ne_bytes(if cfg!(target_endian = "big") { [0x0f, 0xff] } else { [0xff, 0x0f] })).is_some());
+    assert!(allocates!(0, 0; PartialBoxBits::checked_from_ne_bytes(if cfg!(target_endian = "big") { [0x1f, 0xff] } else { [0xff, 0x1f] })).is_none());
     assert!(allocates!(1, 0; PartialBoxBits::checked_from_be_slice(&[0x0f, 0xff])).is_some());
     assert!(allocates!(0, 0; PartialBoxBits::checked_from_be_slice(&[0x10, 0x00])).is_none());
     assert!(allocates!(1, 0; PartialBoxBits::checked_from_le_slice(&[0xff, 0x0f])).is_some());
@@ -5075,9 +5078,17 @@ mod fixed_bytes {
       let a = allocates!(1, 0; Wide::from_be_bytes(black_box(raw_a)));
       let b = allocates!(1, 0; Wide::from_be_bytes(black_box(raw_b)));
       assert_eq!(a.as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; Wide::from_le_bytes(black_box(raw_a))).as_words()[0], 0);
+      assert_eq!(allocates!(1, 0; Wide::from_ne_bytes(black_box(raw_a))).as_words()[0], 0);
 
       assert!(allocates!(1, 0; Partial::checked_from_be_bytes(black_box(ok_partial))).is_some());
       assert!(allocates!(0, 0; Partial::checked_from_be_bytes(black_box(bad_partial))).is_none());
+      let mut ok_partial_le = ok_partial;
+      ok_partial_le.reverse();
+      let mut bad_partial_le = bad_partial;
+      bad_partial_le.reverse();
+      assert!(allocates!(1, 0; Partial::checked_from_le_bytes(black_box(ok_partial_le))).is_some());
+      assert!(allocates!(0, 0; Partial::checked_from_le_bytes(black_box(bad_partial_le))).is_none());
 
       assert!(allocates!(1, 0; Wide::try_from_slice(black_box(&raw_a))).is_ok());
       assert!(allocates!(0, 0; Wide::try_from_slice(black_box(&raw_a[..511]))).is_err());
@@ -5101,6 +5112,8 @@ mod fixed_bytes {
 
       let uint = black_box(a.to_uint_be());
       assert_eq!(allocates!(1, 0; Wide::from_uint_be(uint)).as_words()[0], 0);
+      let uint_le = black_box(allocates!(0, 0; a.to_uint_le()));
+      assert_eq!(allocates!(1, 0; Wide::from_uint_le(uint_le)).as_words()[0], 0);
 
       let witness = shared.then(|| (a.clone(), std::ptr::from_ref(a.as_words())));
       let r_and = allocates!(1, 0; &a & &b);
@@ -5182,9 +5195,19 @@ mod fixed_bytes {
 
       allocates!(1, 0; Box256::repeat_byte(0xaa));
       allocates!(1, 0; Box256::from_be_bytes(black_box(RAW_A)));
+      allocates!(1, 0; Box256::from_le_bytes(black_box(RAW_A)));
+      allocates!(1, 0; Box256::from_ne_bytes(black_box(RAW_A)));
       assert!(allocates!(1, 0; Box256::checked_from_be_bytes(black_box(RAW_A))).is_some());
+      assert!(allocates!(1, 0; Box256::checked_from_le_bytes(black_box(RAW_A))).is_some());
+      assert!(allocates!(1, 0; Box256::checked_from_ne_bytes(black_box(RAW_A))).is_some());
       assert!(allocates!(1, 0; Box130::checked_from_be_bytes(black_box(OK_130))).is_some());
       assert!(allocates!(0, 0; Box130::checked_from_be_bytes(black_box(BAD_130))).is_none());
+      let mut ok_130_le = OK_130;
+      ok_130_le.reverse();
+      let mut bad_130_le = BAD_130;
+      bad_130_le.reverse();
+      assert!(allocates!(1, 0; Box130::checked_from_le_bytes(black_box(ok_130_le))).is_some());
+      assert!(allocates!(0, 0; Box130::checked_from_le_bytes(black_box(bad_130_le))).is_none());
 
       assert!(allocates!(1, 0; Box130::try_from_slice(black_box(&OK_130))).is_ok());
       assert!(allocates!(0, 0; Box130::try_from_slice(black_box(&[0u8; 16]))).is_err());
@@ -5206,6 +5229,10 @@ mod fixed_bytes {
       let fbits = black_box(inline.to_fixed_bits_be());
       allocates!(1, 0; Box256::from_uint_be(u));
       allocates!(1, 0; Box256::from_fixed_bits_be(fbits));
+      let u_le = black_box(inline.to_uint_le());
+      let fbits_le = black_box(inline.to_fixed_bits_le());
+      allocates!(1, 0; Box256::from_uint_le(u_le));
+      allocates!(1, 0; Box256::from_fixed_bits_le(fbits_le));
 
       let (a, _) = pair();
       allocates!(1, 0; a.clone());
@@ -5306,10 +5333,16 @@ mod fixed_bytes {
       allocates!(0, 0; a.highest_one());
       allocates!(0, 0; a.lowest_one());
       allocates!(0, 0; a.to_be_bytes());
+      allocates!(0, 0; a.to_le_bytes());
+      allocates!(0, 0; a.to_ne_bytes());
       allocates!(0, 0; a.copy_be_bytes_to(&mut buf));
       assert_eq!(allocates!(0, 0; a.try_copy_be_bytes_to(&mut buf)), Ok(()));
+      allocates!(0, 0; a.copy_le_bytes_to(&mut buf));
+      assert_eq!(allocates!(0, 0; a.try_copy_le_bytes_to(&mut buf)), Ok(()));
       allocates!(0, 0; a.to_uint_be());
+      allocates!(0, 0; a.to_uint_le());
       allocates!(0, 0; a.to_fixed_bits_be());
+      allocates!(0, 0; a.to_fixed_bits_le());
       allocates!(0, 0; a.split::<U128, U128>());
       allocates!(0, 0; a.split_at::<U128>());
       allocates!(0, 0; a.concat(&b));
@@ -5598,8 +5631,22 @@ mod fixed_hash {
 
       allocates!(1, 0; BoxH256::repeat_byte(0xaa));
       allocates!(1, 0; BoxH256::from_be_bytes(black_box(RAW_A)));
+      allocates!(1, 0; BoxH256::from_le_bytes(black_box(RAW_A)));
+      allocates!(1, 0; BoxH256::from_ne_bytes(black_box(RAW_A)));
       assert!(allocates!(1, 0; BoxH130::checked_from_be_bytes(black_box(OK_130))).is_some());
       assert!(allocates!(0, 0; BoxH130::checked_from_be_bytes(black_box(BAD_130))).is_none());
+      let mut ok_130_le = OK_130;
+      ok_130_le.reverse();
+      let mut bad_130_le = BAD_130;
+      bad_130_le.reverse();
+      assert!(allocates!(1, 0; BoxH130::checked_from_le_bytes(black_box(ok_130_le))).is_some());
+      assert!(allocates!(0, 0; BoxH130::checked_from_le_bytes(black_box(bad_130_le))).is_none());
+
+      let inline_h = black_box(H256::from_be_bytes(RAW_A));
+      let u_h = black_box(inline_h.to_uint_le());
+      let fb_h = black_box(inline_h.to_fixed_bits_le());
+      allocates!(1, 0; BoxH256::from_uint_le(u_h));
+      allocates!(1, 0; BoxH256::from_fixed_bits_le(fb_h));
 
       assert!(allocates!(1, 0; BoxH130::try_from_slice(black_box(&OK_130))).is_ok());
       assert!(allocates!(0, 0; BoxH130::try_from_slice(black_box(&[0u8; 16]))).is_err());
@@ -5720,7 +5767,9 @@ mod fixed_hash {
       allocates!(0, 0; a.split_at::<U128>());
       allocates!(0, 0; a.concat(&b));
       allocates!(0, 0; a.to_uint_be());
+      allocates!(0, 0; a.to_uint_le());
       allocates!(0, 0; a.to_fixed_bits_be());
+      allocates!(0, 0; a.to_fixed_bits_le());
 
       let inline = black_box(H256::from_be_bytes(RAW_A));
       let (inline_text, expected) = counted(|| inline.to_string());
