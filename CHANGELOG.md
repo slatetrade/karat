@@ -54,8 +54,8 @@ primitive library.
 - `FixedBits<Bits, Repr>` (`b0`–`b4096`): fixed-width bit sets and bit-level operations.
 - `FixedBytes<Bits, Repr>` (`B8`–`B2048`, `ByteWidthOf`, `FixedBytesN`, `FixedBytesArray`, `b!`)
   and `FixedHash<Bits, Repr>` (`H1`–`H2048`, `HashBytes`, `HashBytesArray`, `h!`, `Abbr`):
-  big-endian wire-ordered byte arrays and strongly typed digests with `web3` domain aliases and
-  optional `eip55` and `bs58` codecs.
+  big-endian wire-ordered byte arrays and strongly typed digests with big-, little-, and
+  native-endian byte conversions, `web3` domain aliases, and optional `eip55` and `bs58` codecs.
 
 ## Atomics
 

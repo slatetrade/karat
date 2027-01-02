@@ -669,8 +669,9 @@
 //! `xor_distance` and `common_prefix_len`, lossless `0x` fixed-width hex formatting, explicit
 //! zero-allocation abbreviated formatting ([`Abbr`]), strict `FromStr` parsing
 //! ([`ParseBytesError`]), `const fn try_from_hex_str` / `from_hex_str`, compile-time [`b!`] and
-//! [`h!`] literals, exact-length slice conversion ([`TryFromSliceError`]), explicit big-endian
-//! conversions with [`Uint`] and [`FixedBits`], and `Deref`/`DerefMut` on filled `[u8; N]`
+//! [`h!`] literals, exact-length slice conversion ([`TryFromSliceError`]), explicit big- and
+//! little-endian conversions with [`Uint`] and [`FixedBits`], and `Deref`/`DerefMut` on filled
+//! `[u8; N]`
 //! storages ([`FillsBytes`]) all keep unused bits above `Bits` canonically zero.
 //!
 //! # Working space

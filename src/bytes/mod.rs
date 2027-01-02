@@ -127,6 +127,27 @@ pub(crate) const fn reversed<const M: usize>(mut bytes: [u8; M]) -> [u8; M] {
 /// active bits, `<<` masks shifted-out high bits above `Bits`, and `checked_from_be_bytes`,
 /// `try_from_slice`, and `FromStr` reject any input with non-zero bits at or above `Bits`.
 ///
+/// # Byte order
+///
+/// The first byte of a sequence is its most significant one in text, in comparisons, on the wire,
+/// and in [`to_uint_be`](Self::to_uint_be). Three groups of conversions work with other byte
+/// orders:
+///
+/// | Group | Functions | Meaning |
+/// |---|---|---|
+/// | Little-endian arrays and buffers | `to_le_bytes`, `checked_from_le_bytes`, `from_le_bytes`, `copy_le_bytes_to`, `try_copy_le_bytes_to` | Turn the canonical big-endian bytes round; for partial widths, unused bits sit in the last byte. |
+/// | Native-order arrays | `to_ne_bytes`, `checked_from_ne_bytes`, `from_ne_bytes` | Match the `be` form on a big-endian target and the `le` form on a little-endian one. |
+/// | Little-endian integer conversions | [`to_uint_le`](Self::to_uint_le), [`from_uint_le`](Self::from_uint_le), [`to_fixed_bits_le`](Self::to_fixed_bits_le), [`from_fixed_bits_le`](Self::from_fixed_bits_le) | Keep the bytes in place and interpret the first byte as least significant (whole-byte widths). |
+///
+/// Because `to_le_bytes` reverses the bytes while [`to_uint_le`](Self::to_uint_le) reads them in
+/// place from the other end, for every whole-byte value `x`:
+///
+/// - `x.to_uint_le() == Uint::from_le_bytes(x.to_be_bytes())`
+/// - `x.to_uint_be() == Uint::from_le_bytes(x.to_le_bytes())`
+///
+/// Bytes in the order of the target differ between machines, so they do not belong in a file or on
+/// a wire.
+///
 /// # Ordering, hashing and `Deref`
 ///
 /// Every storage produces identical `Eq`, `Ord` (lexicographical big-endian byte order), `Hash`
