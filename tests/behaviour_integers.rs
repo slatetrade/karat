@@ -116,7 +116,9 @@ mod division {
   // Seeded multi-limb 512-bit unsigned division vectors classified by a 64-bit-word model of
   // Knuth's Algorithm D: 10 single-add-back and 10 two-add-back inputs each at 5-by-4, 8-by-4,
   // and 3-by-2 words, plus `dividend = divisor + 1` boundaries across 2-, 4-, and 8-word divisors.
-  const DIV_5X4_ONE_ADDBACK: &[(&str, [u64; 8], [u64; 8], [u64; 8], [u64; 8])] = &[
+  type U512DivCase = (&'static str, [u64; 8], [u64; 8], [u64; 8], [u64; 8]);
+
+  const DIV_5X4_ONE_ADDBACK: &[U512DivCase] = &[
     (
       "5x4_ab1_0",
       [
@@ -440,7 +442,7 @@ mod division {
       ],
     ),
   ];
-  const DIV_5X4_TWO_ADDBACKS: &[(&str, [u64; 8], [u64; 8], [u64; 8], [u64; 8])] = &[
+  const DIV_5X4_TWO_ADDBACKS: &[U512DivCase] = &[
     (
       "5x4_ab2_0",
       [
@@ -872,7 +874,7 @@ mod division {
       ],
     ),
   ];
-  const DIV_8X4_ONE_ADDBACK: &[(&str, [u64; 8], [u64; 8], [u64; 8], [u64; 8])] = &[
+  const DIV_8X4_ONE_ADDBACK: &[U512DivCase] = &[
     (
       "8x4_ab1_0",
       [
@@ -1304,7 +1306,7 @@ mod division {
       ],
     ),
   ];
-  const DIV_8X4_TWO_ADDBACKS: &[(&str, [u64; 8], [u64; 8], [u64; 8], [u64; 8])] = &[
+  const DIV_8X4_TWO_ADDBACKS: &[U512DivCase] = &[
     (
       "8x4_ab2_0",
       [
@@ -1736,7 +1738,7 @@ mod division {
       ],
     ),
   ];
-  const DIV_3X2_ONE_ADDBACK: &[(&str, [u64; 8], [u64; 8], [u64; 8], [u64; 8])] = &[
+  const DIV_3X2_ONE_ADDBACK: &[U512DivCase] = &[
     (
       "3x2_ab1_0",
       [0xbbb9_4484_74e6_1965, 5, 1, 0, 0, 0, 0, 0],
@@ -1808,7 +1810,7 @@ mod division {
       [0xeac5_2014_02d3_e8b9, 0, 0, 0, 0, 0, 0, 0],
     ),
   ];
-  const DIV_3X2_TWO_ADDBACKS: &[(&str, [u64; 8], [u64; 8], [u64; 8], [u64; 8])] = &[
+  const DIV_3X2_TWO_ADDBACKS: &[U512DivCase] = &[
     (
       "3x2_ab2_0",
       [
@@ -2159,7 +2161,7 @@ mod division {
       ],
     ),
   ];
-  const DIV_PLUS_ONE: &[(&str, [u64; 8], [u64; 8], [u64; 8], [u64; 8])] = &[
+  const DIV_PLUS_ONE: &[U512DivCase] = &[
     (
       "div_plus_one_0",
       [2, 0x8000_0000_0000_0000, 0, 0, 0, 0, 0, 0],
@@ -2315,10 +2317,7 @@ mod division {
     ),
   ];
 
-  fn check_u512_group(
-    vectors: &[(&str, [u64; 8], [u64; 8], [u64; 8], [u64; 8])],
-    check_alt_every: usize,
-  ) {
+  fn check_u512_group(vectors: &[U512DivCase], check_alt_every: usize) {
     type U512x32 = Uint<U512, [u32; 16]>;
     type U512x128 = Uint<U512, [u128; 4]>;
 
@@ -3108,7 +3107,9 @@ mod gcd {
   // Seeded wide GCD pairs at 129, 192, and 257 bits where top-64-bit word quotients diverge from
   // the true Euclidean quotients (on step 1 and after multi-step Lehmer runs), alongside the
   // largest consecutive Fibonacci neighbours at each bit width.
-  const GCD_129_PAIRS: &[(&str, [u64; 3], [u64; 3], [u64; 3])] = &[
+  type GcdPair<const N: usize> = (&'static str, [u64; N], [u64; N], [u64; N]);
+
+  const GCD_129_PAIRS: &[GcdPair<3>] = &[
     (
       "fib_129",
       [0xf8be_5493_1aab_3e85, 0x9523_a14f_41e2_4f1b, 1],
@@ -3152,7 +3153,7 @@ mod gcd {
       [0x0000_0003_326e_ed6e, 0, 0],
     ),
   ];
-  const GCD_192_PAIRS: &[(&str, [u64; 3], [u64; 3], [u64; 3])] = &[
+  const GCD_192_PAIRS: &[GcdPair<3>] = &[
     (
       "fib_192",
       [
@@ -3252,7 +3253,7 @@ mod gcd {
       [0x0000_0001_77c2_cc43, 0, 0],
     ),
   ];
-  const GCD_257_PAIRS: &[(&str, [u64; 5], [u64; 5], [u64; 5])] = &[
+  const GCD_257_PAIRS: &[GcdPair<5>] = &[
     (
       "fib_257",
       [
