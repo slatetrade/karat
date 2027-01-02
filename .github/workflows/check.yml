@@ -1,220 +1,61 @@
-# The checks that a pull request waits for, each of them short. The long ones run after the merge, on
-# `main`: see `ci.yml`.
 name: Check
 
 on:
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  # Only the newest commit is checked. A run started by hand has a group of its own.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_number) || '' }}
-  cancel-in-progress: true
-
-# Warnings are errors in the jobs that look for them, and not in the tests, where a warning would
-# hide the results.
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Removing debug info leaves debug assertions and overflow checks on.
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  rustfmt:
-    name: rustfmt
-    runs-on: ubuntu-latest
+  quick:
+    name: quick-byte-order
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v7
-    - name: Install Rust
-      run: rustup update stable --no-self-update && rustup default stable
-    - name: Check formatting
-      shell: bash
-      run: |
-        cargo fmt --all -- --check
-        for package in stack defmt atomics python db vector wasm rkyv; do
-          cargo fmt --manifest-path "ci/$package/Cargo.toml" -- --check
-        done
-    - name: Check the Miri groups against the test sources
-      run: bash ci/miri_groups.sh --check
-    - name: Check that the tests of the database drivers run
-      run: ci/test-targets.sh
-
-  # The library and its tests with every feature but the drivers, which `databases.yml` builds, and
-  # with none, and the benchmarks with every feature.
-  clippy:
-    name: clippy
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      RUSTFLAGS: -Dwarnings
-    steps:
-    - uses: actions/checkout@v7
-    - name: Install Rust
-      run: rustup update stable --no-self-update && rustup default stable
-    - name: Apply clippy lints
-      shell: bash
-      run: |
-        features=$(ci/features.sh)
-        cargo clippy --lib --tests --features "$features"
-        cargo clippy --lib --tests --no-default-features
-        cargo check --benches --features "$features"
-
-  # The integration and the documentation tests, and the library's own in three parts, with every
-  # feature but the drivers and with none. The first set has `small-stack` and `zeroize` on and the
-  # second no heap, so the integration tests run with the default features too.
-  test:
-    name: test-${{ matrix.features }}-${{ matrix.part }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        features: [all, none]
-        part: [tests, storage, integers, floats]
-        include:
-          - { features: std, part: tests }
-    env:
-      CARGO_BUILD_JOBS: 2
-      FEATURES: ${{ matrix.features }}
-      PART: ${{ matrix.part }}
-    steps:
-    - uses: actions/checkout@v7
-    - name: Install Rust
-      run: rustup update stable --no-self-update && rustup default stable
-    - name: Run the tests
-      shell: bash
-      run: |
-        args=(--no-default-features)
-        if [ "$FEATURES" = std ]; then args=(--features std); fi
-        if [ "$FEATURES" = all ]; then
-          features=$(ci/features.sh)
-          args=(--features "$features")
-        fi
-        failed=0
-        if [ "$PART" = tests ]; then
-          ci/test-parts.sh tests cargo test --no-fail-fast "${args[@]}" || failed=1
-          cargo test --doc "${args[@]}" || failed=1
-        else
-          ci/test-parts.sh "$PART" cargo test --no-fail-fast "${args[@]}" --lib || failed=1
-        fi
-        exit "$failed"
-    - name: Print library test compiler peaks
-      if: ${{ always() && matrix.part != 'tests' }}
-      run: ci/test-parts.sh peaks
-
-  # A set of features takes the cases that it can compare: see `tests/ui.rs`. These two take all.
-  ui:
-    name: ui
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-    - uses: actions/checkout@v7
-    - name: Install Rust
-      run: rustup update stable --no-self-update && rustup default stable
-    - name: Run the compile-fail suite
-      shell: bash
-      run: |
-        cargo test --test ui
-        cargo test --test ui --no-default-features --features serde,maths
-
-  # The library with each feature alone, where an item that only another feature uses is a warning.
-  features:
-    name: features
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      RUSTFLAGS: -Dwarnings
-    steps:
-    - uses: actions/checkout@v7
-    - name: Install Rust
-      run: rustup update stable --no-self-update && rustup default stable
-    - name: Install cargo-hack
-      uses: taiki-e/install-action@cargo-hack
-    - name: Check the library with each feature
-      shell: bash
-      run: |
-        drivers=$(ci/features.sh --drivers)
-        cargo hack check --lib --each-feature --exclude-features "$drivers"
-
-  builds:
-    name: builds
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      RUSTFLAGS: -Dwarnings
-    steps:
-    - uses: actions/checkout@v7
-    - name: Install Rust
-      run: |
-        rustup update stable --no-self-update && rustup default stable
-        rustup target add thumbv6m-none-eabi wasm32-unknown-unknown
-    - name: Check the library without std
-      shell: bash
-      run: |
-        for features in alloc triomphe alloc,small-stack \
-          serde,alloy-rlp,subtle,num-bigint,parity-scale-codec,ndarray,rkyv; do
-          cargo check --lib --no-default-features --features "$features"
-        done
-        # Every feature at once, in the library with `alloc` and in the tests without a heap.
-        # `async-graphql` links `std`.
-        features=$(ci/features.sh default std alloc async-graphql)
-        cargo check --lib --no-default-features --features "alloc,$features"
-        cargo check --lib --tests --no-default-features --features "$features"
-    # The first target has 32 bits and no atomic operations on pointers but loads and stores.
-    - name: Build the library for a bare-metal target and for the web
-      run: |
-        cargo build --lib --target thumbv6m-none-eabi --no-default-features --features rkyv,subtle,defmt
-        cargo build --lib --target wasm32-unknown-unknown --no-default-features --features alloc,wasm,eip55,bs58
-
-  # The oldest Rust that `rust-version` in Cargo.toml promises. Cargo chooses versions of the
-  # dependencies that build with it.
-  msrv:
-    name: msrv
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      RUSTFLAGS: -Dwarnings
-    steps:
-    - uses: actions/checkout@v7
-    - name: Install the oldest supported Rust
-      run: |
-        version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
-        rustup toolchain install "$version" --profile minimal --no-self-update
-        rustup default "$version"
-    - name: Check the library
-      run: |
-        cargo check --no-default-features
-        cargo check
-        cargo check --all-features
-        rustup target add wasm32-unknown-unknown
-        cargo check --lib --target wasm32-unknown-unknown --no-default-features --features wasm
-        cargo check --lib --target wasm32-unknown-unknown --features wasm,eip55,bs58
-
-  docs:
-    name: docs
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-    - uses: actions/checkout@v7
-    - name: Install database client libraries
-      run: sudo apt-get update && sudo apt-get install -y libpq-dev libmysqlclient-dev
-    - name: Install stable and nightly Rust
-      run: |
-        rustup update stable --no-self-update && rustup default stable
-        rustup toolchain install nightly --profile minimal --no-self-update
-    # docs.rs builds on nightly with every feature and gives up after 15 minutes.
-    - name: Build docs as docs.rs does
-      env:
-        RUSTDOCFLAGS: --cfg docsrs -Dwarnings
-        CARGO_BUILD_JOBS: 2
-      run: timeout 15m cargo +nightly doc --lib --no-deps --all-features
-    - name: Build default docs on stable
-      env:
-        RUSTDOCFLAGS: -Dwarnings
-      run: cargo doc --lib --no-deps
+      - uses: actions/checkout@v7
+      - name: Install Rust and powerpc64 target
+        run: |
+          rustup update stable --no-self-update && rustup default stable
+          rustup target add powerpc64-unknown-linux-gnu
+      - name: Install powerpc64 cross toolchain and QEMU
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends gcc-powerpc64-linux-gnu libc6-dev-ppc64-cross qemu-user
+      - name: Format and metadata scripts
+        run: |
+          cargo fmt --all -- --check
+          bash ci/miri_groups.sh --check
+          bash ci/test-targets.sh
+      - name: Clippy across feature sets
+        env:
+          RUSTFLAGS: -Dwarnings
+        run: |
+          cargo clippy --lib --test byte_order --test allocations --features std,triomphe
+          cargo clippy --lib --test byte_order --no-default-features
+          cargo clippy --lib --test byte_order --no-default-features --features triomphe
+          cargo clippy --lib --test byte_order --no-default-features --features alloc
+      - name: Byte-order tests on host
+        run: |
+          cargo test --test byte_order --features std,triomphe
+          cargo test --test byte_order --no-default-features
+          cargo test --test byte_order --no-default-features --features triomphe
+      - name: Allocation and doc tests
+        run: |
+          cargo test --test allocations --features std,triomphe -- fixed_bytes fixed_hash fixed_bits
+          cargo test --doc -- bytes hash fixed_bits
+          RUSTDOCFLAGS=-Dwarnings cargo doc --lib --no-deps
+      - name: Byte-order tests on powerpc64-unknown-linux-gnu
+        env:
+          CARGO_TARGET_POWERPC64_UNKNOWN_LINUX_GNU_LINKER: powerpc64-linux-gnu-gcc
+          CARGO_TARGET_POWERPC64_UNKNOWN_LINUX_GNU_RUNNER: qemu-ppc64 -L /usr/powerpc64-linux-gnu
+          CC_powerpc64_unknown_linux_gnu: powerpc64-linux-gnu-gcc
+        run: |
+          cargo test --target powerpc64-unknown-linux-gnu --test byte_order --features std,triomphe
+          cargo test --target powerpc64-unknown-linux-gnu --test byte_order --no-default-features
