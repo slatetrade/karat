@@ -1,6 +1,6 @@
-# 0.1.0 (unreleased)
+# 0.1.0
 
-Initial unreleased snapshot of `karat`, a `no_std`, compile-time-checked numeric and fixed-width
+The first release of `karat`, a `no_std`, compile-time-checked numeric and fixed-width
 primitive library.
 
 ## Integers (fixed-width and nonzero)
@@ -29,7 +29,7 @@ primitive library.
   `Ceiling`, `Floor`, `HalfUp`, `HalfDown`, `HalfEven`, `Up05`).
 - `DynamicDecimal<Digits, Repr>` and `GrowableDecimal<D = U4096>`: run-time signed `i32` scale with
   compile-time digit capacity up to 307/308 fixed digits (`aliases::{D18, D28, D38, D76, D100, D307}`)
-  or 1,048,576 guarded `Growable` digits; bounded parsing (`DecimalLimits`), exact `+`, `-`, `*`,
+  or 1,048,576 `Growable` digits; bounded parsing (`DecimalLimits`), exact `+`, `-`, `*`,
   `%`, unary `-`, `Sum`, and compound assignments; explicit exact or rounded division, rescaling,
   quantization, and exact/shortest/rounded binary-float conversions via `traits::VariableScale`
   and `traits::ConstVariableScale`.
@@ -76,15 +76,15 @@ primitive library.
 ## Storages
 
 - Native integers (`u8`–`u128`, `i8`–`i128`), inline limb arrays (`[u8/u16/u32/u64/u128; N]`), heap
-  storages (`Box`, `Rc`, `Arc`, `triomphe::Arc`) under `std` or `alloc`, and guarded on-demand
+  storages (`Box`, `Rc`, `Arc`, `triomphe::Arc`) under `std` or `alloc`, and on-demand
   `Growable` storage for `DynamicDecimal` (zero allocates nothing).
-- Refused heap operations build no result (sums, products, and powers known not to fit before
-  calculation allocate nothing at all; operations refused only after calculation—such as next
-  multiple, exact division, LCM, inverse, or border products and powers—can take temporary heap
-  working space for the call). Results above `min(512, WORK_STACK)` bytes build directly in place
-  or inside working space; owned operands and compound assignments update `Box` in place without
-  mutating on panic; `Sum` and `Product` keep one accumulator (and products at most one
-  working-space block).
+- A method or an operator of integers or of decimals of a fixed width that fails builds no result
+  (sums, products, and powers known not to fit before calculation allocate nothing at all;
+  operations refused only after calculation—such as next multiple, exact division, LCM, inverse, or
+  border products and powers—can take temporary heap working space for the call). Results above
+  `min(512, WORK_STACK)` bytes build directly in place or inside working space; owned operands and
+  compound assignments update `Box` in place without mutating on panic; `Sum` and `Product` keep one
+  accumulator (and products at most one working-space block).
 - Compile-time `--cfg karat_work_stack="..."` (`WORK_STACK`) and `small-stack` bound temporary
   stack working space across bare-metal and hosted targets.
 

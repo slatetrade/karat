@@ -131,7 +131,7 @@
 //!
 //! [`DynamicDecimal<Digits, Repr>`](DynamicDecimal) represents `coefficient * 10^(-scale)` with a
 //! compile-time coefficient digit limit `Digits` (`1..=307` signed, or `308` with explicit
-//! unsigned 1024-bit storage on fixed storages; up to `1,048,576` digits with the guarded
+//! unsigned 1024-bit storage on fixed storages; up to `1,048,576` digits with the
 //! heap-backed `Growable` storage and `GrowableDecimal<D = U4096>` alias under `std` or `alloc`,
 //! where zero allocates nothing) and a run-time `i32` scale. Common signed fixed capacities have
 //! aliases in [`aliases`] (`D18`, `D28`, `D38`, `D76`, `D100`, `D307`), kept out of the crate
@@ -675,6 +675,34 @@
 //!
 //! # Working space
 //!
+//! Some operations on wide numbers, such as a division, need working space: memory beside their
+//! operands and their result. Working space that is longer than a limit, [`WORK_STACK`], can go to
+//! the heap. These rules about memory are part of the interface:
+//!
+//! - With no feature that brings an allocator, such as `std`, `alloc` or `triomphe`, karat takes
+//!   nothing from the heap. An inherent `const fn` takes nothing from it in any build.
+//! - The working space of the operations named below stays on the stack without `std` and `alloc`,
+//!   and with `karat_work_stack = "max"`.
+//! - Under the default limit of a target, it stays there for integers whose storage holds at most
+//!   256 bits. The arithmetic of decimals of a fixed width takes no working space from the heap.
+//! - An operation on integers holds at most one block of working space from the heap at a time, and
+//!   frees it before it returns, also where it fails or unwinds. The iterator of `to_base_le` can
+//!   keep a copy of a heap integer in a block of its own, and that of `to_base_be` the digits.
+//! - A method or an operator of integers or of decimals of a fixed width that fails builds no
+//!   result, and one that changes a value in place leaves it as it was when it panics. `Sum` and
+//!   `Product` can have begun their result when they fail.
+//! - A lower limit never puts more working space on the stack than the default one.
+//! - An integration with another crate can take more from the heap, and can build a value that it
+//!   then refuses. The conversion of a decimal into an integer in a heap storage can take one block
+//!   of working space.
+//!
+//! The rules do not speak of `GrowableDecimal`: the docs of `Growable` say what it takes in this
+//! release. Every other figure on the memory that an operation takes, wherever the docs of this
+//! crate give it, describes this release too: the numbers of arrays and blocks, the lengths at
+//! which an algorithm changes, the widths at which working space goes to the heap, and the bytes of
+//! a result that lie on the stack on its way to its block. These can change in any release, and so
+//! can the speed of an operation.
+//!
 //! Wide-integer multiplication, division, remainder, exponentiation, roots, `ilog`, `ilog10`,
 //! decimal and exponent formatting, collected digit output, integer parsing and digit input,
 //! greatest common divisor, least common multiple, extended greatest common divisor, `inv_ring`,
@@ -701,15 +729,16 @@
 //!
 //! Without `std` or `alloc` (including with `triomphe` alone), and for inherent `const fn`s, native
 //! integers, fixed [`Decimal`] / [`Scaled`] types, and fixed-capacity [`DynamicDecimal`] types,
-//! working space stays on the stack. The stack budget is `WORK_STACK`, or
-//! the target default under `"0"` and `"max"`. Stack-only products compute short operands of a wide
+//! working space stays on the stack. With `std` or `alloc` there is one exception: the conversion
+//! of a decimal into an integer in a heap storage. The stack budget is `WORK_STACK`, or the target
+//! default under `"0"` and `"max"`. Stack-only products compute short operands of a wide
 //! storage in a local buffer of at most 1024 bytes and at most the budget, and the others in their
 //! arrays where these fit the budget, and by rows where they do not. The other stack-only
 //! operations keep short operands in a buffer of 1024 bytes at any limit, and the others in their
 //! arrays. Where the fast arrays exceed the budget, a power can use plain products in three
 //! arrays for an unsigned base or four for a signed base. `inv_ring`, `mul_redc` and `square_redc`
 //! use plain forms taking zero, zero and two arrays where their fast forms of three, five and
-//! five arrays exceed the budget. A lower limit never takes more stack than the default.
+//! five arrays exceed the budget.
 //! Text conversion of a [`Float`] takes at most 2,112 bytes at every limit. The largest case is
 //! an [`f80`] or an [`aliases::f128`] written with a precision or read near a rounding midpoint.
 //!
@@ -733,20 +762,21 @@
 //! turns `small-stack` on with `std` or `alloc`, trait, operator, and non-`const` `widening_mul`
 //! calls on **every** crate's inline array integers above `WORK_STACK` place working space on the
 //! heap, with the same exception for the fixed logarithm arrays.
-//! Libraries should leave `small-stack` off and let the binary choose it. Code that must
-//! never allocate can call the inherent `const fn` methods or set `karat_work_stack = "max"`. Under
-//! either target default, integers whose storage holds at most 256 bits and decimals of a fixed
-//! width never allocate working space. A `GrowableDecimal` allocates what an operation needs beside
-//! its result. A power computes at the width of its storage, so a power of an integer
-//! in a wider storage can take the working space of that width.
+//! Libraries should leave `small-stack` off and let the binary choose it. Code whose working space
+//! must stay on the stack can call the inherent `const fn` methods or set
+//! `karat_work_stack = "max"`. At every limit a `GrowableDecimal`, the conversion of a decimal into
+//! an integer in a heap storage, and an integration with another crate can still take a block from
+//! the heap. A power computes at the width of its storage, so a power of an integer in a wider
+//! storage can take the working space of that width.
 //!
 //! Results returned by value can cross the stack. The boxed result builder can stage one array
 //! of at most `min(512, WORK_STACK)` bytes, including padding. It writes larger results in their
 //! allocation. The heap storage docs list the operations that use it for
 //! [integers](Uint#heap-storages) and for [`FixedBytes` and `FixedHash`](FixedBytes#heap-storages).
 //! Small digit buffers, recursive calls and the writer's own frames also contribute to stack use.
-//! Maximum working-space array bounds (where `N` is the storage's limb count) and default spill
-//! widths for 64-bit limbs are:
+//! In this release, these are the most working-space arrays (where `N` is the storage's limb
+//! count), and the widths at which they go to the heap under the two default limits, for limbs of
+//! 64 bits:
 //!
 //! | Operation | Working space (at most) | Results | Heap spill (64 KiB) | Heap spill (1 KiB) |
 //! |---|---|---|---|---|
@@ -1000,26 +1030,28 @@
 //! `alloc` features are independent: either one gives the heap storages and the forms that return
 //! a `Vec` or a `String`, such as `to_str_radix` and `to_radix_be`, and `alloc` gives them to a
 //! `no_std` build, through the `alloc` crate. Without `std` or `alloc`, nothing allocates working
-//! space on the heap; the crate allocates only in the heap storages, in heap working space above
-//! [`WORK_STACK`], in those forms, in the boxed iterator that the `quickcheck` feature returns
-//! from shrinking, as the `quickcheck` trait requires, and where the section on an integration
-//! below says so. With no feature it never allocates.
+//! space on the heap; the crate allocates only in the heap storages, in
+//! [working space](#working-space) that goes to the heap, in the iterators of `to_base_le` and
+//! `to_base_be`, in those forms, in the boxed iterator that the `quickcheck` feature returns from
+//! shrinking, as the `quickcheck` trait requires, and in integrations with other crates. With no
+//! feature it never allocates.
 //!
 //! # Stack
 //!
 //! An operation on an inline wide integer keeps its result and copies of its operands on the
 //! stack, and its working space too wherever the build does not move it to the heap, so the stack
 //! that a thread or a task needs grows with the widths that it computes. In a heap storage (`Box`,
-//! `Rc`, `Arc`, `triomphe::Arc`), a refused operation builds no result: sums, products, and
-//! powers known not to fit before calculation allocate nothing at all, while operations refused
-//! only after calculation (next multiple, exact division, least common multiple, inverse, or
-//! products and powers at the border) can take temporary working space from the heap for the call.
-//! Results above `min(512, WORK_STACK)` bytes are built directly in their allocation or inside
-//! working space without staging an extra result array on the stack, owned operands and compound
-//! assignments update a `Box` in place (leaving the target unchanged on a panic), and `Sum` and
-//! `Product` keep one accumulator (and products at most one working-space block) across all items.
+//! `Rc`, `Arc`, `triomphe::Arc`), a method or an operator that fails builds no result: sums,
+//! products, and powers known not to fit before calculation allocate nothing at all, while
+//! operations refused only after calculation (next multiple, exact division, least common multiple,
+//! inverse, or products and powers at the border) can take temporary working space from the heap
+//! for the call. Results above `min(512, WORK_STACK)` bytes are built directly in their allocation
+//! or inside working space without staging an extra result array on the stack, owned operands and
+//! compound assignments update a `Box` in place (leaving the target unchanged on a panic), and
+//! `Sum` and `Product` keep one accumulator (and products at most one working-space block) across
+//! all items.
 //! The tables below give, for the main operations at each width, the deepest stack that one call
-//! took as measured by CI on `2026-12-31` from the frame sizes that the compiler reports, on
+//! took as measured by CI on `2027-01-02` from the frame sizes that the compiler reports, on
 //! `thumbv6m-none-eabi`, `thumbv7em-none-eabihf` and
 //! `riscv32imc-unknown-none-elf` (the largest of the three) and on `x86_64-unknown-linux-gnu`. A
 //! cycle that halves its operands counts for `ceil(log2(limbs)) + 1` levels. For integer conversion
@@ -1621,8 +1653,9 @@
 //! `(bool, Vec<u8>, i32)` (`sign: u8`, magnitude byte length as `Compact<u32>`, minimal
 //! little-endian magnitude bytes with a non-zero last byte, and `scale: i32` little-endian),
 //! differing from Borsh in the length prefix alone; decoding checks the sign, digit capacity, and
-//! `input.remaining_len()` before allocating. When the input length is unknown, a false length
-//! takes at most 4 KiB, or three times the bytes that have arrived if that is more. For
+//! `input.remaining_len()` before allocating. When the input length is unknown, the memory that is
+//! taken grows with the bytes that arrive and not with the length that the input claims: in this
+//! release at most 4 KiB, or three times the bytes that have arrived if that is more. For
 //! [`DynamicDecimal`] (fixed and `Growable`), one `(coefficient, scale)` pair has one encoding,
 //! whereas equal numeric values can have different bytes (`1.5` and `1.50`): call
 //! [`normalize()`](traits::VariableScale::normalize) before bytes are hashed, signed, or compared.
@@ -1634,11 +1667,12 @@
 //! `GrowableDecimal` implements `Encode`, `Decode` and `DecodeWithMemTracking` without
 //! `MaxEncodedLen`.
 //! Karat implements `EncodeLike<Self>` only, even when two storages give identical bytes.
-//! The reader checks padding, sign extension, nonzero values and decimal bounds before
-//! allocating the result. A boxed value counts toward the depth limit even if the box holds
-//! zero bytes. `using_encoded` can use a stack buffer the size of the inline storage.
-//! Use `encode_to` to stream wide integers. For untrusted collections, bound the element count
-//! separately, especially for zero-bit values that consume no input.
+//! For a fixed storage, the reader checks padding, sign extension, nonzero values and decimal
+//! bounds before allocating the result; the block of a `GrowableDecimal` grows as its bytes arrive.
+//! A boxed value counts toward the depth limit even if the box holds zero bytes. `using_encoded`
+//! can use a stack buffer the size of the inline storage, or a heap block for a long
+//! `GrowableDecimal`. Use `encode_to` to stream wide integers. For untrusted collections, bound the
+//! element count separately, especially for zero-bit values that consume no input.
 //!
 //! ```
 //! # #[cfg(feature = "parity-scale-codec")]
@@ -1733,8 +1767,9 @@
 //!     the minimal little-endian magnitude (with a non-zero last byte, and zero encoded as
 //!     `sign = 0, len = 0`), the magnitude bytes, and `scale: i32` little-endian; decoding refuses
 //!     invalid signs, sign `1` on zero, trailing zero bytes, lengths above what `DIGITS` requires
-//!     before allocating, and out-of-range magnitudes as `InvalidData`, and a false length takes at
-//!     most 4 KiB, or three times the bytes that have arrived if that is more. One
+//!     before allocating, and out-of-range magnitudes as `InvalidData`. The memory that is taken
+//!     grows with the bytes that arrive and not with the length that the input claims: in this
+//!     release at most 4 KiB, or three times the bytes that have arrived if that is more. One
 //!     `(coefficient, scale)` pair has one encoding, whereas equal numeric values can have
 //!     different bytes (`1.5` and `1.50`): call
 //!     [`normalize()`](traits::VariableScale::normalize) before bytes are hashed, signed, or
@@ -1746,9 +1781,12 @@
 //!   - [`Rounded`], [`Wrapping`], and [`Saturating`] delegate transparently to their inner values,
 //!     and [`RoundingMode`] encodes as a deterministic single-byte tag (`0..=7`).
 //!   - For fixed storages, only the storage of a value takes a heap block, once its bytes have
-//!     passed every check; the storage of a `GrowableDecimal` grows as its bytes arrive, and is
-//!     freed if a later check fails. A collection of values of zero bits, which write no bytes, is
-//!     refused, as `borsh` refuses one of `()`.
+//!     passed every check. There are two exceptions: the number of a [`Scaled`] is built before its
+//!     scale is read, and a value whose heap storage is larger than `min(512, WORK_STACK)` bytes
+//!     can take a block for its bytes before they are read, and then a second one for itself. The
+//!     storage of a `GrowableDecimal` grows as its bytes arrive. A block is freed if a check fails.
+//!     A collection of values of zero bits, which write no bytes, is refused, as `borsh` refuses
+//!     one of `()`.
 //! - `schemars` implements `JsonSchema` aligned with karat's canonical `serde` serialization
 //!   output regardless of `generator.contract()`:
 //!   - [`Decimal`] and [`Scaled`] emit `"type": "string"` with exact decimal patterns, in which a
@@ -1829,10 +1867,10 @@
 //! ```
 //!
 //! `postgres-types` links the standard library, and the feature turns on neither `std` nor `alloc`
-//! of this crate. An integer magnitude of more than 4119 bits written as a `NUMERIC` takes one
-//! heap block for its groups, and a `GrowableDecimal` of more than 1024 bits two blocks of working
-//! space. Text conversions follow the [working-space limits](#working-space). The driver owns its
-//! buffer and boxes errors.
+//! of this crate. In this release, an integer magnitude of more than 4119 bits written as a
+//! `NUMERIC` takes at most one heap block for its groups, and a `GrowableDecimal` of more than 1024
+//! bits at most two blocks of working space. Text conversions follow the
+//! [working-space limits](#working-space). The driver owns its buffer and boxes errors.
 //!
 //! # Optional `sqlx` integration
 //!
@@ -1848,8 +1886,9 @@
 //! [a column of floats](db#floats), and SQL computes with it.
 //!
 //! `sqlx` links the standard library. No feature turns on `std` or `alloc` of this crate, nor a
-//! runtime, TLS or the macros of `sqlx`. Bytes and texts take one heap block on their way to the
-//! driver.
+//! runtime, TLS or the macros of `sqlx`. In this release, bytes and texts take at most one heap
+//! block of their own on their way to the driver, and a `NUMERIC` of PostgreSQL takes what it takes
+//! with [`postgres-types`](#optional-postgres-types-integration).
 //!
 //! # Optional `diesel` integration
 //!
@@ -1863,9 +1902,10 @@
 //! The feature of a database links the standard library, and none turns on `std` or `alloc` of this
 //! crate. None but `diesel-sqlite` links the library of its database: `diesel` has no backend for
 //! SQLite without it, so that of the system is linked, or the one that the feature `bundled` of
-//! `libsqlite3-sys` builds. Beside the storage of a value and the buffer of `diesel`, bytes take
-//! one heap block, and so do a text on SQLite and an integer of more than 4119 bits in a `Numeric`.
-//! A `GrowableDecimal` of more than 1024 bits takes two in a `Numeric` of PostgreSQL.
+//! `libsqlite3-sys` builds. In this release, beside the storage of a value and the buffer of
+//! `diesel`, bytes take at most one heap block, and so do a text on SQLite and an integer of more
+//! than 4119 bits in a `Numeric`. A `GrowableDecimal` of more than 1024 bits takes at most two in a
+//! `Numeric` of PostgreSQL.
 //!
 //! # Optional `zeroize` integration
 //!
@@ -1882,7 +1922,7 @@
 //!   - [`Monty`] and [`ConstMonty`], which retain their modulus and become zero in that ring.
 //!   - [`Scaled`] (zeroizing both its inner decimal and its `scale`), [`DynamicDecimal`] (over
 //!     mutable inline, `Box`, and `Growable` storages, zeroizing both coefficient and `scale` in
-//!     place to `0 @ 0`, with `Growable` wiping its guarded buffer on replacement, error, unwind,
+//!     place to `0 @ 0`, with `Growable` wiping its buffer on replacement, error, unwind,
 //!     and drop), [`Rounded`], [`Wrapping`], [`Saturating`], [`db::OrderedBytes`],
 //!     [`db::CanonicalText`], and [`db::Coefficient`] (whenever their inner type implements
 //!     `zeroize::Zeroize`).
@@ -2447,7 +2487,8 @@ const DEFAULT_WORK_STACK: usize = if cfg!(any(target_os = "none", target_os = "e
 /// The default is `1024` (1 KiB) on `target_os = "none"` and `target_os = "espidf"`, and `65_536`
 /// (64 KiB) on every other target. Supported `--cfg karat_work_stack="..."` values are `"0"`,
 /// `"256"`, `"512"`, `"1k"`, `"2k"`, `"4k"`, `"8k"`, `"16k"`, `"32k"`, `"64k"`, `"128k"`,
-/// `"256k"`, and `"max"` (`usize::MAX`).
+/// `"256k"`, and `"max"` (`usize::MAX`). The defaults are those of this release: code that relies
+/// on a limit sets it, and can assert it as below.
 ///
 /// A call can take the heap with `std` or `alloc`: one on a heap storage, or, with the
 /// `small-stack` feature, an operator, a trait method or the non-`const` `widening_mul` on an

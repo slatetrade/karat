@@ -57,7 +57,7 @@ and runtime width mismatches are unacceptable.
 |---|---|---|
 | `Decimal<Integral, Fraction, Repr>` | Exact fixed-point decimals up to 307 digits (308 with explicit `u1024`), signed or unsigned storage, `const` parsing & `dec!` literals | Available |
 | `Scaled<D>` | Presentation-scale wrapper over `Decimal` preserving input trailing fraction digits while comparing and hashing by value | Available |
-| `DynamicDecimal<Digits, Repr>`, `GrowableDecimal<D>` | Run-time-scaled decimals (`c * 10^(-s)` for `i32` `s`) with compile-time digit capacity: inline/heap storage up to 307 digits (308 with explicit `u1024`), `aliases::{D18, D28, D38, D76, D100, D307}`, and guarded heap-backed `Growable` storage up to 1,048,576 digits (`GrowableDecimal<D = U4096>`) | Available |
+| `DynamicDecimal<Digits, Repr>`, `GrowableDecimal<D>` | Run-time-scaled decimals (`c * 10^(-s)` for `i32` `s`) with compile-time digit capacity: inline/heap storage up to 307 digits (308 with explicit `u1024`), `aliases::{D18, D28, D38, D76, D100, D307}`, and heap-backed `Growable` storage up to 1,048,576 digits (`GrowableDecimal<D = U4096>`) | Available |
 | `Uint<Bits, Repr>` / `Int<Bits, Repr>` | Arbitrary-width unsigned and two's-complement integers (0–65536 bits default storage, unlimited explicit storage), aliases `u0`–`u1024`, `i0`–`i1024`, `u2048`, `u4096`, `i2048`, `i4096`, `Limbs` | Available |
 | `NonZeroUint<Bits, Repr>` / `NonZeroInt<Bits, Repr>` | Non-zero arbitrary-width integers with `Option` niche optimization on native and heap storages, panic-free `Uint / NonZeroUint` division, aliases `NonZeroU1`–`NonZeroU1024`, `NonZeroI1`–`NonZeroI1024`, `NonZeroU2048`, `NonZeroU4096`, `NonZeroI2048`, `NonZeroI4096`, `NonZeroOf` | Available |
 | `db::OrderedBytes<T>`, `db::CanonicalText<T>`, `db::Coefficient<T>` | One form of a decimal or an integer for a column, a key or a file: bytes of a fixed length that sort as the values do, the one canonical text, or the coefficient of a decimal as an integer | Available |
@@ -76,7 +76,8 @@ and runtime width mismatches are unacceptable.
 cargo add karat
 ```
 
-karat needs Rust 1.100 or later.
+karat needs Rust 1.100 or later. A new minor version can raise `rust-version`, a patch release
+does not.
 
 For `no_std` without allocation:
 
@@ -234,7 +235,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
   assert_eq!(dynamic.into_parts(), (150, 2));
   assert_eq!(dynamic.div_exact(&D18::parse("2")?)?.to_string(), "0.75");
 
-  // `GrowableDecimal` grows its guarded heap buffer on demand up to `1_048_576` digits.
+  // `GrowableDecimal` grows its heap buffer on demand up to `1_048_576` digits.
   let wide = <GrowableDecimal>::parse("1.25")?.try_pow(20)?;
   assert_eq!(wide.scale(), 40);
 
@@ -305,7 +306,7 @@ take the target's `FRACTION`.
 `u8`–`u128`), limb arrays (`[u32; N]`, `[u64; N]` up to 307 signed or 308 explicit unsigned
 digits), and heap limb arrays (`Box`, `Rc`, `Arc`, `triomphe::Arc`), with short aliases `D18`,
 `D28`, `D38`, `D76`, `D100`, and `D307` in `karat::aliases`. With `std` or `alloc`, `Growable`
-(`GrowableDecimal<D = U4096>`) allocates a guarded heap buffer on demand up to `1,048,576` digits
+(`GrowableDecimal<D = U4096>`) allocates a heap buffer on demand up to `1,048,576` digits
 (zero allocates nothing). Generic code uses `traits::VariableScale` and
 `traits::ConstVariableScale`; exact `+`, `-`, `*`, `%`, unary `-`, `Sum`, and compound assignments
 panic on failure without mutating any operand, while division (`div_exact`, `div_exact_at`,
@@ -438,13 +439,14 @@ them, are type aliases at the root.
 | `Box<[L; N]>` | No (trait layer) | Pointer-sized (`usize`) | In place for integer, `FixedBytes` and `FixedHash` compound assignments and owned boxes; decimal operators reuse an owned box | `std` or `alloc` |
 | `Rc<[L; N]>` / `Arc<[L; N]>` | No (trait layer) | Pointer-sized (`Arc` is `Send + Sync`) | Read-only (allocates result) | `std` or `alloc` |
 | `triomphe::Arc<[L; N]>` | No (trait layer) | Pointer-sized, no weak count (`Send + Sync`) | Read-only (allocates result) | `triomphe` (+ atomic ptrs) |
-| `Growable` (`GrowableDecimal<D>`) | No (trait layer) | Guarded heap buffer (`0` allocates nothing; up to 1,048,576 digits) | Owned operators and compound assignments reuse reserve in place | `std` or `alloc` |
+| `Growable` (`GrowableDecimal<D>`) | No (trait layer) | Heap buffer (`0` allocates nothing; up to 1,048,576 digits) | Owned operators and compound assignments reuse a buffer that is long enough | `std` or `alloc` |
 
-Heap storages keep stored values off the stack. A refused operation builds no result: where a
-sum, product, or power is known not to fit before calculation, nothing is allocated at all, while
-an operation refused only after a calculation (a next multiple, an exact division, a least common
-multiple, an inverse, or a product or power at the border) can take working space from the heap
-for the length of the call. The boxed result builder can stage one array of up to
+Heap storages keep stored values off the stack. A method or an operator of integers or of decimals
+of a fixed width that fails builds no result: where a sum, product, or power is known not to fit
+before calculation, nothing is allocated at all, while an operation refused only after a calculation
+(a next multiple, an exact division, a least common multiple, an inverse, or a product or power at
+the border) can take working space from the heap for the length of the call.
+The boxed result builder can stage one array of up to
 `min(512, WORK_STACK)` bytes inline, including padding, and fills larger boxes directly in their
 allocation. The heap storage docs list the operations that use this builder for
 [integers][integer-heap] and for [`FixedBytes` and `FixedHash`][bytes-heap]. Division fills just
@@ -481,6 +483,9 @@ one vector for a nonempty result.
 Integer readers make at most two passes over a text or digit slice and consume a base iterator once.
 The storage width bounds their working space, including on a failed read. Wide readers follow
 `WORK_STACK` with at most one temporary block. Inline `const fn` parsers and `n!` use the stack.
+
+The figures in this section describe this release. What karat keeps to in later ones is listed in
+the [Working space](https://docs.rs/karat/latest/karat/#working-space) section of the crate docs.
 
 ---
 
