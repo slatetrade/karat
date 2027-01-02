@@ -259,6 +259,7 @@ miri_groups=(
   "2 maths float::tests::maths::power rows"
   "2 maths float::tests::maths::status cubes_at_the_ends"
   "2 maths @decimal_maths scaled_unsigned_and_trait_dispatch heap_storages_maths triomphe_storage_maths"
+  "2 maths @behaviour_decimals predicates::is_one_across_scales_fixed_and_inline add_sub::multi_word_subtraction_borrow_and_sign_flip div::exact_halving_minimal_extra_scale rounding::round_dp_down_truncates_long_tails_toward_zero"
   "2 maths @dynamic_features"
   "2 maths @num_traits rounded_powers heap_storages_num_traits"
   "2 maths @num_traits::floats wide_formats_into_the_natives"
