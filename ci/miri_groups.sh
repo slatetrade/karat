@@ -146,6 +146,7 @@ miri_groups=(
 
   "2 common @allocations"
   "7 common @assign"
+  "3 common @behaviour_integers"
   "4 common @bytemuck"
   "6 common @bytes_results"
   "5 common @bytes_serde"
