@@ -1,6 +1,6 @@
-# 0.1.0 (unreleased)
+# 0.1.0
 
-Initial unreleased snapshot of `karat`, a `no_std`, compile-time-checked numeric and fixed-width
+The first release of `karat`, a `no_std`, compile-time-checked numeric and fixed-width
 primitive library.
 
 ## Integers (fixed-width and nonzero)
