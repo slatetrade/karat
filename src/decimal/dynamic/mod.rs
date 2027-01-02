@@ -278,6 +278,12 @@ mod words;
 /// `<coefficient>e<-scale>` so extreme scales (such as `1e-2147483647` or `1e2147483648`) never
 /// expand gigabytes of zeros.
 ///
+/// `{:e}` and `{:E}` write scientific notation with every digit of the coefficient, trailing zeros
+/// too, and an exponent without `+` or leading zeros. A zero keeps its scale there: `0.0000` is
+/// `0e-4`. That text also reads back with the same parts. `{:#e}` and `{:#E}` write engineering
+/// notation, whose exponent is a multiple of three: it keeps the value, but not always the scale,
+/// as `1e1` is `10e0` and `0.0000` is `0e-6`.
+///
 /// Format precision such as `{:.2}` sets a **minimum** number of fraction digits by padding
 /// trailing zeros — it never rounds or truncates, unlike [`round_dp`](VariableScale::round_dp)
 /// and [`rescale`](VariableScale::rescale). Explicit zero padding changes the scale that
@@ -312,6 +318,8 @@ mod words;
 /// assert_eq!(format!("{:.4}", D18::parse("1.5")?), "1.5000");
 /// assert_eq!(fine.round_dp(2, RoundingMode::HalfEven)?.to_string(), "1.24");
 /// assert_eq!(D18::from_parts(12, -3)?.to_string(), "12e3");
+/// assert_eq!(format!("{:e}", D18::parse("1.2340")?), "1.2340e0");
+/// assert_eq!(format!("{:e}", D18::parse("0.0000")?), "0e-4");
 /// # Ok::<(), DynamicDecimalError>(())
 /// ```
 ///

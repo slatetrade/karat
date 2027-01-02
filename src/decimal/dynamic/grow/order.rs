@@ -222,7 +222,8 @@ where
   }
 
   /// Removes trailing factors of ten from the coefficient, decreasing the scale down to
-  /// `i32::MIN`.
+  /// `i32::MIN`. Below scale zero the text changes too: `12000` becomes `12` at scale `-3`, which
+  /// `Display` writes as `12e3`.
   ///
   /// Any zero normalizes to `0` at scale `0`.
   #[must_use]

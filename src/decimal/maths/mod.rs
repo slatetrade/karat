@@ -152,7 +152,8 @@ pub trait DecimalMaths: sealed::SealedMaths + FixedDecimal {
     self.try_exp(mode).ok()
   }
 
-  /// Returns `e^self`, rounded under `mode`.
+  /// Returns `e^self`, rounded under `mode`. A result below one unit of the last place is no error:
+  /// it rounds to zero or to one unit, as `mode` says.
   ///
   /// # Errors
   ///
@@ -1193,7 +1194,8 @@ where
     self.try_exp(mode).ok()
   }
 
-  /// Returns `e^self`, rounded under `mode`.
+  /// Returns `e^self`, rounded under `mode`. A result below one unit of the last place is no error:
+  /// it rounds to zero or to one unit, as `mode` says.
   ///
   /// # Errors
   ///
@@ -1912,7 +1914,8 @@ where
     <Self as DecimalMaths>::checked_exp(self, mode)
   }
 
-  /// Returns `e^self`, rounded under `mode`.
+  /// Returns `e^self`, rounded under `mode`. A result below one unit of the last place is no error:
+  /// it rounds to zero or to one unit, as `mode` says.
   ///
   /// # Errors
   ///
