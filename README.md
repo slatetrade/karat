@@ -76,7 +76,8 @@ and runtime width mismatches are unacceptable.
 cargo add karat
 ```
 
-karat needs Rust 1.100 or later.
+karat needs Rust 1.100 or later. A new minor version can raise `rust-version`, a patch release
+does not.
 
 For `no_std` without allocation:
 
