@@ -252,6 +252,50 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedHash<B, R> {
     Self::from_fixed_bytes(FixedBytes::from_fixed_bits_be(bits))
   }
 
+  /// Interprets the bytes of `self` as an unsigned integer [`Uint<B>`](Uint) with the first byte
+  /// least significant, at whole-byte widths.
+  #[must_use]
+  #[inline]
+  pub fn to_uint_le(&self) -> Uint<B>
+  where
+    B: BitWidth + WholeBytes,
+  {
+    self.bytes.to_uint_le()
+  }
+
+  /// Constructs a `FixedHash` from the little-endian bytes of `uint`, placing the least
+  /// significant byte first, at whole-byte widths.
+  #[must_use]
+  #[inline]
+  pub fn from_uint_le(uint: Uint<B>) -> Self
+  where
+    B: BitWidth + WholeBytes,
+  {
+    Self::from_fixed_bytes(FixedBytes::from_uint_le(uint))
+  }
+
+  /// Interprets the bytes of `self` as a [`FixedBits<B>`](FixedBits) with the first byte least
+  /// significant, at whole-byte widths.
+  #[must_use]
+  #[inline]
+  pub fn to_fixed_bits_le(&self) -> FixedBits<B>
+  where
+    B: BitWidth + WholeBytes,
+  {
+    self.bytes.to_fixed_bits_le()
+  }
+
+  /// Constructs a `FixedHash` from the little-endian bytes of `bits`, placing the least
+  /// significant byte first, at whole-byte widths.
+  #[must_use]
+  #[inline]
+  pub fn from_fixed_bits_le(bits: FixedBits<B>) -> Self
+  where
+    B: BitWidth + WholeBytes,
+  {
+    Self::from_fixed_bytes(FixedBytes::from_fixed_bits_le(bits))
+  }
+
   /// Returns the number of matching leading bits from the MSB down
   /// (`(self ^ other).leading_zeros()`, in `0..=Self::BITS`), suitable for Kademlia k-bucket
   /// routing without heap allocation.
@@ -310,6 +354,25 @@ macro_rules! common_fixed_hash_const_methods {
     #[inline]
     pub const fn try_copy_be_bytes_to(&self, dst: &mut [u8]) -> Result<(), TryFromSliceError> {
       self.bytes.try_copy_be_bytes_to(dst)
+    }
+
+    /// Copies the [`BYTES`](Self::BYTES) canonical bytes in little-endian order into `dst`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `dst.len() != Self::BYTES`, leaving `dst` unchanged.
+    #[inline]
+    #[track_caller]
+    pub const fn copy_le_bytes_to(&self, dst: &mut [u8]) {
+      self.bytes.copy_le_bytes_to(dst);
+    }
+
+    /// Copies the [`BYTES`](Self::BYTES) canonical bytes in little-endian order into `dst`,
+    /// returning [`TryFromSliceError::Length`] without modifying `dst` if `dst.len() !=
+    /// Self::BYTES`.
+    #[inline]
+    pub const fn try_copy_le_bytes_to(&self, dst: &mut [u8]) -> Result<(), TryFromSliceError> {
+      self.bytes.try_copy_le_bytes_to(dst)
     }
 
     /// Constructs a hash from an exact-length big-endian wire byte slice.
@@ -569,6 +632,80 @@ macro_rules! native_fixed_hash_const_methods {
         Self::from_fixed_bytes(FixedBytes::<B, $native>::from_be_bytes(bytes))
       }
 
+      /// Returns the [`BYTES`](Self::BYTES) canonical bytes in little-endian order as a fixed-size
+      /// array.
+      #[must_use]
+      #[inline]
+      pub const fn to_le_bytes<const M: usize>(&self) -> [u8; M]
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        self.bytes.to_le_bytes()
+      }
+
+      /// Constructs a hash from its [`BYTES`](Self::BYTES) little-endian bytes, returning `None`
+      /// if any bit at or above `Bits` (in the last byte) is non-zero.
+      #[must_use]
+      #[inline]
+      pub const fn checked_from_le_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        match FixedBytes::<B, $native>::checked_from_le_bytes(bytes) {
+          Some(raw) => Some(Self::from_fixed_bytes(raw)),
+          None => None,
+        }
+      }
+
+      /// Constructs a hash from its [`BYTES`](Self::BYTES) little-endian bytes at whole-byte
+      /// widths.
+      #[must_use]
+      #[inline]
+      pub const fn from_le_bytes<const M: usize>(bytes: [u8; M]) -> Self
+      where
+        B: WholeBytes,
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        Self::from_fixed_bytes(FixedBytes::<B, $native>::from_le_bytes(bytes))
+      }
+
+      /// Returns the [`BYTES`](Self::BYTES) canonical bytes in native byte order as a fixed-size
+      /// array (big-endian on big-endian targets, little-endian on little-endian targets).
+      #[must_use]
+      #[inline]
+      pub const fn to_ne_bytes<const M: usize>(&self) -> [u8; M]
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        self.bytes.to_ne_bytes()
+      }
+
+      /// Constructs a hash from its [`BYTES`](Self::BYTES) native-order bytes, returning `None`
+      /// if any bit at or above `Bits` is non-zero.
+      #[must_use]
+      #[inline]
+      pub const fn checked_from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        match FixedBytes::<B, $native>::checked_from_ne_bytes(bytes) {
+          Some(raw) => Some(Self::from_fixed_bytes(raw)),
+          None => None,
+        }
+      }
+
+      /// Constructs a hash from its [`BYTES`](Self::BYTES) native-order bytes at whole-byte
+      /// widths.
+      #[must_use]
+      #[inline]
+      pub const fn from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Self
+      where
+        B: WholeBytes,
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        Self::from_fixed_bytes(FixedBytes::<B, $native>::from_ne_bytes(bytes))
+      }
+
       /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal
       /// digits.
       #[inline]
@@ -686,6 +823,81 @@ macro_rules! array_fixed_hash_const_methods {
         u8: LimbArray<B, Array = [u8; M]>,
       {
         Self::from_fixed_bytes(FixedBytes::<B, [$limb; N]>::from_be_bytes(bytes))
+      }
+
+      /// Returns the [`BYTES`](Self::BYTES) canonical bytes in little-endian order as a fixed-size
+      /// array (up to 8192 bits).
+      #[must_use]
+      #[inline]
+      pub const fn to_le_bytes<const M: usize>(&self) -> [u8; M]
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        self.bytes.to_le_bytes()
+      }
+
+      /// Constructs a hash from its [`BYTES`](Self::BYTES) little-endian bytes, returning `None`
+      /// if any bit at or above `Bits` (in the last byte) is non-zero.
+      #[must_use]
+      #[inline]
+      pub const fn checked_from_le_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        match FixedBytes::<B, [$limb; N]>::checked_from_le_bytes(bytes) {
+          Some(raw) => Some(Self::from_fixed_bytes(raw)),
+          None => None,
+        }
+      }
+
+      /// Constructs a hash from its [`BYTES`](Self::BYTES) little-endian bytes at whole-byte
+      /// widths.
+      #[must_use]
+      #[inline]
+      pub const fn from_le_bytes<const M: usize>(bytes: [u8; M]) -> Self
+      where
+        B: WholeBytes,
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        Self::from_fixed_bytes(FixedBytes::<B, [$limb; N]>::from_le_bytes(bytes))
+      }
+
+      /// Returns the [`BYTES`](Self::BYTES) canonical bytes in native byte order as a fixed-size
+      /// array (up to 8192 bits; big-endian on big-endian targets, little-endian on little-endian
+      /// targets).
+      #[must_use]
+      #[inline]
+      pub const fn to_ne_bytes<const M: usize>(&self) -> [u8; M]
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        self.bytes.to_ne_bytes()
+      }
+
+      /// Constructs a hash from its [`BYTES`](Self::BYTES) native-order bytes, returning `None`
+      /// if any bit at or above `Bits` is non-zero.
+      #[must_use]
+      #[inline]
+      pub const fn checked_from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        match FixedBytes::<B, [$limb; N]>::checked_from_ne_bytes(bytes) {
+          Some(raw) => Some(Self::from_fixed_bytes(raw)),
+          None => None,
+        }
+      }
+
+      /// Constructs a hash from its [`BYTES`](Self::BYTES) native-order bytes at whole-byte
+      /// widths.
+      #[must_use]
+      #[inline]
+      pub const fn from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Self
+      where
+        B: WholeBytes,
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        Self::from_fixed_bytes(FixedBytes::<B, [$limb; N]>::from_ne_bytes(bytes))
       }
 
       /// Parses an optional `0x` or `0X` prefix followed by exact `2 * BYTES` ASCII hexadecimal

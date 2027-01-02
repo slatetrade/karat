@@ -34,7 +34,7 @@ use repr::{BytesCore, byte_index_panic, copy_len_panic, hex_str_panic};
 use sealed::SealedByteSeq;
 
 use crate::{
-  Abbr, BitWidth, FixedBits, Uint,
+  Abbr, BitWidth, FixedBits, IntegerByteOrder, Uint,
   integer::byte_count,
   layout::Token,
   width::{LimbArray, UintCore, WholeBytes},
@@ -93,6 +93,13 @@ fn word_shl(word: impl Fn(usize) -> u64, shift: u32, index: usize) -> u64 {
     shift if index == 0 => word(0) << shift,
     shift => word(index) << shift | word(index - 1) >> (64 - shift),
   }
+}
+
+/// Reverses the byte order of a fixed-size byte array.
+#[inline]
+pub(crate) const fn reversed<const M: usize>(mut bytes: [u8; M]) -> [u8; M] {
+  bytes.reverse();
+  bytes
 }
 
 /// A fixed-width big-endian binary sequence of `Bits` bits, stored in `Repr`.
@@ -359,6 +366,50 @@ impl<B: FitsBytes<R>, R: BytesRepr> FixedBytes<B, R> {
     Self::from_uint_be(bits.into_uint())
   }
 
+  /// Interprets the bytes of `self` as an unsigned integer [`Uint<B>`](Uint) with the first byte
+  /// least significant, at whole-byte widths.
+  #[must_use]
+  #[inline]
+  pub fn to_uint_le(&self) -> Uint<B>
+  where
+    B: BitWidth + WholeBytes,
+  {
+    IntegerByteOrder::swap_bytes(&self.to_uint_be())
+  }
+
+  /// Constructs a `FixedBytes` from the little-endian bytes of `uint`, placing the least
+  /// significant byte first, at whole-byte widths.
+  #[must_use]
+  #[inline]
+  pub fn from_uint_le(uint: Uint<B>) -> Self
+  where
+    B: BitWidth + WholeBytes,
+  {
+    Self::from_uint_be(IntegerByteOrder::swap_bytes(&uint))
+  }
+
+  /// Interprets the bytes of `self` as a [`FixedBits<B>`](FixedBits) with the first byte least
+  /// significant, at whole-byte widths.
+  #[must_use]
+  #[inline]
+  pub fn to_fixed_bits_le(&self) -> FixedBits<B>
+  where
+    B: BitWidth + WholeBytes,
+  {
+    FixedBits::from_uint(self.to_uint_le())
+  }
+
+  /// Constructs a `FixedBytes` from the little-endian bytes of `bits`, placing the least
+  /// significant byte first, at whole-byte widths.
+  #[must_use]
+  #[inline]
+  pub fn from_fixed_bits_le(bits: FixedBits<B>) -> Self
+  where
+    B: BitWidth + WholeBytes,
+  {
+    Self::from_uint_le(bits.into_uint())
+  }
+
   /// Returns a zero-allocation abbreviated formatter showing the first 4 bytes and last 4 bytes
   /// (`0x12345678..abcdef01`) when `BYTES > 8`, or the full `0x...` hex representation when
   /// `BYTES <= 8`.
@@ -411,6 +462,34 @@ macro_rules! common_fixed_bytes_const_methods {
         return Err(TryFromSliceError::Length);
       }
       repr::$mod_name::write_be_bytes(&self.repr, dst);
+      Ok(())
+    }
+
+    /// Copies the [`BYTES`](Self::BYTES) canonical bytes in little-endian order into `dst`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `dst.len() != Self::BYTES`, leaving `dst` unchanged.
+    #[inline]
+    #[track_caller]
+    pub const fn copy_le_bytes_to(&self, dst: &mut [u8]) {
+      if dst.len() != Self::BYTES {
+        copy_len_panic();
+      }
+      repr::$mod_name::write_be_bytes(&self.repr, dst);
+      dst.reverse();
+    }
+
+    /// Copies the [`BYTES`](Self::BYTES) canonical bytes in little-endian order into `dst`,
+    /// returning [`TryFromSliceError::Length`] without modifying `dst` if `dst.len() !=
+    /// Self::BYTES`.
+    #[inline]
+    pub const fn try_copy_le_bytes_to(&self, dst: &mut [u8]) -> Result<(), TryFromSliceError> {
+      if dst.len() != Self::BYTES {
+        return Err(TryFromSliceError::Length);
+      }
+      repr::$mod_name::write_be_bytes(&self.repr, dst);
+      dst.reverse();
       Ok(())
     }
 
@@ -700,6 +779,86 @@ macro_rules! native_fixed_bytes_const_methods {
         Self::wrap(repr::$mod_name::from_be_slice(&bytes, 0))
       }
 
+      /// Returns the [`BYTES`](Self::BYTES) canonical bytes in little-endian order as a fixed-size
+      /// array.
+      #[must_use]
+      #[inline]
+      pub const fn to_le_bytes<const M: usize>(&self) -> [u8; M]
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        reversed(self.to_be_bytes())
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) little-endian bytes, returning `None`
+      /// if any bit at or above `Bits` (in the last byte) is non-zero.
+      #[must_use]
+      #[inline]
+      pub const fn checked_from_le_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        Self::checked_from_be_bytes(reversed(bytes))
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) little-endian bytes at whole-byte
+      /// widths.
+      #[must_use]
+      #[inline]
+      pub const fn from_le_bytes<const M: usize>(bytes: [u8; M]) -> Self
+      where
+        B: WholeBytes,
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        Self::from_be_bytes(reversed(bytes))
+      }
+
+      /// Returns the [`BYTES`](Self::BYTES) canonical bytes in native byte order as a fixed-size
+      /// array (big-endian on big-endian targets, little-endian on little-endian targets).
+      #[must_use]
+      #[inline]
+      pub const fn to_ne_bytes<const M: usize>(&self) -> [u8; M]
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        if cfg!(target_endian = "big") {
+          self.to_be_bytes()
+        } else {
+          self.to_le_bytes()
+        }
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) native-order bytes, returning `None`
+      /// if any bit at or above `Bits` is non-zero.
+      #[must_use]
+      #[inline]
+      pub const fn checked_from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        if cfg!(target_endian = "big") {
+          Self::checked_from_be_bytes(bytes)
+        } else {
+          Self::checked_from_le_bytes(bytes)
+        }
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) native-order bytes at whole-byte
+      /// widths.
+      #[must_use]
+      #[inline]
+      pub const fn from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Self
+      where
+        B: WholeBytes,
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        if cfg!(target_endian = "big") {
+          Self::from_be_bytes(bytes)
+        } else {
+          Self::from_le_bytes(bytes)
+        }
+      }
+
       common_fixed_bytes_const_methods!($mod_name);
     }
   )+};
@@ -817,6 +976,87 @@ macro_rules! array_fixed_bytes_const_methods {
         u8: LimbArray<B, Array = [u8; M]>,
       {
         Self::wrap(repr::$mod_name::from_be_slice(&bytes, 0))
+      }
+
+      /// Returns the [`BYTES`](Self::BYTES) canonical bytes in little-endian order as a fixed-size
+      /// array (up to 8192 bits).
+      #[must_use]
+      #[inline]
+      pub const fn to_le_bytes<const M: usize>(&self) -> [u8; M]
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        reversed(self.to_be_bytes())
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) little-endian bytes, returning `None`
+      /// if any bit at or above `Bits` (in the last byte) is non-zero.
+      #[must_use]
+      #[inline]
+      pub const fn checked_from_le_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        Self::checked_from_be_bytes(reversed(bytes))
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) little-endian bytes at whole-byte
+      /// widths.
+      #[must_use]
+      #[inline]
+      pub const fn from_le_bytes<const M: usize>(bytes: [u8; M]) -> Self
+      where
+        B: WholeBytes,
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        Self::from_be_bytes(reversed(bytes))
+      }
+
+      /// Returns the [`BYTES`](Self::BYTES) canonical bytes in native byte order as a fixed-size
+      /// array (up to 8192 bits; big-endian on big-endian targets, little-endian on little-endian
+      /// targets).
+      #[must_use]
+      #[inline]
+      pub const fn to_ne_bytes<const M: usize>(&self) -> [u8; M]
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        if cfg!(target_endian = "big") {
+          self.to_be_bytes()
+        } else {
+          self.to_le_bytes()
+        }
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) native-order bytes, returning `None`
+      /// if any bit at or above `Bits` is non-zero.
+      #[must_use]
+      #[inline]
+      pub const fn checked_from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        if cfg!(target_endian = "big") {
+          Self::checked_from_be_bytes(bytes)
+        } else {
+          Self::checked_from_le_bytes(bytes)
+        }
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) native-order bytes at whole-byte
+      /// widths.
+      #[must_use]
+      #[inline]
+      pub const fn from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Self
+      where
+        B: WholeBytes,
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        if cfg!(target_endian = "big") {
+          Self::from_be_bytes(bytes)
+        } else {
+          Self::from_le_bytes(bytes)
+        }
       }
 
       common_fixed_bytes_const_methods!($mod_name);
@@ -1160,6 +1400,84 @@ pub trait FixedByteSeq:
     Self::Bits: WholeBytes,
     u8: LimbArray<Self::Bits, Array = [u8; M]>;
 
+  /// Returns the [`BYTES`](Self::BYTES) canonical bytes in little-endian order as a fixed-size
+  /// array (up to 8192 bits).
+  #[must_use]
+  #[inline]
+  fn to_le_bytes<const M: usize>(&self) -> [u8; M]
+  where
+    u8: LimbArray<Self::Bits, Array = [u8; M]>,
+  {
+    reversed(self.to_be_bytes())
+  }
+
+  /// Constructs a value from its [`BYTES`](Self::BYTES) little-endian bytes, returning `None` if
+  /// any bit at or above `BITS` (in the last byte) is non-zero.
+  #[must_use]
+  #[inline]
+  fn checked_from_le_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+  where
+    u8: LimbArray<Self::Bits, Array = [u8; M]>,
+  {
+    Self::checked_from_be_bytes(reversed(bytes))
+  }
+
+  /// Constructs a value from its [`BYTES`](Self::BYTES) little-endian bytes at whole-byte widths.
+  #[must_use]
+  #[inline]
+  fn from_le_bytes<const M: usize>(bytes: [u8; M]) -> Self
+  where
+    Self::Bits: WholeBytes,
+    u8: LimbArray<Self::Bits, Array = [u8; M]>,
+  {
+    Self::from_be_bytes(reversed(bytes))
+  }
+
+  /// Returns the [`BYTES`](Self::BYTES) canonical bytes in native byte order as a fixed-size array
+  /// (up to 8192 bits; big-endian on big-endian targets, little-endian on little-endian targets).
+  #[must_use]
+  #[inline]
+  fn to_ne_bytes<const M: usize>(&self) -> [u8; M]
+  where
+    u8: LimbArray<Self::Bits, Array = [u8; M]>,
+  {
+    if cfg!(target_endian = "big") {
+      self.to_be_bytes()
+    } else {
+      self.to_le_bytes()
+    }
+  }
+
+  /// Constructs a value from its [`BYTES`](Self::BYTES) native-order bytes, returning `None` if
+  /// any bit at or above `BITS` is non-zero.
+  #[must_use]
+  #[inline]
+  fn checked_from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+  where
+    u8: LimbArray<Self::Bits, Array = [u8; M]>,
+  {
+    if cfg!(target_endian = "big") {
+      Self::checked_from_be_bytes(bytes)
+    } else {
+      Self::checked_from_le_bytes(bytes)
+    }
+  }
+
+  /// Constructs a value from its [`BYTES`](Self::BYTES) native-order bytes at whole-byte widths.
+  #[must_use]
+  #[inline]
+  fn from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Self
+  where
+    Self::Bits: WholeBytes,
+    u8: LimbArray<Self::Bits, Array = [u8; M]>,
+  {
+    if cfg!(target_endian = "big") {
+      Self::from_be_bytes(bytes)
+    } else {
+      Self::from_le_bytes(bytes)
+    }
+  }
+
   /// Copies the [`BYTES`](Self::BYTES) canonical big-endian wire bytes into `dst`.
   ///
   /// # Panics
@@ -1171,6 +1489,27 @@ pub trait FixedByteSeq:
   /// Copies the [`BYTES`](Self::BYTES) canonical big-endian wire bytes into `dst`, returning an
   /// error if `dst.len() != Self::BYTES`.
   fn try_copy_be_bytes_to(&self, dst: &mut [u8]) -> Result<(), TryFromSliceError>;
+
+  /// Copies the [`BYTES`](Self::BYTES) canonical bytes in little-endian order into `dst`.
+  ///
+  /// # Panics
+  ///
+  /// Panics if `dst.len() != Self::BYTES`, leaving `dst` unchanged.
+  #[inline]
+  #[track_caller]
+  fn copy_le_bytes_to(&self, dst: &mut [u8]) {
+    self.copy_be_bytes_to(dst);
+    dst.reverse();
+  }
+
+  /// Copies the [`BYTES`](Self::BYTES) canonical bytes in little-endian order into `dst`, returning
+  /// an error without modifying `dst` if `dst.len() != Self::BYTES`.
+  #[inline]
+  fn try_copy_le_bytes_to(&self, dst: &mut [u8]) -> Result<(), TryFromSliceError> {
+    self.try_copy_be_bytes_to(dst)?;
+    dst.reverse();
+    Ok(())
+  }
 
   /// Constructs a value from an exact-length big-endian wire byte slice.
   ///

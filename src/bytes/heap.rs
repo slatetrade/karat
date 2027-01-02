@@ -19,6 +19,7 @@ use super::{
   BytesRepr, FillsBytes, FitsBytes, FixedBytes, InlineBytesRepr, ParseBytesError,
   TryFromSliceError,
   repr::{BytesCore, check_hex_str, hex_str_panic, sets_unused_bits},
+  reversed,
   width::{BytesFillOf, BytesFitOf},
 };
 use crate::{
@@ -668,6 +669,87 @@ macro_rules! heap_bytes_storage {
           0,
           Token::new(),
         ))
+      }
+
+      /// Returns the [`BYTES`](Self::BYTES) canonical bytes in little-endian order as a fixed-size
+      /// array (up to 8192 bits).
+      #[must_use]
+      #[inline]
+      pub fn to_le_bytes<const M: usize>(&self) -> [u8; M]
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        reversed(self.to_be_bytes())
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) little-endian bytes, returning `None`
+      /// without allocating if any bit at or above `Bits` (in the last byte) is non-zero.
+      #[must_use]
+      #[inline]
+      pub fn checked_from_le_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        Self::checked_from_be_bytes(reversed(bytes))
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) little-endian bytes at whole-byte
+      /// widths.
+      #[must_use]
+      #[inline]
+      pub fn from_le_bytes<const M: usize>(bytes: [u8; M]) -> Self
+      where
+        B: WholeBytes,
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        Self::from_be_bytes(reversed(bytes))
+      }
+
+      /// Returns the [`BYTES`](Self::BYTES) canonical bytes in native byte order as a fixed-size
+      /// array (up to 8192 bits; big-endian on big-endian targets, little-endian on little-endian
+      /// targets).
+      #[must_use]
+      #[inline]
+      pub fn to_ne_bytes<const M: usize>(&self) -> [u8; M]
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        if cfg!(target_endian = "big") {
+          self.to_be_bytes()
+        } else {
+          self.to_le_bytes()
+        }
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) native-order bytes, returning `None`
+      /// without allocating if any bit at or above `Bits` is non-zero.
+      #[must_use]
+      #[inline]
+      pub fn checked_from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Option<Self>
+      where
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        if cfg!(target_endian = "big") {
+          Self::checked_from_be_bytes(bytes)
+        } else {
+          Self::checked_from_le_bytes(bytes)
+        }
+      }
+
+      /// Constructs a value from its [`BYTES`](Self::BYTES) native-order bytes at whole-byte
+      /// widths.
+      #[must_use]
+      #[inline]
+      pub fn from_ne_bytes<const M: usize>(bytes: [u8; M]) -> Self
+      where
+        B: WholeBytes,
+        u8: LimbArray<B, Array = [u8; M]>,
+      {
+        if cfg!(target_endian = "big") {
+          Self::from_be_bytes(bytes)
+        } else {
+          Self::from_le_bytes(bytes)
+        }
       }
 
       /// Borrows the underlying MSB-first word array on the heap.
