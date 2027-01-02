@@ -759,6 +759,18 @@ where
     ByteArray::to_le_bytes(&self.uint)
   }
 
+  /// Returns the [`BYTES`](Self::BYTES) bytes of `self` in native byte order, up to 8192 bits
+  /// (big-endian on big-endian targets, little-endian on little-endian targets).
+  #[must_use]
+  #[inline]
+  pub fn to_ne_bytes(&self) -> <Uint<B, R> as ByteArray>::Bytes {
+    if cfg!(target_endian = "big") {
+      self.to_be_bytes()
+    } else {
+      self.to_le_bytes()
+    }
+  }
+
   /// Creates a bit array from its big-endian byte array, returning `None` if any bit of the first
   /// byte at `Bits` or above is non-zero.
   ///
@@ -787,6 +799,18 @@ where
   #[inline]
   pub fn checked_from_le_bytes(bytes: <Uint<B, R> as ByteArray>::Bytes) -> Option<Self> {
     ByteArray::checked_from_le_bytes(bytes).map(Self::from_uint)
+  }
+
+  /// Creates a bit array from its native-order byte array, returning `None` if any bit at `Bits`
+  /// or above is non-zero.
+  #[must_use]
+  #[inline]
+  pub fn checked_from_ne_bytes(bytes: <Uint<B, R> as ByteArray>::Bytes) -> Option<Self> {
+    if cfg!(target_endian = "big") {
+      Self::checked_from_be_bytes(bytes)
+    } else {
+      Self::checked_from_le_bytes(bytes)
+    }
   }
 }
 
@@ -820,6 +844,18 @@ where
   #[inline]
   pub fn from_le_bytes(bytes: <Uint<B, R> as ByteArray>::Bytes) -> Self {
     Self::from_uint(FromByteArray::from_le_bytes(bytes))
+  }
+
+  /// Creates a bit array of whole bytes (`Bits` a multiple of 8, up to 8192 bits) from its
+  /// native-order byte array.
+  #[must_use]
+  #[inline]
+  pub fn from_ne_bytes(bytes: <Uint<B, R> as ByteArray>::Bytes) -> Self {
+    if cfg!(target_endian = "big") {
+      Self::from_be_bytes(bytes)
+    } else {
+      Self::from_le_bytes(bytes)
+    }
   }
 }
 
